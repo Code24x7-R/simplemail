@@ -37,11 +37,11 @@ Commands used:
 
 | ID | Status | Evidence |
 |---|---|---|
-| AUTH-01 | automated-pass | `tests/integration/oauth.test.ts` — discovery, S256, state, code exchange, no client secret; `tests/unit/auth.test.ts` PKCE vectors. |
+| AUTH-01 | automated-pass | `tests/integration/oauth.test.ts` — discovery, S256, state, RFC 9207 `iss` callback validation, code exchange, no client secret; `tests/unit/auth.test.ts` PKCE vectors. Real Google consent `unverified-environment`. |
 | AUTH-02 | automated-pass | Loopback server binds 127.0.0.1, random port, one callback, state validation, timeout; OAuth integration drives a real loopback callback. Provider redirect rules are `unverified-environment`. |
 | AUTH-03 | automated-pass | zod-validated provider table (`shared/oauth/providers.ts`), scopes per provider, Microsoft tenant setting, client IDs from settings/env. |
 | AUTH-04 | automated-pass | `tests/unit/auth.test.ts` — 60 s margin, refresh trigger, dedup of 3 concurrent refreshes, bounded retry with backoff, terminal `needs-reauth`, persistence. |
-| AUTH-05 | automated-pass | `handleAuthFailure` test (one refresh then terminal); integration rejects a bad token with `MailAuthError`. |
+| AUTH-05 | automated-pass | `handleAuthFailure` test (one refresh then terminal); integration rejects a bad token with `MailAuthError`; sync failures surface `mail:sync-error` with the provider reason. |
 | AUTH-06 | automated-pass | Vault round-trip and refused-plaintext tests; packaged app persisted/loaded the demo token through DPAPI. |
 | AUTH-07 | manual-pass | Settings/About text states DPAPI protects from other Windows users, not same-user malware. |
 | AUTH-08 | automated-pass | Revocation test against mock provider; account removal deletes tokens/cache/outbox/history (repository test + IPC). |

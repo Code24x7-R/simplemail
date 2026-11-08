@@ -5,6 +5,7 @@ export type EventChannel =
   | 'mail:sync-progress'
   | 'mail:queued'
   | 'mail:outbox-error'
+  | 'mail:sync-error'
   | 'mail:classification-progress'
   | 'auth:needs-reauth'
   | 'auth:vault-unavailable'
@@ -29,6 +30,7 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'mail:sync-progress',
   'mail:queued',
   'mail:outbox-error',
+  'mail:sync-error',
   'mail:classification-progress',
   'auth:needs-reauth',
   'auth:vault-unavailable',

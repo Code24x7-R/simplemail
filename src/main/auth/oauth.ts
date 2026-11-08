@@ -62,6 +62,21 @@ export interface AuthResult {
  * Uses openid-client for discovery and token exchange, and the shared pure
  * builder for the authorization URL so the URL is unit-testable.
  */
+function emailFromIdToken(idToken: string | undefined): string | undefined {
+  if (!idToken) return undefined
+  try {
+    const payload = idToken.split('.')[1]
+    if (!payload) return undefined
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      email?: string
+      preferred_username?: string
+    }
+    return claims.email ?? claims.preferred_username
+  } catch {
+    return undefined
+  }
+}
+
 export class OAuthService {
   private readonly issuers = new Map<string, Issuer>()
 
@@ -121,7 +136,11 @@ export class OAuthService {
       if (!parsed.code) {
         throw new TokenError('invalid_grant', `Sign-in was not completed (${parsed.error ?? 'unknown'})`)
       }
-      const raw = await client.callback(server.redirectUri, { code: parsed.code, state }, {
+      // Providers now send `iss` (RFC 9207) and openid-client enforces it when
+      // discovery advertises support. Pass the whole callback, not just code/state.
+      const callbackParameters: Record<string, string> = {}
+      for (const [key, value] of callbackUrl.searchParams) callbackParameters[key] = value
+      const raw = await client.callback(server.redirectUri, callbackParameters, {
         code_verifier: pkce.verifier,
         state
       })
@@ -152,9 +171,14 @@ export class OAuthService {
       const email = (info.email as string | undefined) ?? (info.preferred_username as string | undefined)
       if (email) return email
     } catch {
-      /* fall through */
+      /* fall through to the already-verified ID token */
     }
-    return 'unknown@localhost'
+    const fromIdToken = emailFromIdToken(tokens.idToken)
+    if (fromIdToken) return fromIdToken
+    throw new TokenError(
+      'network',
+      'Sign-in succeeded, but the provider did not return an email address. Check that the email scope is granted for this OAuth client.'
+    )
   }
 
   mapTokens(raw: {

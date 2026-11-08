@@ -331,3 +331,33 @@ hard to find.
 Verified on the real archive: the “IMPORTANT CHANGES…” message shows **1 attachment** (the PDF)
 plus **Show 8 inline images**; the MyAnalytics message shows **No document attachments** with
 16 inline images collapsed.
+
+## Bugfix: Google sign-in failed and no mail synced ("iss missing from the response")
+
+**Symptom:** with a configured Google client ID, sign-in did not create an account and no mail
+appeared. The main log showed `OAuth flow failed … "iss missing from the response"` and no
+rows in `accounts`/`folders`/`messages`.
+
+**Root cause:** Google (and OpenID Connect providers implementing RFC 9207) include an `iss`
+parameter in the authorization redirect, and discovery advertises
+`authorization_response_iss_parameter_supported: true`. openid-client v5 requires that parameter.
+SimpleMail rebuilt the callback as `{ code, state }` only, discarding `iss`, so callback
+validation failed *before* the token exchange. Nothing was ever stored, so the UI had nothing to
+sync.
+
+**Fix:**
+
+- Pass the **entire callback query** (`code`, `state`, `iss`, `session_state`, …) to
+  `client.callback()` instead of reconstructing two fields.
+- If `userinfo` is unavailable, read the email from the already-verified ID token before failing.
+  If no email is available, fail with an actionable message instead of inventing
+  `unknown@localhost` (which guaranteed an IMAP auth failure).
+- Surface connection failures: new `mail:sync-error` event and toasts. IMAP auth failures now
+  include the provider's reason (for example “IMAP access is disabled for this account”),
+  instead of silently returning an empty folder list.
+- `auth:needs-reauth` messages now include the real reason as well.
+
+**Tests:** the mock provider now advertises RFC 9207 and sends `iss` (the OAuth integration test
+fails without the fix); a new case forces `userinfo` to fail and verifies the ID-token email
+fallback; a synthetic `MailAuthError` test verifies `mail:sync-error`/`auth:needs-reauth`
+messages. Real Google consent remains `unverified-environment` until the user retries.

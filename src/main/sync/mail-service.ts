@@ -236,10 +236,9 @@ export class MailService {
       tokens = await runtime.manager.getAccessToken()
     } catch (err) {
       runtime.needsReauth = true
-      this.deps.emit('auth:needs-reauth', {
-        accountId: runtime.account.id,
-        message: err instanceof Error ? err.message : 'Sign in again'
-      })
+      const message = err instanceof Error ? err.message : 'Sign in again'
+      this.deps.emit('auth:needs-reauth', { accountId: runtime.account.id, message })
+      this.deps.emit('mail:sync-error', { accountId: runtime.account.id, message })
       return false
     }
     const attempt = async (): Promise<boolean> => {
@@ -267,20 +266,32 @@ export class MailService {
               runtime.connected = true
               runtime.needsReauth = false
               return true
-            } catch {
-              /* fall through */
+            } catch (retryErr) {
+              this.deps.emit('mail:sync-error', {
+                accountId: runtime.account.id,
+                message: `Could not connect after refreshing the sign-in: ${retryErr instanceof Error ? retryErr.message : retryErr}`
+              })
             }
           }
           runtime.needsReauth = true
+          const reason = err instanceof Error ? err.message : 'unknown error'
           this.deps.emit('auth:needs-reauth', {
             accountId: runtime.account.id,
-            message: 'Your sign-in has expired. Sign in again to continue.'
+            message: `Could not sign in to ${runtime.account.email}: ${reason}`
+          })
+          this.deps.emit('mail:sync-error', {
+            accountId: runtime.account.id,
+            message: `Could not sign in to ${runtime.account.email}: ${reason}`
           })
           return false
         }
         this.deps.logger.warn('IMAP connect failed', {
           accountId: runtime.account.id,
           reason: err instanceof Error ? err.message : 'unknown'
+        })
+        this.deps.emit('mail:sync-error', {
+          accountId: runtime.account.id,
+          message: `Could not connect to the mail server: ${err instanceof Error ? err.message : 'unknown error'}`
         })
         return false
       }

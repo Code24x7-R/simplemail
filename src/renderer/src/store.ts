@@ -945,6 +945,9 @@ export const useStore = create<State>((set, get) => ({
       case 'mail:outbox-error':
         state.toast('error', `Queued action failed: ${payload?.error ?? 'unknown error'}`)
         break
+      case 'mail:sync-error':
+        state.toast('error', payload?.message ?? 'Could not sync mail')
+        break
       case 'mail:classification-progress':
         break
       case 'auth:needs-reauth':

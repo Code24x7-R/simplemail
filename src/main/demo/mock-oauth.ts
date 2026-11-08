@@ -6,6 +6,10 @@ export interface MockOAuthOptions {
   email?: string
   clientId?: string
   accessTokenTtlSeconds?: number
+  /** Simulate providers whose userinfo endpoint is unavailable. */
+  userinfoFails?: boolean
+  /** Include RFC 9207 `iss` in the authorization response (Google does). */
+  includeIss?: boolean
 }
 
 interface PendingCode {
@@ -29,12 +33,16 @@ export class MockOAuthServer {
   private email: string
   private clientId: string
   private ttl: number
+  private userinfoFails: boolean
+  private includeIss: boolean
   private readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
 
   constructor(options: MockOAuthOptions = {}) {
     this.email = options.email ?? 'demo@simplemail.test'
     this.clientId = options.clientId ?? 'test-client'
     this.ttl = options.accessTokenTtlSeconds ?? 3600
+    this.userinfoFails = options.userinfoFails ?? false
+    this.includeIss = options.includeIss ?? true
   }
 
   async start(port = 0): Promise<{ port: number; issuer: string }> {
@@ -96,7 +104,8 @@ export class MockOAuthServer {
         id_token_signing_alg_values_supported: ['RS256'],
         scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
         token_endpoint_auth_methods_supported: ['none'],
-        code_challenge_methods_supported: ['S256']
+        code_challenge_methods_supported: ['S256'],
+        authorization_response_iss_parameter_supported: true
       })
     }
     if (url.pathname === '/jwks') {
@@ -117,6 +126,7 @@ export class MockOAuthServer {
       const target = new URL(redirectUri)
       target.searchParams.set('code', code)
       target.searchParams.set('state', state)
+      if (this.includeIss) target.searchParams.set('iss', this.issuer)
       res.writeHead(302, { location: target.toString() })
       res.end()
       return
@@ -167,6 +177,7 @@ export class MockOAuthServer {
       return this.json(res, 400, { error: 'unsupported_grant_type' })
     }
     if (url.pathname === '/userinfo') {
+      if (this.userinfoFails) return this.json(res, 503, { error: 'temporarily_unavailable' })
       const auth = req.headers.authorization ?? ''
       const token = auth.replace(/^Bearer\s+/i, '')
       const email = this.accessTokens.get(token)
@@ -188,6 +199,10 @@ export class MockOAuthServer {
   /** Invalidates every refresh token to simulate a revoked sign-in. */
   revokeAllRefreshTokens(): void {
     this.refreshTokens.clear()
+  }
+
+  setUserinfoFails(value: boolean): void {
+    this.userinfoFails = value
   }
 
   async stop(): Promise<void> {

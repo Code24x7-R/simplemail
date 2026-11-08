@@ -95,6 +95,16 @@ describe('OAuth2 + PKCE against the mock provider', () => {
     expect(server.revoked).toContain(auth.tokens.refreshToken)
   })
 
+  it('falls back to verified ID-token claims when userinfo is unavailable', async () => {
+    server.setUserinfoFails(true)
+    try {
+      const result = await service().startAuth('google')
+      expect(result.account.email).toBe('demo@simplemail.test')
+    } finally {
+      server.setUserinfoFails(false)
+    }
+  })
+
   it('rejects clients with no configured client id', async () => {
     const oauth = new OAuthService({
       settings: settingsWith(''),
