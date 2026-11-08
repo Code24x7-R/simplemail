@@ -361,3 +361,25 @@ sync.
 fails without the fix); a new case forces `userinfo` to fail and verifies the ID-token email
 fallback; a synthetic `MailAuthError` test verifies `mail:sync-error`/`auth:needs-reauth`
 messages. Real Google consent remains `unverified-environment` until the user retries.
+
+## Bugfix: Google token exchange failed with "client_secret is missing"
+
+**Symptom:** the log showed `OAuth flow failed … "invalid_request (client_secret is missing.)"`
+after consent.
+
+**Cause:** the configured Google client is of type **Web application**. Google requires a client
+secret for web clients at the token endpoint. SimpleMail is a public/native OAuth client:
+openid-client is configured with `token_endpoint_auth_method: 'none'` and there is deliberately
+**no client-secret setting** (AUTH-01). Desktop/native clients use PKCE without a secret.
+
+**Change:**
+
+- Raw provider errors are now mapped by `oauthFailureMessage()`: a missing secret explains that
+  the client is a Web application client and that a **Desktop app** client (or Microsoft
+  “Mobile and desktop applications” platform) is required; `invalid_client`,
+  `redirect_uri_mismatch` and `invalid_grant` get specific guidance.
+- Settings → Accounts and `docs/provider-setup.md` state that web-application clients are not
+  supported and why.
+
+No secret storage was added. If a provider ever forces a secret for a public client, that would
+be a separate, explicitly approved decision; the recommended fix is a desktop client.

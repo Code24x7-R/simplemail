@@ -45,7 +45,7 @@ Commands used:
 | AUTH-06 | automated-pass | Vault round-trip and refused-plaintext tests; packaged app persisted/loaded the demo token through DPAPI. |
 | AUTH-07 | manual-pass | Settings/About text states DPAPI protects from other Windows users, not same-user malware. |
 | AUTH-08 | automated-pass | Revocation test against mock provider; account removal deletes tokens/cache/outbox/history (repository test + IPC). |
-| AUTH-09 | unverified-environment | `docs/provider-setup.md` written; registering clients, Google verification, tenant consent require the user. |
+| AUTH-09 | unverified-environment | `docs/provider-setup.md` written; registering clients, Google verification, tenant consent require the user. Web-application client misuse is detected and explained actionably (`client_secret is missing` → create a Desktop app client). |
 
 ## Mail
 

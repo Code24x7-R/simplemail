@@ -94,9 +94,12 @@ export function SettingsModal() {
 
           <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Accounts (OAuth client IDs)</h3>
           <p className="mb-2 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
-            SimpleMail ships with no client IDs. Create a desktop OAuth client with the loopback redirect
+            SimpleMail ships with no client IDs. Create an OAuth client of type <strong>Desktop app</strong> (Google)
+            or add the <strong>Mobile and desktop applications</strong> platform (Microsoft) with the loopback
+            redirect
             <code className="mx-1 rounded bg-slate-100 px-1 dark:bg-slate-800">http://127.0.0.1/callback</code>
-            and paste the ID here. See docs/provider-setup.md.
+            and paste the Client ID here. Web application clients require a client secret and are not supported.
+            See docs/provider-setup.md.
           </p>
           <Field label="Google client ID">
             <input

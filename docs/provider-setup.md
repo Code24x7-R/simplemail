@@ -98,6 +98,10 @@ a desktop app.
 
 If sign-in loops or fails:
 
+- `client_secret is missing` / `invalid_client` means the ID belongs to a **Web application**
+  client. SimpleMail has no client-secret field by design: create a new client of type
+  **Desktop app** (Google) or add the **Mobile and desktop applications** platform (Microsoft),
+  then use that Client ID.
 - Confirm the exact client ID and that the app type is *Desktop/native*.
 - Confirm the provider allows loopback redirects for your app.
 - Google: the account must be a test user while the consent screen is in Testing.

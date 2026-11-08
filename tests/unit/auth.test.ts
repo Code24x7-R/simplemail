@@ -4,6 +4,7 @@ import type { Clock, TokenSet, TokenStore } from '@shared/types'
 import { createHash, randomBytes } from 'node:crypto'
 import { buildAuthorizationUrl, createPkce, parseCallbackUrl } from '@shared/oauth/pkce'
 import { FakeRandom } from '@shared/runtime'
+import { oauthFailureMessage } from '@shared/oauth/errors'
 
 function clockAt(ms: number): Clock & { set(v: number): void } {
   let value = ms
@@ -203,5 +204,26 @@ describe('PKCE and authorization URLs', () => {
     expect(parseCallbackUrl('http://127.0.0.1:1/callback?error=access_denied&error_description=no', 's1').error).toBe('access_denied')
     expect(parseCallbackUrl('http://127.0.0.1:1/callback?state=s1', 's1').error).toBe('missing_code')
     expect(parseCallbackUrl('not a url', 's1').error).toBeDefined()
+  })
+})
+
+describe('OAuth failure guidance', () => {
+  it('explains that a Google Web application client needs a desktop client', () => {
+    const message = oauthFailureMessage('google', 'invalid_request (client_secret is missing.)')
+    expect(message).toMatch(/Web application client/i)
+    expect(message).toMatch(/Desktop app/i)
+    expect(message).toMatch(/does not store secrets/i)
+  })
+
+  it('explains Microsoft native-client configuration', () => {
+    const message = oauthFailureMessage('microsoft', 'client_secret is missing')
+    expect(message).toMatch(/Mobile and desktop applications/i)
+    expect(message).toMatch(/public client flows/i)
+  })
+
+  it('keeps useful provider messages for redirect and grant errors', () => {
+    expect(oauthFailureMessage('google', 'redirect_uri_mismatch')).toMatch(/loopback 127\.0\.0\.1/i)
+    expect(oauthFailureMessage('google', 'invalid_grant')).toMatch(/expired or was already used/i)
+    expect(oauthFailureMessage('google', 'something else')).toBe('something else')
   })
 })

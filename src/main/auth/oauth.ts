@@ -5,6 +5,7 @@ import type { ProviderConfig } from '@shared/oauth/providers'
 import { PROVIDERS } from '@shared/oauth/providers'
 import { buildAuthorizationUrl, createPkce, parseCallbackUrl } from '@shared/oauth/pkce'
 import { TokenError, type RefreshFn } from '@shared/oauth/token-manager'
+import { oauthFailureMessage } from '@shared/oauth/errors'
 import { startLoopbackServer } from './loopback'
 import type { SettingsStore } from '../settings-store'
 
@@ -159,7 +160,7 @@ export class OAuthService {
       if (err instanceof TokenError) throw err
       const message = err instanceof Error ? err.message : 'Sign-in failed'
       this.deps.logger?.warn('OAuth flow failed', { provider: resolved.id, reason: message })
-      throw new TokenError('network', message)
+      throw new TokenError('network', oauthFailureMessage(resolved.id, message))
     } finally {
       await server.close()
     }
@@ -222,7 +223,10 @@ export class OAuthService {
         if (code === 'invalid_grant' || code === 'invalid_request') {
           throw new TokenError('invalid_grant', 'The sign-in is no longer valid; sign in again.')
         }
-        throw new TokenError('network', err instanceof Error ? err.message : 'Token refresh failed')
+        throw new TokenError(
+          'network',
+          oauthFailureMessage(provider, err instanceof Error ? err.message : 'Token refresh failed')
+        )
       }
     }
   }
