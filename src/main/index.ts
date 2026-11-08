@@ -76,6 +76,7 @@ async function bootstrap(): Promise<void> {
     clock: systemClock,
     random: webRandom,
     logger,
+    secrets,
     openBrowser: async (url) => {
       await shell.openExternal(url)
     }
@@ -168,6 +169,10 @@ async function bootstrap(): Promise<void> {
       edition: app.isPackaged ? 'installed' : 'development',
       dataDir: dataDir(),
       vaultAvailable: vault.persistent,
+      oauthSecretsSet: {
+        google: Boolean(secrets.getOAuthClientSecret('google')),
+        microsoft: Boolean(secrets.getOAuthClientSecret('microsoft'))
+      },
       demo: Boolean(demo),
       platform: process.platform,
       blockedRequests: security.state.blockedRequests.length

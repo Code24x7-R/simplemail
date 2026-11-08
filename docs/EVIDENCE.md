@@ -37,7 +37,7 @@ Commands used:
 
 | ID | Status | Evidence |
 |---|---|---|
-| AUTH-01 | automated-pass | `tests/integration/oauth.test.ts` — discovery, S256, state, RFC 9207 `iss` callback validation, code exchange, no client secret; `tests/unit/auth.test.ts` PKCE vectors. Real Google consent `unverified-environment`. |
+| AUTH-01 | automated-pass | `tests/integration/oauth.test.ts` — discovery, S256, state, RFC 9207 `iss`, code exchange, optional Google client secret sent via `client_secret_post`, no secret leaked to the renderer; `tests/unit/auth.test.ts` PKCE vectors. Secret storage uses the same DPAPI `safeStorage` path as the LLM key. Real Google consent `unverified-environment`. |
 | AUTH-02 | automated-pass | Loopback server binds 127.0.0.1, random port, one callback, state validation, timeout; OAuth integration drives a real loopback callback. Provider redirect rules are `unverified-environment`. |
 | AUTH-03 | automated-pass | zod-validated provider table (`shared/oauth/providers.ts`), scopes per provider, Microsoft tenant setting, client IDs from settings/env. |
 | AUTH-04 | automated-pass | `tests/unit/auth.test.ts` — 60 s margin, refresh trigger, dedup of 3 concurrent refreshes, bounded retry with backoff, terminal `needs-reauth`, persistence. |

@@ -15,7 +15,13 @@ export interface ResolvedProvider {
   issuer: string
   scopes: string[]
   clientId: string
+  /** Google Desktop clients require the generated secret at token exchange. */
+  clientSecret?: string
   config: ProviderConfig
+}
+
+export interface OAuthSecretStore {
+  getOAuthClientSecret(provider: 'google' | 'microsoft'): string | null
 }
 
 export interface OAuthDeps {
@@ -24,6 +30,8 @@ export interface OAuthDeps {
   random: RandomSource
   logger?: Logger
   openBrowser: (url: string) => Promise<void>
+  /** DPAPI-backed secret store for providers that require a client secret. */
+  secrets?: OAuthSecretStore
   /** Discovery timeout in ms. */
   timeoutMs?: number
 }
@@ -36,18 +44,25 @@ function envKey(provider: string, name: string): string | undefined {
  * Resolves the provider runtime from settings plus test overrides.
  * Production builds ship no client IDs; the user supplies them (AUTH-03/09).
  */
-export function resolveProvider(provider: 'google' | 'microsoft', settings: SettingsStore): ResolvedProvider {
+export function resolveProvider(
+  provider: 'google' | 'microsoft',
+  settings: SettingsStore,
+  secrets?: OAuthSecretStore
+): ResolvedProvider {
   const config = PROVIDERS[provider]
   const clientId =
     envKey(provider, 'CLIENT') ?? settings.get().oauthClientIds[provider] ?? ''
   const issuer = envKey(provider, 'ISSUER') ?? config.issuer
   const scopes = envKey(provider, 'SCOPES')?.split(/[\s,]+/).filter(Boolean) ?? config.scopes
+  const clientSecret =
+    envKey(provider, 'SECRET') ?? secrets?.getOAuthClientSecret(provider) ?? undefined
   return {
     id: provider,
     label: config.label,
     issuer,
     scopes,
     clientId,
+    ...(clientSecret ? { clientSecret } : {}),
     config
   }
 }
@@ -91,17 +106,26 @@ export class OAuthService {
     return discovered
   }
 
-  private makeClient(issuer: Issuer, redirectUri: string, clientId: string): Client {
+  private authConfig(resolved: ResolvedProvider): {
+    token_endpoint_auth_method: 'none' | 'client_secret_post'
+    client_secret?: string
+  } {
+    return resolved.clientSecret
+      ? { token_endpoint_auth_method: 'client_secret_post', client_secret: resolved.clientSecret }
+      : { token_endpoint_auth_method: 'none' }
+  }
+
+  private makeClient(issuer: Issuer, redirectUri: string, resolved: ResolvedProvider): Client {
     return new issuer.Client({
-      client_id: clientId,
+      client_id: resolved.clientId,
       redirect_uris: [redirectUri],
       response_types: ['code'],
-      token_endpoint_auth_method: 'none'
+      ...this.authConfig(resolved)
     })
   }
 
   async startAuth(provider: 'google' | 'microsoft'): Promise<AuthResult> {
-    const resolved = resolveProvider(provider, this.deps.settings)
+    const resolved = resolveProvider(provider, this.deps.settings, this.deps.secrets)
     if (!resolved.clientId) {
       throw new Error(
         `No OAuth client ID is configured for ${resolved.label}. Add one in Settings → Accounts, or set SIMPLEMAIL_CLIENT_${provider.toUpperCase()}.`
@@ -115,7 +139,7 @@ export class OAuthService {
     const state = this.deps.random.uuid()
     const server = await startLoopbackServer(state, { timeoutMs: this.deps.timeoutMs ?? 5 * 60_000 })
     try {
-      const client = this.makeClient(issuer, server.redirectUri, resolved.clientId)
+      const client = this.makeClient(issuer, server.redirectUri, resolved)
       const pkce = await createPkce(this.deps.random)
       const extraParams: Record<string, string> =
         resolved.id === 'google'
@@ -209,11 +233,11 @@ export class OAuthService {
   /** Returns a refresh function bound to a provider (used by TokenManager). */
   createRefreshFn(provider: 'google' | 'microsoft'): RefreshFn {
     return async ({ refreshToken }) => {
-      const resolved = resolveProvider(provider, this.deps.settings)
+      const resolved = resolveProvider(provider, this.deps.settings, this.deps.secrets)
       const issuer = await this.issuer(resolved.issuer)
       const client = new issuer.Client({
         client_id: resolved.clientId,
-        token_endpoint_auth_method: 'none'
+        ...this.authConfig(resolved)
       })
       try {
         const raw = await client.refresh(refreshToken)
@@ -234,9 +258,12 @@ export class OAuthService {
   /** Best-effort token revocation on account removal (AUTH-08). */
   async revoke(provider: 'google' | 'microsoft', token: string): Promise<boolean> {
     try {
-      const resolved = resolveProvider(provider, this.deps.settings)
+      const resolved = resolveProvider(provider, this.deps.settings, this.deps.secrets)
       const issuer = await this.issuer(resolved.issuer)
-      const client = new issuer.Client({ client_id: resolved.clientId, token_endpoint_auth_method: 'none' })
+      const client = new issuer.Client({
+        client_id: resolved.clientId,
+        ...this.authConfig(resolved)
+      })
       if (!issuer.metadata.revocation_endpoint) return false
       await client.revoke(token, 'refresh_token')
       return true

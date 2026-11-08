@@ -17,6 +17,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 export function SettingsModal() {
   const settings = useStore((s) => s.settings)
   const llmKeySet = useStore((s) => s.llmKeySet)
+  const oauthSecretsSet = useStore((s) => s.oauthSecretsSet)
   const vaultAvailable = useStore((s) => s.info?.vaultAvailable ?? false)
   const save = useStore((s) => s.setSettings)
   const setView = useStore((s) => s.setView)
@@ -29,6 +30,8 @@ export function SettingsModal() {
   const [draft, setDraft] = useState<AppSettings>(settings)
   const [apiKey, setApiKey] = useState('')
   const [clearKey, setClearKey] = useState(false)
+  const [googleSecret, setGoogleSecret] = useState('')
+  const [microsoftSecret, setMicrosoftSecret] = useState('')
 
   function patch<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
     setDraft((d) => ({ ...d, [key]: value }))
@@ -109,6 +112,33 @@ export function SettingsModal() {
               onBlur={(e) => void save({ oauthClientIds: { ...draft.oauthClientIds, google: e.target.value } })}
             />
           </Field>
+          <Field
+            label="Google client secret"
+            hint={
+              oauthSecretsSet.google
+                ? `A secret is ${vaultAvailable ? 'stored with Windows protection' : 'kept in memory for this session only'}. Paste a new value to replace it, or save an empty field to remove it.`
+                : 'Required for Google Desktop app clients. Copy the secret from the same OAuth client in Google Cloud Console.'
+            }
+          >
+            <input
+              type="password"
+              aria-label="Google client secret"
+              className="w-full rounded border border-slate-300 px-2 py-1 text-[12.5px] dark:border-slate-700 dark:bg-slate-950"
+              value={googleSecret}
+              onChange={(e) => setGoogleSecret(e.target.value)}
+              placeholder={oauthSecretsSet.google ? '•••••••• (set)' : 'not set'}
+            />
+          </Field>
+          <button
+            className="mb-4 rounded bg-blue-700 px-2 py-1 text-[11.5px] font-medium text-white hover:bg-blue-800"
+            onClick={() => {
+              void save({ oauthClientSecrets: { google: googleSecret } })
+              setGoogleSecret('')
+            }}
+          >
+            Save Google secret
+          </button>
+
           <Field label="Microsoft client ID">
             <input
               className="w-full rounded border border-slate-300 px-2 py-1 text-[12.5px] dark:border-slate-700 dark:bg-slate-950"
@@ -117,6 +147,33 @@ export function SettingsModal() {
               onBlur={(e) => void save({ oauthClientIds: { ...draft.oauthClientIds, microsoft: e.target.value } })}
             />
           </Field>
+
+          <Field
+            label="Microsoft client secret (optional)"
+            hint={
+              oauthSecretsSet.microsoft
+                ? `A secret is ${vaultAvailable ? 'stored with Windows protection' : 'kept in memory for this session only'}. Save an empty field to remove it.`
+                : 'Not needed for public/native app registrations. Only set this if your tenant requires a secret.'
+            }
+          >
+            <input
+              type="password"
+              aria-label="Microsoft client secret"
+              className="w-full rounded border border-slate-300 px-2 py-1 text-[12.5px] dark:border-slate-700 dark:bg-slate-950"
+              value={microsoftSecret}
+              onChange={(e) => setMicrosoftSecret(e.target.value)}
+              placeholder={oauthSecretsSet.microsoft ? '•••••••• (set)' : 'not set'}
+            />
+          </Field>
+          <button
+            className="mb-4 rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            onClick={() => {
+              void save({ oauthClientSecrets: { microsoft: microsoftSecret } })
+              setMicrosoftSecret('')
+            }}
+          >
+            Save Microsoft secret
+          </button>
 
           <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Assistant (optional)</h3>
           <p className="mb-2 rounded bg-amber-50 px-2 py-1.5 text-[10.5px] leading-snug text-amber-900 dark:bg-amber-950 dark:text-amber-100">

@@ -10,6 +10,9 @@ export interface MockOAuthOptions {
   userinfoFails?: boolean
   /** Include RFC 9207 `iss` in the authorization response (Google does). */
   includeIss?: boolean
+  /** Require client_secret at the token endpoint (Google Desktop clients do). */
+  requireClientSecret?: boolean
+  clientSecret?: string
 }
 
 interface PendingCode {
@@ -35,6 +38,8 @@ export class MockOAuthServer {
   private ttl: number
   private userinfoFails: boolean
   private includeIss: boolean
+  private requireClientSecret: boolean
+  private clientSecret: string
   private readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
 
   constructor(options: MockOAuthOptions = {}) {
@@ -43,6 +48,8 @@ export class MockOAuthServer {
     this.ttl = options.accessTokenTtlSeconds ?? 3600
     this.userinfoFails = options.userinfoFails ?? false
     this.includeIss = options.includeIss ?? true
+    this.requireClientSecret = options.requireClientSecret ?? false
+    this.clientSecret = options.clientSecret ?? 'test-client-secret'
   }
 
   async start(port = 0): Promise<{ port: number; issuer: string }> {
@@ -103,7 +110,7 @@ export class MockOAuthServer {
         subject_types_supported: ['public'],
         id_token_signing_alg_values_supported: ['RS256'],
         scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
-        token_endpoint_auth_methods_supported: ['none'],
+        token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
         code_challenge_methods_supported: ['S256'],
         authorization_response_iss_parameter_supported: true
       })
@@ -138,6 +145,12 @@ export class MockOAuthServer {
       const body: Record<string, string> = {}
       for (const [k, v] of params) body[k] = v
       this.tokenRequests.push(body)
+      if (this.requireClientSecret && body.client_secret !== this.clientSecret) {
+        return this.json(res, 400, {
+          error: 'invalid_request',
+          error_description: 'client_secret is missing.'
+        })
+      }
       if (body.client_id !== this.clientId) {
         return this.json(res, 401, { error: 'invalid_client' })
       }

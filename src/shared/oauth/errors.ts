@@ -15,8 +15,8 @@ export function oauthFailureMessage(
     lower.includes('client_secret_missing')
   ) {
     return provider === 'google'
-      ? 'Google rejected this client because it is a Web application client, which requires a client secret. SimpleMail uses public desktop clients and does not store secrets. In Google Cloud Console create an OAuth client of type “Desktop app”, then paste that Client ID in Settings → Accounts and sign in again.'
-      : 'The Microsoft app registration requires a client secret. SimpleMail uses public/native clients only. In Entra → App registrations → Authentication, add the “Mobile and desktop applications” platform and enable public client flows, then sign in again.'
+      ? 'Google rejected this client because no client secret was sent. Google Desktop app clients require the client secret generated with the Client ID. Paste it under Settings → Accounts → Google client secret and sign in again. (If this ID belongs to a Web application client, create a Desktop app client and use its ID and secret.)'
+      : 'The Microsoft app registration requires a client secret. Paste it under Settings → Accounts → Microsoft client secret, or use a public/native registration with public client flows enabled.'
   }
 
   if (lower.includes('invalid_client') || lower.includes('unauthorized_client')) {

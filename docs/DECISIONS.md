@@ -49,6 +49,7 @@ Audited on 2026-11-08 (build host):
 - **OAuth library**: `openid-client` 5.7.1 (CJS, stable API for discovery + PKCE + code exchange + refresh). openid-client 6 is ESM-only and its API differs; v5.7.1 is the last stable line that meets the spec minimum and keeps the main process simple.
 - **Provider redirect**: loopback `http://127.0.0.1:<random free port>/callback`, bound to 127.0.0.1, single request, `state` validated, 5-minute timeout. Google and Microsoft both currently accept loopback redirects for desktop (native) OAuth clients; re-check at release time.
 - **Token vault**: Electron `safeStorage` (DPAPI on Windows). If encryption is unavailable, tokens are **session-only** and the user is told; never plaintext on disk.
+- **OAuth client secrets (Google)**: Google Desktop app clients generate a client secret and Google requires it at token exchange. It is stored with `safeStorage` in `secrets.json`, used only in the main process, and never logged or rendered. Microsoft public/native clients need no secret; the field is optional there. This supersedes the earlier assumption that no desktop client has a secret (see OAUTH-SECRET-01).
 - **HTML injection point**: message HTML is injected exactly once, into a sandboxed `<iframe>` via the `srcdoc` property inside `SafeMessageHtml`. Because the iframe is sandboxed *without* `allow-same-origin`, React cannot portal into its document, so `dangerouslySetInnerHTML` is not used at all; a source-scan test enforces that neither `dangerouslySetInnerHTML` nor a second `srcdoc`/`innerHTML` sink exists anywhere. This satisfies the intent of HTML-04 (single, auditable injection point); the wording deviation is recorded here.
 - **Viewer isolation**: `<iframe sandbox="">` (no `allow-scripts`, no `allow-same-origin`), per-message CSP meta tag, dedicated in-memory session partition with no cookies, `webRequest` deny-by-default for that partition except `simplemail-img:`.
 - **Message cache encryption**: not encrypted at rest (better-sqlite3 has no built-in encryption; SQLCipher out of scope). Disclosed in Settings and About.
@@ -383,3 +384,20 @@ openid-client is configured with `token_endpoint_auth_method: 'none'` and there 
 
 No secret storage was added. If a provider ever forces a secret for a public client, that would
 be a separate, explicitly approved decision; the recommended fix is a desktop client.
+
+## Bugfix/feature: Google desktop client secrets (OAUTH-SECRET-01)
+
+Google’s “Desktop app” OAuth clients still require `client_secret` at the token endpoint; the
+earlier implementation assumed public clients never send one, so consent succeeded but token
+exchange failed with `client_secret is missing`.
+
+- Added optional OAuth client secrets in **Settings → Accounts** for Google and Microsoft.
+  Values go to the main process, are encrypted with Windows DPAPI (`safeStorage`) in
+  `secrets.json`, never written to `settings.json`, never logged or rendered, and are used only
+  by openid-client (`client_secret_post`).
+- If DPAPI is unavailable, the secret stays in memory for the session and the UI says so.
+- Environment overrides: `SIMPLEMAIL_CLIENT_SECRET_GOOGLE` / `_MICROSOFT`.
+- Mock provider can now require a secret; tests verify the secret reaches the token endpoint
+  and that a missing secret produces the actionable guidance.
+- `client_secret is missing` guidance now points to Settings → Accounts and the Google secret,
+  not only to “use a desktop client”.

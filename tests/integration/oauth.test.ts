@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { OAuthService } from '@main/auth/oauth'
+import { OAuthService, type OAuthSecretStore } from '@main/auth/oauth'
 import { MockOAuthServer } from '@main/demo/mock-oauth'
 import { TokenError } from '@shared/oauth/token-manager'
 import { defaultSettings } from '@shared/settings'
@@ -39,20 +39,23 @@ describe('OAuth2 + PKCE against the mock provider', () => {
     await server.stop()
   })
 
-  function service(): OAuthService {
+  const openBrowser = async (url: string): Promise<void> => {
+    const authorization = await fetch(url, { redirect: 'manual' })
+    expect(authorization.status).toBe(302)
+    const location = authorization.headers.get('location')
+    expect(location).toBeTruthy()
+    const callback = await fetch(location as string, { redirect: 'manual' })
+    expect(callback.status).toBe(200)
+  }
+
+  function service(secrets?: OAuthSecretStore): OAuthService {
     return new OAuthService({
-      settings: settingsWith('test-client'),
+      settings: settingsWith(process.env.SIMPLEMAIL_CLIENT_GOOGLE ?? 'test-client'),
       clock: fixedClock(1_000_000),
       random: webRandom,
       logger,
-      openBrowser: async (url) => {
-        const authorization = await fetch(url, { redirect: 'manual' })
-        expect(authorization.status).toBe(302)
-        const location = authorization.headers.get('location')
-        expect(location).toBeTruthy()
-        const callback = await fetch(location as string, { redirect: 'manual' })
-        expect(callback.status).toBe(200)
-      },
+      secrets,
+      openBrowser,
       timeoutMs: 15_000
     })
   }
@@ -102,6 +105,34 @@ describe('OAuth2 + PKCE against the mock provider', () => {
       expect(result.account.email).toBe('demo@simplemail.test')
     } finally {
       server.setUserinfoFails(false)
+    }
+  })
+
+  it('sends the configured Google desktop client secret at token exchange', async () => {
+    const secured = new MockOAuthServer({
+      email: 'demo@simplemail.test',
+      clientId: 'secure-client',
+      requireClientSecret: true,
+      clientSecret: 's3cret'
+    })
+    const started = await secured.start()
+    const previous = {
+      issuer: process.env.SIMPLEMAIL_ISSUER_GOOGLE,
+      client: process.env.SIMPLEMAIL_CLIENT_GOOGLE
+    }
+    process.env.SIMPLEMAIL_ISSUER_GOOGLE = started.issuer
+    process.env.SIMPLEMAIL_CLIENT_GOOGLE = 'secure-client'
+    try {
+      const secretStore: OAuthSecretStore = { getOAuthClientSecret: () => 's3cret' }
+      const result = await service(secretStore).startAuth('google')
+      expect(result.account.email).toBe('demo@simplemail.test')
+      expect(secured.tokenRequests.at(-1)?.client_secret).toBe('s3cret')
+
+      await expect(service().startAuth('google')).rejects.toThrow(/client secret/i)
+    } finally {
+      if (previous.issuer) process.env.SIMPLEMAIL_ISSUER_GOOGLE = previous.issuer
+      if (previous.client) process.env.SIMPLEMAIL_CLIENT_GOOGLE = previous.client
+      await secured.stop()
     }
   })
 

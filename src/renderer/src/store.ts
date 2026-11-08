@@ -22,6 +22,7 @@ export interface AppInfo {
   blockedRequests: number
   settings: AppSettings
   llmKeySet: boolean
+  oauthSecretsSet: { google: boolean; microsoft: boolean }
   updateStatus: { state: string; version?: string; percent?: number; message?: string }
 }
 
@@ -139,6 +140,7 @@ interface State {
   info: AppInfo | null
   settings: AppSettings
   llmKeySet: boolean
+  oauthSecretsSet: { google: boolean; microsoft: boolean }
   accounts: Account[]
   accountId: string | null
   folders: Folder[]
@@ -180,7 +182,12 @@ interface State {
   clearSearch(): Promise<void>
   setSearchScope(scope: SearchScope): Promise<void>
   setView(view: State['view']): Promise<void>
-  setSettings(patch: Partial<AppSettings> & { llmApiKey?: string }): Promise<void>
+  setSettings(
+    patch: Partial<AppSettings> & {
+      llmApiKey?: string
+      oauthClientSecrets?: Partial<Record<'google' | 'microsoft', string>>
+    }
+  ): Promise<void>
   syncNow(): Promise<void>
   openCompose(draft?: Partial<ComposeDraft>): void
   closeCompose(): void
@@ -251,6 +258,7 @@ export const useStore = create<State>((set, get) => ({
   info: null,
   settings: mergeSettings({}),
   llmKeySet: false,
+  oauthSecretsSet: { google: false, microsoft: false },
   accounts: [],
   accountId: null,
   folders: [],
@@ -302,6 +310,7 @@ export const useStore = create<State>((set, get) => ({
         info,
         settings: mergeSettings(info.settings),
         llmKeySet: info.llmKeySet,
+        oauthSecretsSet: info.oauthSecretsSet ?? { google: false, microsoft: false },
         accounts,
         archives,
         expandedArchiveId: archives[0]?.id ?? null,
@@ -469,9 +478,14 @@ export const useStore = create<State>((set, get) => ({
       const result = (await invoke('settings:update', { patch: patch as Record<string, unknown> })) as {
         settings: AppSettings
         llmKeySet: boolean
+        oauthSecretsSet?: { google: boolean; microsoft: boolean }
         vaultAvailable: boolean
       }
-      set({ settings: mergeSettings(result.settings), llmKeySet: result.llmKeySet })
+      set({
+        settings: mergeSettings(result.settings),
+        llmKeySet: result.llmKeySet,
+        ...(result.oauthSecretsSet ? { oauthSecretsSet: result.oauthSecretsSet } : {})
+      })
       get().toast('success', 'Settings saved')
     } catch (err) {
       get().toast('error', errorMessage(err))

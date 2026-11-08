@@ -74,6 +74,10 @@ export function registerIpc(deps: IpcDeps): void {
         return {
           settings: deps.settings.get(),
           llmKeySet: Boolean(deps.secrets.getLlmApiKey()),
+          oauthSecretsSet: {
+            google: Boolean(deps.secrets.getOAuthClientSecret('google')),
+            microsoft: Boolean(deps.secrets.getOAuthClientSecret('microsoft'))
+          },
           vaultAvailable: Boolean(deps.getAppInfo().vaultAvailable)
         }
 
@@ -85,10 +89,26 @@ export function registerIpc(deps: IpcDeps): void {
           delete patch.llmApiKey
           llmKeyPersistent = deps.secrets.setLlmApiKey(typeof key === 'string' && key ? key : null).persistent
         }
+        if (patch.oauthClientSecrets && typeof patch.oauthClientSecrets === 'object') {
+          const secrets = patch.oauthClientSecrets as Record<string, unknown>
+          delete patch.oauthClientSecrets
+          for (const provider of ['google', 'microsoft'] as const) {
+            if (!(provider in secrets)) continue
+            const value = secrets[provider]
+            deps.secrets.setOAuthClientSecret(
+              provider,
+              typeof value === 'string' && value.trim() ? value.trim() : null
+            )
+          }
+        }
         const settings = deps.settings.update(patch as Partial<AppSettings>)
         return {
           settings,
           llmKeySet: Boolean(deps.secrets.getLlmApiKey()),
+          oauthSecretsSet: {
+            google: Boolean(deps.secrets.getOAuthClientSecret('google')),
+            microsoft: Boolean(deps.secrets.getOAuthClientSecret('microsoft'))
+          },
           vaultAvailable: Boolean(deps.getAppInfo().vaultAvailable),
           llmKeyPersistent
         }

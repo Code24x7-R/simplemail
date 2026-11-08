@@ -210,14 +210,14 @@ describe('PKCE and authorization URLs', () => {
 describe('OAuth failure guidance', () => {
   it('explains that a Google Web application client needs a desktop client', () => {
     const message = oauthFailureMessage('google', 'invalid_request (client_secret is missing.)')
-    expect(message).toMatch(/Web application client/i)
+    expect(message).toMatch(/client secret/i)
     expect(message).toMatch(/Desktop app/i)
-    expect(message).toMatch(/does not store secrets/i)
+    expect(message).toMatch(/Settings → Accounts/)
   })
 
   it('explains Microsoft native-client configuration', () => {
     const message = oauthFailureMessage('microsoft', 'client_secret is missing')
-    expect(message).toMatch(/Mobile and desktop applications/i)
+    expect(message).toMatch(/client secret/i)
     expect(message).toMatch(/public client flows/i)
   })
 

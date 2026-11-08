@@ -1,8 +1,13 @@
 # Connecting a real Google or Microsoft account
 
 SimpleMail ships with **no OAuth client IDs**. You create a desktop (public) client for each
-provider you want to use, then paste the ID into **Settings → Accounts**. No client secret is
-needed for desktop OAuth and none is stored by SimpleMail.
+provider you want to use, then paste the credentials into **Settings → Accounts**.
+
+Google's "Desktop app" clients still generate a **client secret** and Google requires it at the
+token exchange (Google does not treat it as confidential, but it must be sent). Paste both the
+Client ID and Client secret for Google. SimpleMail stores the secret with Windows DPAPI via
+Electron `safeStorage` and uses it only in the main process. Microsoft public/native clients do
+not need a secret.
 
 The redirect URI is always a loopback address on a random free port:
 
@@ -28,9 +33,12 @@ changes that rule, re-check this document when you upgrade.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Application type: **Desktop app**.
    - Name it (for example `SimpleMail desktop`).
-   - Copy the **Client ID**. A desktop client has no secret requirement.
-5. In SimpleMail: **Settings → Accounts → Google client ID**, paste the ID.
-   Or set `SIMPLEMAIL_CLIENT_GOOGLE` before launching (useful for local testing).
+   - Copy the **Client ID** and the **Client secret** (Google generates both for desktop
+     clients; the secret is required even though it is not confidential).
+5. In SimpleMail: **Settings → Accounts**, paste the **Google client ID**, then paste the
+   **Google client secret** and press **Save Google secret**.
+   Or set `SIMPLEMAIL_CLIENT_GOOGLE` and `SIMPLEMAIL_CLIENT_SECRET_GOOGLE` before launching
+   (useful for local testing).
 
 Scopes requested by default: `openid email profile https://mail.google.com/`
 (IMAP + SMTP in one scope). If Google narrows the scope set, update
@@ -74,6 +82,7 @@ is refused, check the mailbox’s protocol settings and conditional-access polic
 | Variable | Meaning |
 |---|---|
 | `SIMPLEMAIL_CLIENT_GOOGLE` / `SIMPLEMAIL_CLIENT_MICROSOFT` | OAuth client ID |
+| `SIMPLEMAIL_CLIENT_SECRET_GOOGLE` / `SIMPLEMAIL_CLIENT_SECRET_MICROSOFT` | Client secret (Google desktop clients require it) |
 | `SIMPLEMAIL_ISSUER_GOOGLE` / `SIMPLEMAIL_ISSUER_MICROSOFT` | Override discovery issuer (tests) |
 | `SIMPLEMAIL_SCOPES_GOOGLE` / `SIMPLEMAIL_SCOPES_MICROSOFT` | Space/comma separated scope override |
 | `SIMPLEMAIL_IMAP_HOST`, `SIMPLEMAIL_IMAP_PORT`, `SIMPLEMAIL_IMAP_SECURE` | Point IMAP at a local mock |
@@ -81,8 +90,9 @@ is refused, check the mailbox’s protocol settings and conditional-access polic
 | `SIMPLEMAIL_PROFILE` | Isolated user-data directory |
 | `SIMPLEMAIL_DEMO=1` | Start the in-process demo mailbox (mock IMAP/SMTP) |
 
-Never commit client IDs that belong to a production tenant, and never add a client secret to
-a desktop app.
+Never commit production credentials. The client secret for a desktop app is not a real secret
+(Google embeds it in distributed apps), but SimpleMail still stores it encrypted and never logs
+or renders it.
 
 ---
 
@@ -98,10 +108,9 @@ a desktop app.
 
 If sign-in loops or fails:
 
-- `client_secret is missing` / `invalid_client` means the ID belongs to a **Web application**
-  client. SimpleMail has no client-secret field by design: create a new client of type
-  **Desktop app** (Google) or add the **Mobile and desktop applications** platform (Microsoft),
-  then use that Client ID.
+- `client_secret is missing` / `invalid_client`: paste the **client secret** for the Google
+  Desktop app client (Settings → Accounts → Save Google secret). If the ID belongs to a Web
+  application client, create a Desktop app client and use its ID and secret.
 - Confirm the exact client ID and that the app type is *Desktop/native*.
 - Confirm the provider allows loopback redirects for your app.
 - Google: the account must be a test user while the consent screen is in Testing.

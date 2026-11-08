@@ -75,7 +75,7 @@ use only generated fixtures — never real accounts, real mail, real PST files, 
   a sandboxed iframe (`sandbox="allow-popups"`, no scripts, no same-origin) with a strict CSP.
 - Remote images are blocked by default and fetched only through `simplemail-img:` with the
   SSRF guard (HTTPS, public addresses only, no cookies/referrer, size and time limits).
-- Tokens use Windows DPAPI via Electron `safeStorage`; if unavailable, tokens stay in memory.
+- Tokens and OAuth client secrets use Windows DPAPI via Electron `safeStorage`; if unavailable, they stay in memory.
 - The message cache and imported archives are **not encrypted at rest** — disclosed in the UI.
 
 ## Known gaps
