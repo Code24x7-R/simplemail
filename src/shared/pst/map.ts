@@ -1,5 +1,6 @@
 import type { MailAddress, MessageFlags, PstMessage, RemoteAttachment } from '../types'
 import { parseAddressList, isValidAddress, decodeMimeWords } from '../mail/addresses'
+import { classifyAttachment } from '../mail/attachments'
 import { headerValue, type HeaderMap } from '../mail/headers'
 
 export interface RawPstRecipient {
@@ -16,6 +17,9 @@ export interface RawPstAttachment {
   contentId?: string
   embedded?: boolean
   content?: Uint8Array
+  disposition?: 'inline' | 'attachment' | 'unknown'
+  related?: boolean
+  hiddenInHtml?: boolean
 }
 
 export interface RawPstItem {
@@ -188,14 +192,32 @@ export function mapPstMessage(raw: RawPstItem): MappedMessage {
     providedId?.replace(/^<|>$/g, '') ??
     `pst-${stableHash(`${raw.folderPath}|${raw.index}|${subject}|${date}`)}@simplemail.local`
 
-  const attachments: RemoteAttachment[] = (raw.attachments ?? []).map((a) => ({
-    filename: a.filename || 'attachment',
-    mimeType: a.mimeType || 'application/octet-stream',
-    size: a.size,
-    contentId: a.contentId,
-    content: a.content ?? new Uint8Array(),
-    embeddedMessage: a.embedded
-  }))
+  const attachments: RemoteAttachment[] = (raw.attachments ?? []).map((a) => {
+    const filename = a.filename || 'attachment'
+    const mimeType = a.mimeType || 'application/octet-stream'
+    const related = a.related ?? Boolean(a.contentId)
+    const disposition = a.disposition ?? 'unknown'
+    return {
+      filename,
+      mimeType,
+      size: a.size,
+      contentId: a.contentId,
+      content: a.content ?? new Uint8Array(),
+      embeddedMessage: a.embedded,
+      disposition,
+      related,
+      kind: classifyAttachment({
+        filename,
+        mimeType,
+        size: a.size,
+        contentId: a.contentId,
+        disposition,
+        related,
+        embeddedMessage: a.embedded,
+        hiddenInHtml: a.hiddenInHtml
+      })
+    }
+  })
 
   const size =
     raw.size ??
@@ -222,7 +244,7 @@ export function mapPstMessage(raw: RawPstItem): MappedMessage {
     date,
     size,
     flags,
-    hasAttachments: attachments.length > 0,
+    hasAttachments: attachments.some((a) => a.kind === 'attachment'),
     snippet: (text ?? html ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180),
     messageClass: raw.messageClass,
     folderPath: raw.folderPath,

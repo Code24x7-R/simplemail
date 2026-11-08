@@ -305,3 +305,29 @@ archive”.
 - `PstService.searchArchive()` scopes to one archive; `searchArchives()` builds on it.
 - Results keep their real `archiveId`, so opening a result from “All archives”/“Everything”
   still resolves the correct archive.
+
+## Feature: separate inline styling images from document attachments
+
+HTML mail often carries dozens of small PNG/JPG parts (logos, backgrounds, icons, spacers)
+that mailparser reports as attachments. They cluttered the attachment strip and made real PDFs
+hard to find.
+
+- New pure classifier `classifyAttachment()` in `shared/mail/attachments.ts` returns
+  `attachment` or `inline` using: embedded message → attachment; non-image → attachment;
+  `Content-Disposition: attachment` → attachment; otherwise marked inline (content-id,
+  `multipart/related`, `Content-Disposition: inline`, or PST “invisible in HTML”) and either
+  ≤512 KB or a styling filename (`image001.png`, logo/signature/banner/icon/…); ≤16 KB images
+  and styling names are also inline without a cid. Large cid images (pasted photos) stay visible.
+- MIME parsing (`mailparser`) now records `contentId`, `disposition` and `related` and sets
+  `kind`; PST extraction now records `contentId` (needed for cid rendering) and
+  `isAttachmentInvisibleInHtml`.
+- `hasAttachments` (paperclip, `has:attachment` search) is true only when a document attachment
+  exists; inline-only newsletters no longer show a paperclip.
+- Reading pane shows document attachments first. Inline images collapse behind
+  “Show N inline images”; they stay individually saveable when expanded. Dates/headers unchanged.
+- Existing archive DBs are migrated once (`archive.db` `user_version` 1): attachment metadata is
+  reclassified, `has_attachments` corrected. No message bodies are touched.
+
+Verified on the real archive: the “IMPORTANT CHANGES…” message shows **1 attachment** (the PDF)
+plus **Show 8 inline images**; the MyAnalytics message shows **No document attachments** with
+16 inline images collapsed.

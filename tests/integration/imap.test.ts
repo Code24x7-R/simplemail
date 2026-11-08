@@ -121,6 +121,75 @@ describe('IMAP integration against the mock server', () => {
     await imap.close()
   })
 
+  it('separates inline styling images from document attachments', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const raw = [
+      'From: News <news@list.test>',
+      'To: demo@simplemail.test',
+      'Subject: Styled newsletter',
+      'Message-ID: <styled@list.test>',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="B"',
+      '',
+      '--B',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      '<p>Hello <img src="cid:logo@test"></p>',
+      '--B',
+      'Content-Type: image/png; name="logo.png"',
+      'Content-ID: <logo@test>',
+      'Content-Disposition: inline; filename="logo.png"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      png,
+      '--B',
+      'Content-Type: application/pdf; name="report.pdf"',
+      'Content-Disposition: attachment; filename="report.pdf"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      Buffer.from('%PDF-1.4 test').toString('base64'),
+      '--B--',
+      ''
+    ].join(String.fromCharCode(13, 10))
+    const parsed = await parseRawMessage(Buffer.from(raw), { uid: 1 })
+    expect(parsed.attachments).toHaveLength(2)
+    expect(parsed.attachments.map((a) => a.filename)).toEqual(['logo.png', 'report.pdf'])
+    expect(parsed.attachments.map((a) => a.kind)).toEqual(['inline', 'attachment'])
+    expect(parsed.attachments[0].contentId).toBe('logo@test')
+    expect(parsed.hasAttachments).toBe(true)
+  })
+
+  it('does not flag an inline-images-only message as having attachments', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const raw = [
+      'From: News <news@list.test>',
+      'To: demo@simplemail.test',
+      'Subject: Logo only',
+      'Message-ID: <logo-only@list.test>',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/related; boundary="B"',
+      '',
+      '--B',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      '<p><img src="cid:logo@test"></p>',
+      '--B',
+      'Content-Type: image/png; name="image001.png"',
+      'Content-ID: <logo@test>',
+      'Content-Disposition: inline; filename="image001.png"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      png,
+      '--B--',
+      ''
+    ].join(String.fromCharCode(13, 10))
+    const parsed = await parseRawMessage(Buffer.from(raw), { uid: 2 })
+    expect(parsed.attachments[0].kind).toBe('inline')
+    expect(parsed.hasAttachments).toBe(false)
+  })
+
   it('parses raw MIME independently of IMAP', async () => {
     const parsed = await parseRawMessage(Buffer.from(RAW_FIXTURES.phishing), { uid: 99 })
     expect(parsed.subject).toBe('Your account will be limited')

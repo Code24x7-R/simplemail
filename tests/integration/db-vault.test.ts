@@ -221,4 +221,58 @@ describe('archive store', () => {
     expect(store.countMessages('Inbox')).toBe(1)
     store.close()
   })
+
+  it('reclassifies legacy inline images and removes their paperclip', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplemail-archive-migrate-'))
+    const path = join(dir, 'archive.db')
+    const store = new ArchiveStore(path)
+    store.addFolder({ path: 'Inbox', name: 'Inbox', depth: 0, messageCount: 1, mailCount: 1 })
+    store.insertMessage(
+      {
+        uid: 1,
+        subject: 'Newsletter',
+        from: [{ address: 'news@list.test' }],
+        to: [{ address: 'a@b.test' }],
+        date: 1,
+        size: 10,
+        flags: { seen: true, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: false,
+        snippet: 'news',
+        messageClass: 'IPM.Note',
+        folderPath: 'Inbox',
+        messageId: 'legacy-inline@test',
+        html: '<p>news</p>',
+        text: 'news',
+        attachments: [],
+        headers: {}
+      },
+      'legacy-inline',
+      1
+    )
+    store.close()
+
+    const raw = new Database(path)
+    raw
+      .prepare(`UPDATE archive_messages SET attachments_json = ?, has_attachments = 1`)
+      .run(
+        JSON.stringify([
+          {
+            id: '1-0',
+            filename: 'image001.png',
+            mimeType: 'image/png',
+            size: 3000,
+            embeddedMessage: false
+          }
+        ])
+      )
+    raw.pragma('user_version = 0')
+    raw.close()
+
+    const reopened = new ArchiveStore(path)
+    const list = reopened.listMessages('Inbox', 0, 10)
+    expect(list[0].hasAttachments).toBe(false)
+    const detail = reopened.getMessage(1, 'Inbox')!
+    expect(detail.attachments[0].kind).toBe('inline')
+    reopened.close()
+  })
 })

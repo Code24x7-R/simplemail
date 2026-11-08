@@ -5,6 +5,7 @@ import { SafeMessageHtml } from '@renderer/components/SafeMessageHtml'
 import { MessageList } from '@renderer/components/MessageList'
 import { ComposeModal } from '@renderer/components/ComposeModal'
 import { RemoveArchiveModal } from '@renderer/components/RemoveArchiveModal'
+import { ReadingPane } from '@renderer/components/ReadingPane'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -118,6 +119,69 @@ describe('archive import completion', () => {
     expect(useStore.getState().archives.map((a) => a.id)).toEqual(['arc-1'])
     expect(useStore.getState().expandedArchiveId).toBe('arc-1')
     invoke.mockImplementation(original as never)
+  })
+})
+
+describe('ReadingPane attachment grouping', () => {
+  const baseDetail = {
+    id: 1,
+    accountId: 'a1',
+    folderPath: 'INBOX',
+    uid: 1,
+    messageId: 'm1',
+    subject: 'Styled newsletter',
+    from: [{ name: 'News', address: 'news@list.test' }],
+    to: [{ address: 'demo@simplemail.test' }],
+    date: 1_700_000_000_000,
+    size: 1000,
+    flags: { seen: true, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+    snippet: 'news',
+    hasAttachments: true,
+    headers: {},
+    attachments: [
+      { id: '1-0', filename: 'report.pdf', mimeType: 'application/pdf', size: 9000, kind: 'attachment' as const },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        id: `1-${i + 1}`,
+        filename: `image00${i + 1}.png`,
+        mimeType: 'image/png',
+        size: 3000,
+        kind: 'inline' as const
+      }))
+    ],
+    sanitizerVersion: 3,
+    html: '<p>Hello</p>'
+  }
+
+  it('shows documents first and hides inline images behind a toggle', () => {
+    useStore.setState({ detail: baseDetail })
+    render(<ReadingPane dark={false} />)
+    expect(screen.getByText('1 attachment')).toBeInTheDocument()
+    expect(screen.getByText('report.pdf')).toBeInTheDocument()
+    expect(screen.queryByText('image001.png')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show 5 inline images' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 5 inline images' }))
+    expect(screen.getByText('image001.png')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(6)
+  })
+
+  it('says there are no document attachments when only styling images exist', () => {
+    useStore.setState({
+      detail: {
+        ...baseDetail,
+        hasAttachments: false,
+        attachments: Array.from({ length: 3 }, (_, i) => ({
+          id: `1-${i}`,
+          filename: `image00${i + 1}.png`,
+          mimeType: 'image/png',
+          size: 2000,
+          kind: 'inline' as const
+        }))
+      }
+    })
+    render(<ReadingPane dark={false} />)
+    expect(screen.getByText('No document attachments')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show 3 inline images' })).toBeInTheDocument()
   })
 })
 

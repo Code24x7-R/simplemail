@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { parseListUnsubscribe } from '@shared/mail/headers'
+import { partitionAttachments } from '@shared/mail/attachments'
 import { addressesToText } from '@shared/mail/addresses'
 import { useStore } from '../store'
 import { SafeMessageHtml } from './SafeMessageHtml'
@@ -25,6 +27,11 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const llmBusy = useStore((s) => s.llmBusy)
   const toast = useStore((s) => s.toast)
   const unsubscribe = useStore((s) => s.unsubscribe)
+  const [showInlineImages, setShowInlineImages] = useState(false)
+
+  useEffect(() => {
+    setShowInlineImages(false)
+  }, [detail?.uid, detail?.archiveId, detail?.folderPath])
 
   if (loading) {
     return <div className="flex flex-1 items-center justify-center text-sm text-slate-500">Loading message…</div>
@@ -249,27 +256,87 @@ export function ReadingPane({ dark }: { dark: boolean }) {
         </div>
       )}
 
-      {detail.attachments.length > 0 && (
-        <div className="border-b border-slate-200 px-4 py-2 dark:border-slate-800">
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-            {detail.attachments.length} attachment{detail.attachments.length === 1 ? '' : 's'}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {detail.attachments.map((attachment) => (
-              <div key={attachment.id} className="flex items-center gap-2 rounded border border-slate-200 px-2 py-1 text-[11.5px] dark:border-slate-700">
-                <span className="max-w-[220px] truncate" title={attachment.filename}>
-                  {attachment.filename}
-                </span>
-                <span className="text-[10px] text-slate-500">{Math.max(1, Math.round(attachment.size / 1024))} KB</span>
-                {attachment.warning && <span className="text-[10px] text-amber-700 dark:text-amber-400" title={attachment.warning}>⚠</span>}
-                <button className="rounded px-1.5 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => void saveAttachment(attachment.id)}>
-                  Save
+      {(() => {
+        const { documents, inline } = partitionAttachments(detail.attachments)
+        if (!documents.length && !inline.length) return null
+        return (
+          <div className="border-b border-slate-200 px-4 py-2 dark:border-slate-800">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                {documents.length > 0
+                  ? `${documents.length} attachment${documents.length === 1 ? '' : 's'}`
+                  : 'No document attachments'}
+              </span>
+              {inline.length > 0 && (
+                <button
+                  className="rounded px-1.5 py-0.5 text-[10.5px] text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  aria-expanded={showInlineImages}
+                  aria-label={showInlineImages ? 'Hide inline images' : `Show ${inline.length} inline images`}
+                  onClick={() => setShowInlineImages((value) => !value)}
+                >
+                  {showInlineImages ? 'Hide inline images' : `Show ${inline.length} inline image${inline.length === 1 ? '' : 's'}`}
                 </button>
+              )}
+            </div>
+            {documents.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {documents.map((attachment) => (
+                  <div key={attachment.id} className="flex items-center gap-2 rounded border border-slate-200 px-2 py-1 text-[11.5px] dark:border-slate-700">
+                    <span className="max-w-[220px] truncate" title={attachment.filename}>
+                      {attachment.filename}
+                    </span>
+                    <span className="text-[10px] text-slate-500">{Math.max(1, Math.round(attachment.size / 1024))} KB</span>
+                    {attachment.warning && (
+                      <span className="text-[10px] text-amber-700 dark:text-amber-400" title={attachment.warning}>
+                        ⚠
+                      </span>
+                    )}
+                    <button
+                      className="rounded px-1.5 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      onClick={() => void saveAttachment(attachment.id)}
+                    >
+                      Save
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
+            {inline.length > 0 && (
+              <div className={showInlineImages ? 'mt-2' : 'mt-1'}>
+                {!showInlineImages && (
+                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    {inline.length} inline image{inline.length === 1 ? '' : 's'} used for formatting (logos,
+                    backgrounds) {inline.length === 1 ? 'is' : 'are'} hidden from the attachment list.
+                  </p>
+                )}
+                {showInlineImages && (
+                  <div className="flex flex-wrap gap-2">
+                    {inline.map((attachment) => (
+                      <div
+                        key={attachment.id}
+                        className="flex items-center gap-2 rounded border border-dashed border-slate-300 px-2 py-1 text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        <span className="max-w-[220px] truncate" title={attachment.filename}>
+                          {attachment.filename || 'inline image'}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          {Math.max(1, Math.round(attachment.size / 1024))} KB
+                        </span>
+                        <button
+                          className="rounded px-1.5 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          onClick={() => void saveAttachment(attachment.id)}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        )
+      })()}
 
       <div className="min-h-0 flex-1 bg-white dark:bg-slate-900">
         {detail.html ? (

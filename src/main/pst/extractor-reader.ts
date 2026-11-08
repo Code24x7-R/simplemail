@@ -297,6 +297,7 @@ export class ExtractorPstReader implements PstReader {
         const embedded = attachment.embeddedPSTMessage
         const content = readStream(attachment)
         const reported = Number(attachment.filesize ?? 0)
+        const contentId = String(attachment.contentId ?? '').replace(/^<|>$/g, '') || undefined
         attachments.push({
           filename: String(attachment.longFilename ?? attachment.filename ?? `attachment-${i}`),
           mimeType: String(attachment.mimeTag ?? 'application/octet-stream'),
@@ -304,7 +305,10 @@ export class ExtractorPstReader implements PstReader {
           // Long object that stringifies to an absurd number.
           size: content.length || (Number.isFinite(reported) && reported > 0 ? reported : 0),
           content,
-          embedded: Boolean(embedded)
+          embedded: Boolean(embedded),
+          contentId,
+          related: Boolean(contentId),
+          hiddenInHtml: Boolean(attachment.isAttachmentInvisibleInHtml)
         })
       } catch {
         /* skip unreadable attachment */

@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3'
+import { classifyAttachment } from '@shared/mail/attachments'
 import type { MessageDetail, MessageFlags, MessageSummary, PstFolderInfo, PstMessage } from '@shared/types'
 import { addressesToText } from '@shared/mail/addresses'
 
@@ -66,6 +67,59 @@ export class ArchiveStore {
     this.db = new Database(path)
     this.db.pragma('journal_mode = WAL')
     this.db.exec(ARCHIVE_SCHEMA)
+    this.migrateAttachmentMetadata()
+  }
+
+  /**
+   * Older archives stored every MIME part as an attachment and marked the
+   * message as having attachments. Reclassify once so logos/background images
+   * stop showing as documents (schema version 1).
+   */
+  private migrateAttachmentMetadata(): void {
+    const version = Number(this.db.pragma('user_version', { simple: true }) ?? 0)
+    if (version >= 1) return
+    const rows = this.db
+      .prepare(`SELECT id, attachments_json FROM archive_messages`)
+      .all() as Array<{ id: number; attachments_json: string }>
+    if (rows.length) {
+      const update = this.db.prepare(
+        `UPDATE archive_messages SET attachments_json = ?, has_attachments = ? WHERE id = ?`
+      )
+      const tx = this.db.transaction(() => {
+        for (const row of rows) {
+          let attachments: any[]
+          try {
+            attachments = JSON.parse(row.attachments_json)
+          } catch {
+            continue
+          }
+          const classified = attachments.map((a) => {
+            const related = a.related ?? Boolean(a.contentId)
+            const disposition = a.disposition ?? 'unknown'
+            return {
+              ...a,
+              disposition,
+              related,
+              kind:
+                a.kind ??
+                classifyAttachment({
+                  filename: String(a.filename ?? ''),
+                  mimeType: String(a.mimeType ?? ''),
+                  size: Number(a.size ?? 0),
+                  contentId: a.contentId,
+                  disposition,
+                  related,
+                  embeddedMessage: Boolean(a.embeddedMessage)
+                })
+            }
+          })
+          const hasDocuments = classified.some((a) => a.kind === 'attachment')
+          update.run(JSON.stringify(classified), hasDocuments ? 1 : 0, row.id)
+        }
+      })
+      tx()
+    }
+    this.db.pragma('user_version = 1')
   }
 
   close(): void {

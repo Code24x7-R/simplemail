@@ -17,6 +17,7 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
   `is:promo`, `before:`, `after:`, `in:archive`, `list:`; scope selector for this account,
   this archive, all archives, or everything.
 - Compose / reply / forward, attachments, local draft autosave, SMTP OAuth2 sending.
+- Document attachments separated from inline styling images (logos/backgrounds collapse behind a toggle).
 - Smart move picker with local suggestions and reasons, undoable moves.
 - Local classification (receipts, lists, promotions, alerts), subscriptions view, unsubscribe.
 - Read-only Outlook PST attach and import (own `archive.db`, resumable, cancellable, deduplicated).

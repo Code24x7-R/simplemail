@@ -84,6 +84,41 @@ describe('PST message mapping', () => {
     expect(text).not.toContain('fonttbl')
   })
 
+  it('classifies inline PST images separately from documents', () => {
+    const mapped = mapPstMessage({
+      ...baseRaw,
+      attachments: [
+        {
+          filename: 'logo.png',
+          mimeType: 'image/png',
+          size: 4000,
+          contentId: 'logo@test',
+          hiddenInHtml: true,
+          content: new Uint8Array([1, 2, 3])
+        },
+        {
+          filename: 'report.pdf',
+          mimeType: 'application/pdf',
+          size: 9000,
+          content: new Uint8Array([4, 5, 6])
+        }
+      ]
+    })
+    expect(mapped.message.attachments.map((a) => a.kind)).toEqual(['inline', 'attachment'])
+    expect(mapped.message.hasAttachments).toBe(true)
+    expect(mapped.message.attachments[0].contentId).toBe('logo@test')
+  })
+
+  it('does not mark an inline-images-only message as having attachments', () => {
+    const mapped = mapPstMessage({
+      ...baseRaw,
+      attachments: [
+        { filename: 'image001.png', mimeType: 'image/png', size: 3000, content: new Uint8Array([1]) }
+      ]
+    })
+    expect(mapped.message.hasAttachments).toBe(false)
+  })
+
   it('synthesizes a deterministic Message-ID when missing', () => {
     const a = mapPstMessage(baseRaw)
     const b = mapPstMessage(baseRaw)

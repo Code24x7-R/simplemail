@@ -391,7 +391,11 @@ export class Repository {
       declaredMimeType: a.declaredMimeType,
       size: a.size,
       contentId: a.contentId,
-      embeddedMessage: a.embeddedMessage
+      embeddedMessage: a.embeddedMessage,
+      warning: a.warning,
+      kind: a.kind,
+      disposition: a.disposition,
+      related: a.related
     }))
     this.db
       .prepare(

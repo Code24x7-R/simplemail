@@ -16,7 +16,13 @@ import {
   parseListUnsubscribe,
   providerSpamSignal
 } from '@shared/mail/headers'
-import { assessAttachment, isExecutableAttachment, sanitizeFilename } from '@shared/mail/attachments'
+import {
+  assessAttachment,
+  classifyAttachment,
+  isExecutableAttachment,
+  partitionAttachments,
+  sanitizeFilename
+} from '@shared/mail/attachments'
 
 describe('IMAP command builders', () => {
   it('compresses UID sets', () => {
@@ -195,6 +201,37 @@ describe('address and header parsing', () => {
       available: false
     })
     expect(parseListUnsubscribe({ 'list-unsubscribe': ['garbage'] })).toMatchObject({ available: false })
+  })
+})
+
+describe('inline image classification', () => {
+  const base = { filename: 'photo.jpg', mimeType: 'image/jpeg', size: 200_000 }
+
+  it('keeps documents and explicitly attached images visible', () => {
+    expect(classifyAttachment({ filename: 'report.pdf', mimeType: 'application/pdf', size: 9000 })).toBe('attachment')
+    expect(
+      classifyAttachment({ ...base, contentId: 'x', disposition: 'attachment' })
+    ).toBe('attachment')
+    expect(classifyAttachment({ ...base, size: 2 * 1024 * 1024, contentId: 'x' })).toBe('attachment')
+  })
+
+  it('hides small cid, related and Outlook image parts', () => {
+    expect(classifyAttachment({ filename: 'logo.png', mimeType: 'image/png', size: 8000 })).toBe('inline')
+    expect(classifyAttachment({ ...base, size: 30_000, contentId: 'x' })).toBe('inline')
+    expect(classifyAttachment({ ...base, size: 30_000, related: true })).toBe('inline')
+    expect(classifyAttachment({ ...base, size: 30_000, disposition: 'inline' })).toBe('inline')
+    expect(classifyAttachment({ filename: 'image007.png', mimeType: 'image/png', size: 60_000 })).toBe('inline')
+    expect(classifyAttachment({ ...base, size: 5000 })).toBe('inline')
+  })
+
+  it('partitions stored metadata and falls back for older rows', () => {
+    const result = partitionAttachments([
+      { filename: 'report.pdf', mimeType: 'application/pdf', size: 9000 },
+      { filename: 'image001.png', mimeType: 'image/png', size: 7000 },
+      { filename: 'logo.png', mimeType: 'image/png', size: 4000, kind: 'inline' }
+    ])
+    expect(result.documents.map((a) => a.filename)).toEqual(['report.pdf'])
+    expect(result.inline.map((a) => a.filename)).toEqual(['image001.png', 'logo.png'])
   })
 })
 

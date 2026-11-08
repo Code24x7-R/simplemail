@@ -68,6 +68,8 @@ export interface MessageSummary {
   archiveId?: string
 }
 
+export type AttachmentKind = 'attachment' | 'inline'
+
 export interface AttachmentMeta {
   id: string
   filename: string
@@ -77,6 +79,10 @@ export interface AttachmentMeta {
   contentId?: string
   embeddedMessage?: boolean
   warning?: string
+  /** `inline` = styling image (logo, background, spacer), not a document. */
+  kind?: AttachmentKind
+  disposition?: 'inline' | 'attachment' | 'unknown'
+  related?: boolean
 }
 
 export interface MessageDetail extends MessageSummary {
@@ -123,6 +129,10 @@ export interface RemoteAttachment {
   embeddedMessage?: boolean
   declaredMimeType?: string
   warning?: string
+  /** `inline` = styling image (logo, background, spacer), not a document. */
+  kind?: AttachmentKind
+  disposition?: 'inline' | 'attachment' | 'unknown'
+  related?: boolean
 }
 
 export interface RemoteMessage extends RemoteHeader {

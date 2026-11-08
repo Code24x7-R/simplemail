@@ -1,7 +1,7 @@
 import { simpleParser, type ParsedMail, type AddressObject } from 'mailparser'
 import type { MailAddress, MessageFlags, RemoteAttachment, RemoteHeader, RemoteMessage } from '@shared/types'
 import { dedupeAddresses } from '@shared/mail/addresses'
-import { assessAttachment } from '@shared/mail/attachments'
+import { assessAttachment, classifyAttachment } from '@shared/mail/attachments'
 import type { HeaderMap } from '@shared/mail/headers'
 
 function headerToString(value: unknown): string {
@@ -100,15 +100,34 @@ export async function parseRawMessage(raw: Buffer, options: ParseOptions): Promi
     const sniffed = await sniff(content)
     const filename = attachment.filename ?? `attachment-${attachments.length + 1}`
     const assessment = assessAttachment(filename, declared, sniffed)
+    const mimeType = sniffed ?? declared
+    const embeddedMessage = declared === 'message/rfc822'
+    const disposition =
+      attachment.contentDisposition === 'inline' || attachment.contentDisposition === 'attachment'
+        ? attachment.contentDisposition
+        : 'unknown'
+    const related = Boolean(attachment.related)
+    const size = content.length || attachment.size || 0
     attachments.push({
       filename,
-      mimeType: sniffed ?? declared,
+      mimeType,
       declaredMimeType: declared,
-      size: content.length ?? attachment.size ?? 0,
+      size,
       contentId: attachment.cid ?? undefined,
       content: new Uint8Array(content),
-      embeddedMessage: declared === 'message/rfc822',
-      warning: assessment.warning
+      embeddedMessage,
+      warning: assessment.warning,
+      disposition,
+      related,
+      kind: classifyAttachment({
+        filename,
+        mimeType,
+        size,
+        contentId: attachment.cid ?? undefined,
+        disposition,
+        related,
+        embeddedMessage
+      })
     })
   }
 
@@ -126,7 +145,7 @@ export async function parseRawMessage(raw: Buffer, options: ParseOptions): Promi
     date: parsed.date ? parsed.date.getTime() : 0,
     size: raw.length,
     flags: options.flags ?? DEFAULT_FLAGS,
-    hasAttachments: attachments.length > 0,
+    hasAttachments: attachments.some((a) => a.kind === 'attachment'),
     snippet: snippetOf(text, html),
     inReplyTo: parsed.inReplyTo,
     references,

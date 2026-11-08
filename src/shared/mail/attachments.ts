@@ -1,3 +1,85 @@
+export type AttachmentKind = 'attachment' | 'inline'
+
+export interface AttachmentClassifyInput {
+  filename: string
+  mimeType: string
+  size: number
+  contentId?: string
+  disposition?: 'inline' | 'attachment' | 'unknown'
+  related?: boolean
+  embeddedMessage?: boolean
+  hiddenInHtml?: boolean
+}
+
+const INLINE_SIZE_LIMIT = 512 * 1024
+const TINY_IMAGE_LIMIT = 16 * 1024
+const STYLING_IMAGE_NAME = /(^|[-_. ])(logo|signature|spacer|pixel|transparent|icon|banner|background|divider|social|facebook|twitter|linkedin|instagram)([-_. ]|$)/i
+const OUTLOOK_INLINE_NAME = /^image\d{1,4}\.(png|gif|jpe?g|webp)$/i
+
+function looksLikeStylingImage(filename: string): boolean {
+  return STYLING_IMAGE_NAME.test(filename) || OUTLOOK_INLINE_NAME.test(filename)
+}
+
+/**
+ * Separates document attachments from images used only to style the HTML body.
+ * Conservative: an image explicitly marked as an attachment always stays a
+ * document, and large cid images (pasted photos) remain visible attachments.
+ */
+export function classifyAttachment(input: AttachmentClassifyInput): AttachmentKind {
+  if (input.embeddedMessage) return 'attachment'
+  const mime = (input.mimeType || '').toLowerCase()
+  if (!mime.startsWith('image/')) return 'attachment'
+  if (input.disposition === 'attachment') return 'attachment'
+
+  const stylingName = looksLikeStylingImage(input.filename)
+  const markedInline =
+    Boolean(input.contentId) ||
+    input.related === true ||
+    input.disposition === 'inline' ||
+    input.hiddenInHtml === true
+
+  if (markedInline && input.size <= INLINE_SIZE_LIMIT) return 'inline'
+  if (markedInline && stylingName) return 'inline'
+  if (input.size <= TINY_IMAGE_LIMIT) return 'inline'
+  if (stylingName) return 'inline'
+  return 'attachment'
+}
+
+export interface AttachmentLike {
+  filename: string
+  mimeType: string
+  size: number
+  contentId?: string
+  disposition?: 'inline' | 'attachment' | 'unknown'
+  related?: boolean
+  embeddedMessage?: boolean
+  kind?: AttachmentKind
+}
+
+/** Group attachments for the reading pane; falls back to the heuristic for older cached rows. */
+export function partitionAttachments<T extends AttachmentLike>(
+  attachments: T[]
+): { documents: T[]; inline: T[] } {
+  const documents: T[] = []
+  const inline: T[] = []
+  for (const attachment of attachments) {
+    const kind =
+      attachment.kind ??
+      classifyAttachment({
+        filename: attachment.filename,
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+        contentId: attachment.contentId,
+        disposition: attachment.disposition,
+        related: attachment.related,
+        embeddedMessage: attachment.embeddedMessage
+      })
+    if (kind === 'inline') inline.push(attachment)
+    else documents.push(attachment)
+  }
+  return { documents, inline }
+}
+
 export interface AttachmentAssessment {
   warning?: string
   mismatch: boolean

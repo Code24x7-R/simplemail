@@ -139,7 +139,7 @@ export function MessageList() {
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
             {loading
               ? 'Loading…'
-              : `${total} ${search ? 'results' : 'messages'}${search ? ` · ${scopeLabel}` : ''}`}
+              : `${total} ${search ? (total === 1 ? 'result' : 'results') : 'messages'}${search ? ` · ${scopeLabel}` : ''}`}
           </span>
         </div>
         <form
