@@ -150,7 +150,7 @@ export class PstService {
   private store(archiveId: string): ArchiveStore {
     let store = this.stores.get(archiveId)
     if (!store) {
-      store = new ArchiveStore(this.deps.createArchivePath(archiveId))
+      store = new ArchiveStore(this.deps.createArchivePath(archiveId), archiveId)
       this.stores.set(archiveId, store)
     }
     return store

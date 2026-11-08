@@ -139,6 +139,9 @@ describe('PST import', () => {
     expect(folders.length).toBeGreaterThan(1)
     const messages = await service.archiveMessages(archiveId, folders[0].path, 0, 50)
     expect(messages.length).toBeGreaterThan(0)
+    // The message list must carry the archive ID (not the archive DB path) so
+    // opening a message can resolve the archive again.
+    expect(messages[0].archiveId).toBe(archiveId)
     const detail = await service.archiveMessage(archiveId, messages[0].uid)
     expect(detail.html ?? '').not.toMatch(/<script/i)
     expect(detail.html ?? '').not.toMatch(/onerror/i)
@@ -163,6 +166,30 @@ describe('PST import', () => {
     // "Clear local cache" must not touch imported archives.
     repo.clearCache()
     expect((await service.archiveMessages(archiveId, folders[0].path, 0, 10)).length).toBeGreaterThan(0)
+  })
+
+  it('supports multiple imported archives and resolves messages per archive', async () => {
+    current = harness({ total: 24 })
+    const { service, events } = current
+    const first = await service.import(pstFile(current.dir, 'first.pst'))
+    await waitFor(() => events.some((e) => e.channel === 'pst:done' && e.payload.archiveId === first.archiveId))
+    const second = await service.import(pstFile(current.dir, 'second.pst'))
+    await waitFor(() => events.some((e) => e.channel === 'pst:done' && e.payload.archiveId === second.archiveId))
+    expect(service.listArchives()).toHaveLength(2)
+    expect(first.archiveId).not.toBe(second.archiveId)
+
+    for (const archiveId of [first.archiveId, second.archiveId]) {
+      const folders = await service.archiveFolders(archiveId)
+      const list = await service.archiveMessages(archiveId, folders[0].path, 0, 20)
+      expect(list.length).toBeGreaterThan(0)
+      for (const message of list) expect(message.archiveId).toBe(archiveId)
+      const detail = await service.archiveMessage(archiveId, list[0].uid, list[0].folderPath)
+      expect(detail.archiveId).toBe(archiveId)
+      expect(detail.html ?? detail.text).toBeTruthy()
+    }
+
+    await service.remove(first.archiveId, true)
+    expect(service.listArchives().map((a) => a.id)).toEqual([second.archiveId])
   })
 
   it('cancels, then resumes without duplicates', async () => {

@@ -4,3 +4,4 @@ date | id | bug/feature | tier | area | cause | req-ids | rung | evidence | note
 2026-11-08 | PST-SCAN-02 | bug | L | pst | input-validation | PST-02,PST-12 | 4 | automated-pass | real Unicode PST read-only scan: format+counts correct, 2 search folders skipped, warnings empty
 2026-11-08 | PST-IMPORT-01 | bug | L | pst | async-stale | PST-05,PST-10 | 4 | automated-pass | real 5772-msg import 4m48s 0 failed; timeouts 300s w/ op name, opening phase, message-based %, real byte sizes, 20msg/s estimate
 2026-11-08 | PST-ARCHIVE-01 | bug | M | pst-ui | ui-state | PST-11 | 3 | automated-pass | archives:changed on create+done, auto-expand newest archive, lowercase %APPDATA%\simplemail pinned
+2026-11-08 | PST-ARCHIVE-02 | bug | M | pst | input-validation | PST-09,PST-11 | 4 | automated-pass | summaries carried DB path as archiveId; now row id; multi-archive test; real copied profile message opens

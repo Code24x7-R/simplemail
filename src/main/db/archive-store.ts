@@ -58,7 +58,10 @@ export class ArchiveStore {
   private db: Database.Database
   readonly path: string
 
-  constructor(path: string) {
+  constructor(
+    path: string,
+    private readonly archiveId: string = path
+  ) {
     this.path = path
     this.db = new Database(path)
     this.db.pragma('journal_mode = WAL')
@@ -176,7 +179,7 @@ export class ArchiveStore {
       flags: JSON.parse(String(row.flags_json)) as MessageFlags,
       snippet: String(row.snippet),
       hasAttachments: Boolean(row.has_attachments),
-      archiveId: this.path
+      archiveId: this.archiveId
     }
   }
 

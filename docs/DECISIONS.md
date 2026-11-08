@@ -249,3 +249,25 @@ message cache, tokens and imported archives. Logs: `%APPDATA%\simplemail\logs\ma
 appearing in `listArchives`; component test asserts the store reloads and auto-expands on
 `pst:done`. The real import on this machine produced `archive.pst` (195 MB, 19 folders, 10,542
 messages) and the row is readable from the main database.
+
+## Bugfix: archive messages failed with "Archive not found"
+
+**Symptom:** imported archives listed folders and messages, but opening any message showed
+`Archive not found`.
+
+**Root cause:** `ArchiveStore` only knew its database file path. `mapSummary()` stamped every
+`MessageSummary.archiveId` with that path (for example `…\archives\d2b1d3df.db`) instead of the
+archive row ID. The renderer then called `mail:get` with the path, and `Repository.getArchive()`
+correctly failed to find an archive with that ID. Folder listing worked because it used the real
+ID from the sidebar target.
+
+**Fix:** `ArchiveStore` now receives its archive ID from `PstService` and stamps summaries with
+it. `archiveMessage`, `archiveMessages`, search results and attachments therefore all resolve
+the same archive. Multiple imported archives are keyed independently.
+
+**Tests:** the PST integration suite now asserts `messages[0].archiveId === archiveId`, opens a
+message through that ID, and imports two PSTs side by side, checking each archive's messages and
+detail resolve to their own ID, then removes one without affecting the other.
+
+**Verified on the real archive:** with a copy of the user profile, `archive.pst → Inbox → first
+message` rendered in the reading pane (iframe) with no `Archive not found`.
