@@ -63,6 +63,12 @@ export default function App() {
         return
       }
       const state = useStore.getState()
+      const canSelect = !state.search.trim() && state.target?.kind === 'mail'
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && canSelect) {
+        event.preventDefault()
+        state.selectAllLoaded()
+        return
+      }
       const index = state.messages.findIndex((m) => m.uid === state.selectedUid)
       const openAt = (next: number): void => {
         const message = state.messages[next]
@@ -94,6 +100,9 @@ export default function App() {
         case 'm':
           void state.openMove()
           break
+        case 'x':
+          if (canSelect && state.selectedUid != null) state.toggleSelected(state.selectedUid)
+          break
         case 'u':
           if (state.detail) {
             void state.action(state.detail.flags.seen ? 'markUnread' : 'markRead')
@@ -109,6 +118,7 @@ export default function App() {
           if (state.archiveToRemove) state.cancelRemoveArchive()
           else if (state.compose) state.closeCompose()
           else if (state.move) state.closeMove()
+          else if (state.selectedUids.length > 1) state.clearSelection()
           else if (state.view !== 'mail') void state.setView('mail')
           break
         default:

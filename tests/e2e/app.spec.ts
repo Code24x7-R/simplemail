@@ -67,9 +67,9 @@ test('viewer is sandboxed with no Node, no bridge and no scripts', async () => {
 
 test('compose window sends exactly one message through the demo SMTP server', async () => {
   await page.getByRole('button', { name: 'Compose' }).click()
-  await page.getByLabel('To').fill('alice@friend.test')
-  await page.getByLabel('Message body').fill('Hello from the E2E test')
-  await page.getByLabel('Subject').fill('E2E subject')
+  await page.getByLabel('To', { exact: true }).fill('alice@friend.test')
+  await page.getByLabel('Message body', { exact: true }).fill('Hello from the E2E test')
+  await page.getByLabel('Subject', { exact: true }).fill('E2E subject')
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.getByText('Message sent')).toBeVisible({ timeout: 20_000 })
 })
@@ -82,4 +82,15 @@ test('move picker offers deterministic folder choices', async () => {
   const dialog = page.getByRole('dialog', { name: 'Move messages' })
   await dialog.getByRole('button', { name: /Archive/ }).first().click()
   await expect(page.getByText(/Moved 1 message/)).toBeVisible({ timeout: 20_000 })
+})
+
+test('multi-select archives several messages at once', async () => {
+  const checkboxes = page.getByRole('checkbox', { name: /^Select message:/ })
+  await checkboxes.first().check()
+  await checkboxes.nth(1).check()
+  const group = page.getByRole('group', { name: 'Bulk actions in message list' })
+  await expect(group).toBeVisible()
+  await group.getByRole('button', { name: 'Archive selected messages' }).click()
+  await expect(page.getByText('Archived 2 messages')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('group', { name: 'Bulk actions in message list' })).toHaveCount(0)
 })

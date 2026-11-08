@@ -28,7 +28,7 @@ Commands used:
 |---|---|---|
 | UX-01 | failed | Three panes implemented; collapses to two/one pane on narrow windows is not implemented (fixed pane widths). |
 | UX-02 | automated-pass | `tests/component/ui.test.tsx` renders 10,000 rows with < 40 DOM rows. |
-| UX-03 | manual-pass | j/k, c, r, e, Delete, m, u, /, Escape; visible focus ring, ARIA labels, listbox semantics. Not all listed shortcuts (report junk) are bound. |
+| UX-03 | manual-pass | j/k, c, r, e, Delete, m, u, /, Escape; multi-select via checkboxes, Ctrl/Cmd+click, Shift+click, select-all, x and Ctrl+A; focus ring, ARIA labels, listbox semantics. Not all listed shortcuts (report junk) are bound. |
 | UX-04 | manual-pass | Empty/loading/offline-queue/auth-expired/error states present in UI + toasts. |
 | UX-05 | manual-pass | Compact light/dark design verified in the running app. |
 | UX-06 | manual-pass | Bounds persisted in `window-state.json`, min size enforced; multi-monitor clamping not exercised. |
@@ -55,7 +55,7 @@ Commands used:
 | MAIL-02 | automated-pass | Folder special-use + name fallback unit tests; integration lists INBOX/Sent/Junk/Trash/Archive. |
 | MAIL-03 | automated-pass | Sync planner unit tests (initial bound, UIDVALIDITY reset, incremental, flag-only) + sync against the mock. |
 | MAIL-04 | failed | IDLE is started/stopped via imapflow’s automatic IDLE; no explicit reconnect/backoff or periodic re-issue loop. |
-| MAIL-05 | failed | Optimistic flags, chunked moves and outbox queue/replay exist; offline queue replay and “folder renamed / message gone” conflicts are not covered by tests. |
+| MAIL-05 | failed | Optimistic flags, chunked moves, outbox queue/replay and multi-select Move/Delete/Archive/Junk exist; offline queue replay and “folder renamed / message gone” conflicts are not covered by tests. |
 | MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo only (Gmail/Microsoft auto-save recorded). |
 | MAIL-07 | failed | Plain-text compose/reply/forward + local draft autosave work (component test); rich text and server-side draft sync are not built (Should). |
 | MAIL-08 | automated-pass | Attachment list/save via dialog, magic-byte sniffing and mismatch/executable warnings tested; inline styling images are classified separately from documents (unit, MIME integration, component tests, real-archive E2E). |
@@ -175,10 +175,10 @@ search/100k         : 1.2 ms (100 hits)
 | ID | Status | Evidence |
 |---|---|---|
 | SORT-01 | manual-pass | No move/hide/unsubscribe without a user action; classification is local. |
-| SORT-02 | failed | Move picker with filter, recents-style list and up to 3 suggestions + reasons; multi-selection UI is absent. |
+| SORT-02 | failed | Move picker with filter, recent folders and up to 3 suggestions + reasons, and multi-selection (checkboxes, Ctrl/Shift, select-all) now move the whole selection; context menu and drag-and-drop are still absent. |
 | SORT-03 | automated-pass | `suggestFolders` tests: evidence threshold, recency decay, list/thread signals, deterministic tie-break, reasons, junk/trash content ban. |
 | SORT-04 | automated-pass | Learning only from user moves; rule-driven moves pass `learn:false`; reset tested. |
-| SORT-05 | failed | MOVE / COPY+UID EXPUNGE fallback, chunking, copy-UID capture, undo and confirmation are tested; bulk-move cancel is not implemented. |
+| SORT-05 | failed | MOVE / COPY+UID EXPUNGE fallback, chunking, copy-UID capture, undo and confirmation are tested; multi-message moves use the full UID set; bulk-move cancel/progress is not implemented. |
 | SORT-06 | failed | “Junk” moves to the special-use folder; `$Junk` keyword setting and “Empty Junk” are not implemented. |
 | SORT-07 | failed | High-severity messages hide unsubscribe and show warnings; extra image confirmation specifically for Junk is not implemented. |
 | SORT-08 | failed | `assessSender` + banner tested (auth results, display-name/reply-to spoof, lookalikes, link mismatch, provider spam); “Not suspicious” dismissal memory is not implemented. |

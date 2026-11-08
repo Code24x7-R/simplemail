@@ -4,6 +4,7 @@ import { partitionAttachments } from '@shared/mail/attachments'
 import { addressesToText } from '@shared/mail/addresses'
 import { useStore } from '../store'
 import { SafeMessageHtml } from './SafeMessageHtml'
+import { BulkActions } from './BulkActions'
 import { invoke, errorMessage } from '../lib/api'
 
 function formatFull(ts: number): string {
@@ -27,6 +28,8 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const llmBusy = useStore((s) => s.llmBusy)
   const toast = useStore((s) => s.toast)
   const unsubscribe = useStore((s) => s.unsubscribe)
+  const reportJunkStore = useStore((s) => s.reportJunk)
+  const selectedUids = useStore((s) => s.selectedUids)
   const [showInlineImages, setShowInlineImages] = useState(false)
 
   useEffect(() => {
@@ -35,6 +38,20 @@ export function ReadingPane({ dark }: { dark: boolean }) {
 
   if (loading) {
     return <div className="flex flex-1 items-center justify-center text-sm text-slate-500">Loading message…</div>
+  }
+  if (selectedUids.length > 1) {
+    return (
+      <section className="flex min-w-0 flex-1 flex-col gap-3 bg-white p-6 dark:bg-slate-900">
+        <div>
+          <h2 className="text-base font-semibold">{selectedUids.length} messages selected</h2>
+          <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+            Choose an action for the whole selection. Moves and deletes are confirmed for large
+            selections and remain undoable where the server supports it.
+          </p>
+        </div>
+        <BulkActions count={selectedUids.length} />
+      </section>
+    )
   }
   if (!detail) {
     return (
@@ -54,21 +71,9 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const from = detail.from[0]
   const senderDomain = from?.address.split('@')[1] ?? ''
 
-  async function reportJunk() {
+  function reportJunk() {
     if (!target || target.kind !== 'mail' || !junk) return
-    try {
-      await invoke('mail:move', {
-        accountId: target.accountId,
-        from: detail!.folderPath,
-        to: junk.path,
-        uids: [detail!.uid],
-        confirm: true
-      })
-      toast('success', 'Moved to Junk')
-      await useStore.getState().reloadMessages()
-    } catch (err) {
-      toast('error', errorMessage(err))
-    }
+    void reportJunkStore([detail!.uid])
   }
 
   async function saveAttachment(attachmentId: string) {

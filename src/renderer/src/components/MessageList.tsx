@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MessageSummary } from '@shared/types'
 import { useStore, type SearchScope } from '../store'
+import { BulkActions } from './BulkActions'
 
 const ROW_HEIGHT = 72
 
@@ -28,27 +29,57 @@ const CATEGORY_LABEL: Record<string, string> = {
 function Row({
   message,
   selected,
-  onOpen
+  focused,
+  selectable,
+  onOpen,
+  onToggle,
+  onRange
 }: {
   message: MessageSummary
   selected: boolean
+  focused: boolean
+  selectable: boolean
   onOpen: () => void
+  onToggle: () => void
+  onRange: () => void
 }) {
   const sender = message.from[0]
   const name = sender?.name || sender?.address || '(unknown sender)'
   const unread = !message.flags.seen
   return (
-    <button
-      onClick={onOpen}
+    <div
+      onClick={(event) => {
+        if (event.shiftKey && selectable) onRange()
+        else if ((event.ctrlKey || event.metaKey) && selectable) onToggle()
+        else onOpen()
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') onOpen()
+        if (event.key === ' ' && selectable) {
+          event.preventDefault()
+          onToggle()
+        }
+      }}
+      tabIndex={0}
       aria-selected={selected}
       role="option"
-      className={`absolute left-0 right-0 flex h-[72px] items-start gap-3 border-b px-3 py-2 text-left ${
+      className={`absolute left-0 right-0 flex h-[72px] cursor-default items-start gap-2 border-b px-3 py-2 text-left ${
         selected
           ? 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/40'
           : 'border-slate-100 hover:bg-slate-50 dark:border-slate-800/70 dark:hover:bg-slate-800/40'
-      }`}
+      } ${focused ? 'border-l-2 border-l-blue-600' : ''}`}
       style={{ top: 0 }}
     >
+      {selectable && (
+        <input
+          type="checkbox"
+          checked={selected}
+          aria-label={`Select message: ${message.subject || '(no subject)'}`}
+          onClick={(event) => event.stopPropagation()}
+          onChange={onToggle}
+          className="mt-1.5 h-3.5 w-3.5 shrink-0 accent-blue-700"
+        />
+      )}
       <span
         className={`mt-1 h-2 w-2 shrink-0 rounded-full ${unread ? 'bg-blue-600' : 'bg-transparent'}`}
         aria-label={unread ? 'Unread' : ''}
@@ -74,7 +105,7 @@ function Row({
           ) : null}
         </span>
       </span>
-    </button>
+    </div>
   )
 }
 
@@ -83,7 +114,12 @@ export function MessageList() {
   const total = useStore((s) => s.total)
   const loading = useStore((s) => s.loadingMessages)
   const selectedUid = useStore((s) => s.selectedUid)
+  const selectedUids = useStore((s) => s.selectedUids)
   const openMessage = useStore((s) => s.openMessage)
+  const toggleSelected = useStore((s) => s.toggleSelected)
+  const selectRange = useStore((s) => s.selectRange)
+  const selectAllLoaded = useStore((s) => s.selectAllLoaded)
+  const clearSelection = useStore((s) => s.clearSelection)
   const target = useStore((s) => s.target)
   const search = useStore((s) => s.search)
   const searchScope = useStore((s) => s.searchScope)
@@ -94,6 +130,7 @@ export function MessageList() {
   const [query, setQuery] = useState(search)
   const [scrollTop, setScrollTop] = useState(0)
   const viewportRef = useRef<HTMLDivElement>(null)
+  const selectAllRef = useRef<HTMLInputElement>(null)
   const [viewportHeight, setViewportHeight] = useState(600)
 
   useEffect(() => {
@@ -119,6 +156,13 @@ export function MessageList() {
   const visible = messages.slice(start, start + visibleCount)
 
   const title = target?.kind === 'virtual' ? 'Subscriptions' : (target?.name ?? 'Mail')
+  const selectable = !search.trim() && target?.kind === 'mail'
+  const allSelected = messages.length > 0 && selectedUids.length === messages.length
+  const someSelected = selectedUids.length > 0 && !allSelected
+
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected
+  }, [someSelected])
   const inArchive = target?.kind === 'archive'
   const currentArchive = inArchive ? archives.find((a) => a.id === target.archiveId) : undefined
   const archiveLinked = currentArchive?.mode === 'attach'
@@ -134,9 +178,24 @@ export function MessageList() {
   return (
     <section className="flex h-full w-[380px] shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
       <div className="border-b border-slate-200 px-3 py-2 dark:border-slate-800">
-        <div className="mb-1 flex items-center justify-between">
-          <h2 className="truncate text-sm font-semibold">{title}</h2>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            {selectable && (
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                aria-label="Select all loaded messages"
+                checked={allSelected}
+                onChange={(event) => {
+                  if (event.target.checked) selectAllLoaded()
+                  else clearSelection()
+                }}
+                className="h-3.5 w-3.5 shrink-0 accent-blue-700"
+              />
+            )}
+            <h2 className="truncate text-sm font-semibold">{title}</h2>
+          </div>
+          <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
             {loading
               ? 'Loading…'
               : `${total} ${search ? (total === 1 ? 'result' : 'results') : 'messages'}${search ? ` · ${scopeLabel}` : ''}`}
@@ -173,6 +232,11 @@ export function MessageList() {
             </button>
           )}
         </form>
+        {selectable && selectedUids.length > 1 && (
+          <div className="mt-1">
+            <BulkActions count={selectedUids.length} compact />
+          </div>
+        )}
         <div className="mt-1 flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
           <label htmlFor="search-scope">Search in</label>
           <select
@@ -211,8 +275,12 @@ export function MessageList() {
             <div key={message.id} style={{ position: 'absolute', top: (start + i) * ROW_HEIGHT, left: 0, right: 0 }}>
               <Row
                 message={message}
-                selected={message.uid === selectedUid}
+                selected={selectedUids.includes(message.uid)}
+                focused={message.uid === selectedUid}
+                selectable={selectable}
                 onOpen={() => void openMessage(message.uid)}
+                onToggle={() => toggleSelected(message.uid)}
+                onRange={() => selectRange(message.uid)}
               />
             </div>
           ))}

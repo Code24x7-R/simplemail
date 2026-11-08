@@ -149,6 +149,8 @@ interface State {
   messages: MessageSummary[]
   total: number
   selectedUid: number | null
+  selectedUids: number[]
+  selectionAnchor: number | null
   detail: MessageDetail | null
   loadingMessages: boolean
   loadingDetail: boolean
@@ -177,6 +179,10 @@ interface State {
   selectTarget(target: Target): Promise<void>
   openMessage(uid: number): Promise<void>
   closeMessage(): void
+  toggleSelected(uid: number): void
+  selectRange(uid: number): void
+  selectAllLoaded(): void
+  clearSelection(): void
   reloadMessages(): Promise<void>
   runSearch(query: string): Promise<void>
   clearSearch(): Promise<void>
@@ -204,6 +210,7 @@ interface State {
   clearLlm(): void
   loadSubscriptions(): Promise<void>
   unsubscribe(row: SubscriptionRow, method: 'oneClick' | 'mailto' | 'browser'): Promise<void>
+  reportJunk(uids?: number[]): Promise<void>
   pickPst(): Promise<void>
   scanPst(path: string): Promise<void>
   startImport(mode: 'import' | 'attach'): Promise<void>
@@ -267,6 +274,8 @@ export const useStore = create<State>((set, get) => ({
   messages: [],
   total: 0,
   selectedUid: null,
+  selectedUids: [],
+  selectionAnchor: null,
   detail: null,
   loadingMessages: false,
   loadingDetail: false,
@@ -339,7 +348,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async selectAccount(id) {
-    set({ accountId: id, target: null, messages: [], detail: null, selectedUid: null, view: 'mail' })
+    set({ accountId: id, target: null, messages: [], detail: null, selectedUid: null, selectedUids: [], selectionAnchor: null, view: 'mail' })
     try {
       const folders = ((await invoke('mail:folders', { accountId: id })) as Folder[]) ?? []
       set({ folders })
@@ -370,6 +379,8 @@ export const useStore = create<State>((set, get) => ({
     set({
       target,
       selectedUid: null,
+      selectedUids: [],
+      selectionAnchor: null,
       detail: null,
       search: '',
       searchScope,
@@ -394,6 +405,7 @@ export const useStore = create<State>((set, get) => ({
           searchParams(target, get().searchScope, search, get().accountId)
         )) as { messages: MessageSummary[] }
         set({ messages: result.messages, total: result.messages.length, loadingMessages: false })
+        get().clearSelection()
         return
       }
       const payload =
@@ -401,7 +413,18 @@ export const useStore = create<State>((set, get) => ({
           ? { accountId: target.accountId, folderPath: target.folderPath, offset: 0, limit: 300 }
           : { archiveId: target.archiveId, folderPath: target.folderPath, offset: 0, limit: 300 }
       const result = (await invoke('mail:list', payload)) as { messages: MessageSummary[]; total: number }
-      set({ messages: result.messages, total: result.total, loadingMessages: false })
+      const available = new Set(result.messages.map((m) => m.uid))
+      const selectedUids = get().selectedUids.filter((uid) => available.has(uid))
+      const currentUid = get().selectedUid
+      const selectedUid = currentUid && available.has(currentUid) ? currentUid : (selectedUids[0] ?? null)
+      set({
+        messages: result.messages,
+        total: result.total,
+        selectedUids,
+        selectedUid,
+        detail: selectedUid ? get().detail : null,
+        loadingMessages: false
+      })
     } catch (err) {
       set({ loadingMessages: false })
       get().toast('error', errorMessage(err))
@@ -444,7 +467,15 @@ export const useStore = create<State>((set, get) => ({
     const target = get().target
     if (!target || target.kind === 'virtual') return
     const summary = get().messages.find((m) => m.uid === uid)
-    set({ selectedUid: uid, loadingDetail: true, detail: null, llmOutput: '', llmKind: null })
+    set({
+      selectedUid: uid,
+      selectedUids: [uid],
+      selectionAnchor: uid,
+      loadingDetail: true,
+      detail: null,
+      llmOutput: '',
+      llmKind: null
+    })
     try {
       const payload = summary?.archiveId
         ? { archiveId: summary.archiveId, folderPath: summary.folderPath, uid }
@@ -463,7 +494,47 @@ export const useStore = create<State>((set, get) => ({
   },
 
   closeMessage() {
-    set({ selectedUid: null, detail: null })
+    set({ selectedUid: null, selectedUids: [], selectionAnchor: null, detail: null })
+  },
+
+  toggleSelected(uid) {
+    const current = get().selectedUids
+    const next = current.includes(uid) ? current.filter((u) => u !== uid) : [...current, uid]
+    set({ selectedUids: next, selectionAnchor: uid, selectedUid: next[next.length - 1] ?? null })
+    if (next.length === 1) void get().openMessage(next[0])
+    else if (next.length === 0) set({ selectedUid: null, detail: null })
+    else set({ detail: null })
+  },
+
+  selectRange(uid) {
+    const messages = get().messages
+    const anchor = get().selectionAnchor ?? get().selectedUid ?? uid
+    const from = messages.findIndex((m) => m.uid === anchor)
+    const to = messages.findIndex((m) => m.uid === uid)
+    if (from < 0 || to < 0) {
+      void get().openMessage(uid)
+      return
+    }
+    const [lo, hi] = from <= to ? [from, to] : [to, from]
+    const uids = messages.slice(lo, hi + 1).map((m) => m.uid)
+    set({ selectedUids: uids, selectedUid: uid, detail: null })
+    if (uids.length === 1) void get().openMessage(uid)
+  },
+
+  selectAllLoaded() {
+    const messages = get().messages
+    if (!messages.length) return
+    set({
+      selectedUids: messages.map((m) => m.uid),
+      selectedUid: messages[0].uid,
+      selectionAnchor: messages[0].uid,
+      detail: null
+    })
+    if (messages.length === 1) void get().openMessage(messages[0].uid)
+  },
+
+  clearSelection() {
+    set({ selectedUids: [], selectedUid: null, selectionAnchor: null, detail: null })
   },
 
   async setView(view) {
@@ -597,8 +668,16 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     const currentUid = get().selectedUid
-    const selected = uids ?? (currentUid != null ? [currentUid] : [])
+    const selected =
+      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
     if (!selected.length) return
+    if (
+      (action === 'delete' || action === 'archive') &&
+      selected.length > 50 &&
+      !window.confirm(`Move ${selected.length} messages?`)
+    ) {
+      return
+    }
     try {
       await invoke('mail:action', {
         accountId: target.accountId,
@@ -606,10 +685,49 @@ export const useStore = create<State>((set, get) => ({
         uids: selected,
         action
       })
-      await get().reloadMessages()
-      if (get().detail && selected.includes(get().detail!.uid)) {
-        void get().openMessage(get().detail!.uid)
+      if (action === 'delete' || action === 'archive') {
+        set({ selectedUids: [], selectedUid: null, selectionAnchor: null, detail: null })
+        get().toast(
+          'success',
+          `${action === 'archive' ? 'Archived' : 'Deleted'} ${selected.length} message${selected.length === 1 ? '' : 's'}`
+        )
       }
+      await get().reloadMessages()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async reportJunk(uids) {
+    const target = get().target
+    if (!target || target.kind !== 'mail') {
+      get().toast('info', 'Archived mail stays in its archive')
+      return
+    }
+    const junk = get().folders.find((folder) => folder.specialUse === 'junk')
+    if (!junk) {
+      get().toast('error', 'This account has no Junk folder')
+      return
+    }
+    const currentUid = get().selectedUid
+    const selected =
+      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
+    if (!selected.length) return
+    if (selected.length > 50 && !window.confirm(`Move ${selected.length} messages to Junk?`)) return
+    try {
+      await invoke('mail:move', {
+        accountId: target.accountId,
+        from: target.folderPath,
+        to: junk.path,
+        uids: selected,
+        confirm: true
+      })
+      set({ selectedUids: [], selectedUid: null, selectionAnchor: null, detail: null })
+      get().toast(
+        'success',
+        `Moved ${selected.length} message${selected.length === 1 ? '' : 's'} to Junk`
+      )
+      await get().reloadMessages()
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
@@ -622,7 +740,8 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     const currentUid = get().selectedUid
-    const selected = uids ?? (currentUid != null ? [currentUid] : [])
+    const selected =
+      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
     if (!selected.length) return
     try {
       const suggestions = (await invoke('sort:suggest', {
@@ -652,7 +771,14 @@ export const useStore = create<State>((set, get) => ({
         uids: move.uids,
         confirm: move.uids.length > 50
       })) as { moveId: number; count: number; queued: boolean }
-      set({ move: null, lastMoveId: result.moveId || null })
+      set({
+        move: null,
+        lastMoveId: result.moveId || null,
+        selectedUids: [],
+        selectedUid: null,
+        selectionAnchor: null,
+        detail: null
+      })
       if (result.queued) {
         get().toast('info', `Offline: ${result.count} action(s) queued`)
       } else {

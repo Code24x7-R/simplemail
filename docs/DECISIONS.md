@@ -430,3 +430,22 @@ consent screen’s **Data Access** list (or consent was granted to a client/acco
 **User action required:** add `https://mail.google.com/` under OAuth consent screen → Data Access,
 save; enable IMAP in Gmail settings; then remove/re-add the account (or Re-sign in) so a new token
 with the Gmail scope is issued.
+
+## Feature: multi-select messages for bulk actions
+
+The list only supported a single selected message, so Move/Delete/Archive/Junk acted on one
+item at a time.
+
+- Selection state is `selectedUids` plus an anchor; the last focused message (`selectedUid`)
+  drives the reading pane.
+- Plain click opens one message. **Ctrl/Cmd+click** toggles a row, **Shift+click** selects a
+  contiguous range, checkboxes toggle without opening, the header checkbox selects all loaded
+  rows, `x` toggles the focused row, `Ctrl+A` selects all loaded, `Escape` clears a multi-selection.
+- With two or more selected, the list shows a compact **Bulk actions** bar and the reading pane
+  shows a bulk action panel. Actions: Move, Archive, Delete, Junk, Mark read/unread, Clear.
+- Move reuses the move picker with all selected UIDs; Delete/Archive/Junk operate on the whole
+  selection. Delete/Archive over 50 items and Junk over 50 show a confirmation.
+- Selection is only offered in a mail folder with no active search. This avoids mixing folders,
+  archives or accounts in one action; archives stay read-only and search results open singly.
+- Selection is pruned when the list reloads and cleared on folder change, moves, deletes,
+  junking and account changes. Flag actions keep the selection.

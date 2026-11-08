@@ -46,6 +46,8 @@ beforeEach(() => {
     messages: [],
     total: 0,
     selectedUid: null,
+    selectedUids: [],
+    selectionAnchor: null,
     detail: null,
     search: '',
     compose: null,
@@ -68,6 +70,72 @@ describe('SafeMessageHtml', () => {
     expect(document).toContain("script-src 'none'")
     expect(document).toContain('simplemail-img:')
     expect(document).toContain('<p>Hello</p>')
+  })
+})
+
+describe('MessageList multi-select', () => {
+  const messages = () =>
+    Array.from({ length: 5 }, (_, i) => {
+      const msg = message(i + 1)
+      return { ...msg, flags: { ...msg.flags, seen: true } }
+    })
+
+  it('selects with checkboxes and archives the whole selection', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
+    render(<MessageList />)
+    fireEvent.click(screen.getByLabelText('Select message: Message 1'))
+    fireEvent.click(screen.getByLabelText('Select message: Message 2'))
+    expect(useStore.getState().selectedUids).toEqual([1, 2])
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive selected messages' }))
+    await new Promise((r) => setTimeout(r, 40))
+    const call = invoke.mock.calls.filter((c) => c[0] === 'mail:action').at(-1)
+    expect(call?.[1]).toMatchObject({ action: 'archive', uids: [1, 2] })
+    expect(useStore.getState().selectedUids).toEqual([])
+    expect(useStore.getState().toasts.some((t) => t.message === 'Archived 2 messages')).toBe(true)
+  })
+
+  it('supports shift-range selection and select all', () => {
+    useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
+    const { container } = render(<MessageList />)
+    const rows = container.querySelectorAll('[role="option"]')
+    fireEvent.click(rows[0])
+    fireEvent.click(rows[2], { shiftKey: true })
+    expect(useStore.getState().selectedUids).toEqual([1, 2, 3])
+    expect(screen.getByText('3 selected')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText('Select all loaded messages'))
+    expect(useStore.getState().selectedUids).toHaveLength(5)
+    expect(screen.getByText('5 selected')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select all loaded messages'))
+    expect(useStore.getState().selectedUids).toEqual([])
+  })
+
+  it('passes the whole selection to the move picker', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    useStore.setState({
+      messages: messages(),
+      total: 5,
+      selectedUids: [1, 2, 3],
+      selectedUid: 3,
+      folders: []
+    })
+    await useStore.getState().openMove()
+    const call = invoke.mock.calls.filter((c) => c[0] === 'sort:suggest').at(-1)
+    expect(call?.[1]).toMatchObject({ uids: [1, 2, 3] })
+  })
+})
+
+describe('ReadingPane bulk selection', () => {
+  it('shows a bulk action panel instead of a single message', () => {
+    useStore.setState({ selectedUids: [1, 2], detail: null })
+    render(<ReadingPane dark={false} />)
+    expect(screen.getByText('2 messages selected')).toBeInTheDocument()
+    const group = screen.getByRole('group', { name: 'Bulk actions for selection' })
+    expect(group).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Move selected messages' })).toBeInTheDocument()
   })
 })
 
