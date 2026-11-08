@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { SafeMessageHtml } from '@renderer/components/SafeMessageHtml'
 import { MessageList } from '@renderer/components/MessageList'
 import { ComposeModal } from '@renderer/components/ComposeModal'
+import { RemoveArchiveModal } from '@renderer/components/RemoveArchiveModal'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -27,7 +28,20 @@ function message(index: number): MessageSummary {
 
 beforeEach(() => {
   localStorage.clear()
+  const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+  invoke.mockReset()
+  invoke.mockImplementation(async (channel: string) => {
+    if (channel === 'archives:list') return []
+    if (channel === 'mail:list' || channel === 'mail:search') return { messages: [], total: 0 }
+    if (channel === 'mail:folders') return []
+    return {}
+  })
   useStore.setState({
+    archives: [],
+    archiveToRemove: null,
+    expandedArchiveId: null,
+    accountId: null,
+    view: 'mail',
     messages: [],
     total: 0,
     selectedUid: null,
@@ -104,6 +118,60 @@ describe('archive import completion', () => {
     expect(useStore.getState().archives.map((a) => a.id)).toEqual(['arc-1'])
     expect(useStore.getState().expandedArchiveId).toBe('arc-1')
     invoke.mockImplementation(original as never)
+  })
+})
+
+describe('RemoveArchiveModal', () => {
+  const imported = {
+    id: 'arc-1',
+    name: 'archive.pst',
+    sourcePath: 'C:/mail/archive.pst',
+    mode: 'import' as const,
+    pstFormat: 'unicode',
+    totalMessages: 120,
+    mailMessages: 105,
+    skipped: {},
+    createdAt: 1,
+    complete: true,
+    available: true
+  }
+
+  it('requires explicit confirmation and removes the imported archive', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    useStore.setState({
+      archives: [imported],
+      archiveToRemove: imported,
+      expandedArchiveId: imported.id,
+      target: { kind: 'archive', archiveId: imported.id, folderPath: 'Inbox', name: 'Inbox' }
+    })
+    render(<RemoveArchiveModal />)
+    expect(screen.getByRole('dialog', { name: 'Remove archive' })).toBeInTheDocument()
+    expect(screen.getByText(/105 imported messages/)).toBeInTheDocument()
+    expect(screen.getByText(/cannot be undone/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove archive' }))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(invoke).toHaveBeenCalledWith('pst:remove', { archiveId: 'arc-1', confirm: true })
+    expect(useStore.getState().archives).toEqual([])
+    expect(useStore.getState().target).toBeNull()
+    expect(useStore.getState().archiveToRemove).toBeNull()
+    expect(useStore.getState().expandedArchiveId).toBeNull()
+  })
+
+  it('uses detach wording for a linked PST and can be cancelled', () => {
+    const attached = { ...imported, id: 'arc-2', mode: 'attach' as const }
+    useStore.setState({ archives: [attached], archiveToRemove: attached })
+    render(<RemoveArchiveModal />)
+    expect(screen.getByRole('dialog', { name: 'Detach archive' })).toBeInTheDocument()
+    expect(screen.getByText(/not modified or deleted/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(useStore.getState().archiveToRemove).toBeNull()
+    expect(useStore.getState().archives).toHaveLength(1)
+  })
+
+  it('warns that the original file is untouched', () => {
+    useStore.setState({ archiveToRemove: imported })
+    render(<RemoveArchiveModal />)
+    expect(screen.getByText(/original PST file is/)).toBeInTheDocument()
   })
 })
 

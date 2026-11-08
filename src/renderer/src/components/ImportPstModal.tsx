@@ -5,7 +5,7 @@ export function ImportPstModal() {
   const startImport = useStore((s) => s.startImport)
   const cancelImport = useStore((s) => s.cancelImport)
   const archives = useStore((s) => s.archives)
-  const removeArchive = useStore((s) => s.removeArchive)
+  const requestRemoveArchive = useStore((s) => s.requestRemoveArchive)
   const close = useStore((s) => s.dismissToast)
   void close
 
@@ -180,12 +180,9 @@ export function ImportPstModal() {
                   </span>
                   <button
                     className="rounded border border-red-300 px-2 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
-                    onClick={() => {
-                      if (!window.confirm('Remove this archive? Imported mail and its attachments will be deleted. The original PST file is not touched.')) return
-                      void removeArchive(archive.id)
-                    }}
+                    onClick={() => requestRemoveArchive(archive)}
                   >
-                    Remove
+                    {archive.mode === 'attach' ? 'Detach' : 'Remove'}
                   </button>
                 </div>
               ))}

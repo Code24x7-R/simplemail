@@ -141,6 +141,7 @@ interface State {
   needsReauth: Record<string, boolean>
   lastMoveId: number | null
   expandedArchiveId: string | null
+  archiveToRemove: ArchiveInfo | null
 
   init(): Promise<void>
   refreshAll(): Promise<void>
@@ -173,7 +174,9 @@ interface State {
   scanPst(path: string): Promise<void>
   startImport(mode: 'import' | 'attach'): Promise<void>
   cancelImport(): Promise<void>
-  removeArchive(archiveId: string): Promise<void>
+  requestRemoveArchive(archive: ArchiveInfo, closeImport?: boolean): void
+  cancelRemoveArchive(): void
+  confirmRemoveArchive(): Promise<void>
   clearCache(): Promise<void>
   resetSortingData(): Promise<void>
   reauth(accountId: string): Promise<void>
@@ -248,6 +251,7 @@ export const useStore = create<State>((set, get) => ({
   needsReauth: {},
   lastMoveId: null,
   expandedArchiveId: null,
+  archiveToRemove: null,
 
   toast(kind, message, actionLabel, action) {
     const id = toastId++
@@ -762,12 +766,52 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async removeArchive(archiveId) {
+  requestRemoveArchive(archive, closeImport = false) {
+    set({
+      archiveToRemove: archive,
+      ...(closeImport
+        ? {
+            importState: {
+              path: null,
+              starting: false,
+              scan: null,
+              archiveId: null,
+              progress: null,
+              error: null
+            }
+          }
+        : {})
+    })
+  },
+
+  cancelRemoveArchive() {
+    set({ archiveToRemove: null })
+  },
+
+  async confirmRemoveArchive() {
+    const archive = get().archiveToRemove
+    if (!archive) return
     try {
-      await invoke('pst:remove', { archiveId, confirm: true })
-      set({ importState: { ...emptyImport } })
-      get().toast('success', 'Archive removed')
-      await get().refreshAll()
+      await invoke('pst:remove', { archiveId: archive.id, confirm: true })
+      const remaining = get().archives.filter((a) => a.id !== archive.id)
+      const target = get().target
+      const viewing = target?.kind === 'archive' && target.archiveId === archive.id
+      set({
+        archiveToRemove: null,
+        archives: remaining,
+        expandedArchiveId:
+          get().expandedArchiveId === archive.id ? (remaining[0]?.id ?? null) : get().expandedArchiveId
+      })
+      if (viewing) {
+        set({ target: null, messages: [], total: 0, selectedUid: null, detail: null })
+        const accountId = get().accountId
+        if (accountId) await get().selectAccount(accountId)
+        else set({ view: 'mail' })
+      }
+      get().toast(
+        'success',
+        archive.mode === 'attach' ? `Detached ${archive.name}` : `Removed ${archive.name}`
+      )
     } catch (err) {
       get().toast('error', errorMessage(err))
     }

@@ -34,6 +34,7 @@ export function Sidebar() {
   const syncNow = useStore((s) => s.syncNow)
   const openCompose = useStore((s) => s.openCompose)
   const pickPst = useStore((s) => s.pickPst)
+  const requestRemoveArchive = useStore((s) => s.requestRemoveArchive)
   const setView = useStore((s) => s.setView)
   const toast = useStore((s) => s.toast)
   const [showAdd, setShowAdd] = useState(false)
@@ -234,16 +235,35 @@ export function Sidebar() {
             </div>
             {archives.map((archive) => (
               <div key={archive.id}>
-                <button
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-slate-50 dark:hover:bg-slate-800/60"
-                  onClick={() => setOpenArchive((v) => (v === archive.id ? null : archive.id))}
-                >
-                  <span className="w-4 text-center text-[11px]">{openArchive === archive.id ? '▾' : '▸'}</span>
-                  <span className="flex-1 truncate" title={archive.sourcePath}>
-                    {archive.name}
-                  </span>
-                  <span className="text-[10px] text-slate-500">{archive.mode === 'attach' ? 'linked' : 'imported'}</span>
-                </button>
+                <div className="group flex items-center">
+                  <button
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                    onClick={() => setOpenArchive((v) => (v === archive.id ? null : archive.id))}
+                    aria-expanded={openArchive === archive.id}
+                  >
+                    <span className="w-4 text-center text-[11px]">{openArchive === archive.id ? '▾' : '▸'}</span>
+                    <span className="min-w-0 flex-1 truncate" title={archive.sourcePath}>
+                      {archive.name}
+                    </span>
+                    <span className="text-[10px] text-slate-500">{archive.mode === 'attach' ? 'linked' : 'imported'}</span>
+                  </button>
+                  <button
+                    className="mr-1 rounded px-1.5 py-1 text-[11px] text-slate-400 opacity-60 hover:bg-red-50 hover:text-red-700 hover:opacity-100 focus:opacity-100 dark:hover:bg-red-950 dark:hover:text-red-300"
+                    aria-label={
+                      archive.mode === 'attach'
+                        ? `Detach archive ${archive.name}`
+                        : `Remove archive ${archive.name}`
+                    }
+                    title={
+                      archive.mode === 'attach'
+                        ? 'Detach this linked PST (the file is not deleted)'
+                        : 'Remove this imported archive and its stored attachments'
+                    }
+                    onClick={() => requestRemoveArchive(archive)}
+                  >
+                    ✕
+                  </button>
+                </div>
                 {openArchive === archive.id && (
                   <div className="ml-4">
                     {(archiveFolders[archive.id] ?? []).map((folder) => (

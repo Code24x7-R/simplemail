@@ -271,3 +271,17 @@ detail resolve to their own ID, then removes one without affecting the other.
 
 **Verified on the real archive:** with a copy of the user profile, `archive.pst → Inbox → first
 message` rendered in the reading pane (iframe) with no `Archive not found`.
+
+## Feature: remove/detach an archive from the archive group
+
+The only removal path was buried in the Import dialog’s “Existing archives” list and used a
+native confirm. Added a direct flow from the sidebar archive group:
+
+- Each archive row has a `✕` action (accessible name “Remove archive …” / “Detach archive …”).
+- A modal states the exact consequences: imported archives delete the local copy of
+  {mail count} messages and attachments and cannot be undone; linked PSTs are detached and the
+  file is left untouched. The source path is shown.
+- Cancel/Escape aborts. Confirming calls `pst:remove` with `confirm: true`, removes the row,
+  deletes the archive DB + blobs for imports, collapses/expands to the next archive, and returns
+  the reading pane to mail if the removed archive was open.
+- The Import dialog’s archive list uses the same modal instead of `window.confirm`.
