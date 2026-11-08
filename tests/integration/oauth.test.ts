@@ -27,15 +27,11 @@ describe('OAuth2 + PKCE against the mock provider', () => {
     issuer = started.issuer
     process.env.SIMPLEMAIL_ISSUER_GOOGLE = issuer
     process.env.SIMPLEMAIL_CLIENT_GOOGLE = 'test-client'
-    // The mock provider does not mint ID tokens; email+profile exercises the
-    // same code path without requiring JWT verification.
-    process.env.SIMPLEMAIL_SCOPES_GOOGLE = 'email profile'
   })
 
   afterAll(async () => {
     delete process.env.SIMPLEMAIL_ISSUER_GOOGLE
     delete process.env.SIMPLEMAIL_CLIENT_GOOGLE
-    delete process.env.SIMPLEMAIL_SCOPES_GOOGLE
     await server.stop()
   })
 
@@ -136,6 +132,28 @@ describe('OAuth2 + PKCE against the mock provider', () => {
     }
   })
 
+  it('rejects sign-in when Gmail access was not granted', async () => {
+    const partial = new MockOAuthServer({
+      email: 'demo@simplemail.test',
+      clientId: 'partial-client',
+      omitScopes: ['https://mail.google.com/']
+    })
+    const started = await partial.start()
+    const previous = {
+      issuer: process.env.SIMPLEMAIL_ISSUER_GOOGLE,
+      client: process.env.SIMPLEMAIL_CLIENT_GOOGLE
+    }
+    process.env.SIMPLEMAIL_ISSUER_GOOGLE = started.issuer
+    process.env.SIMPLEMAIL_CLIENT_GOOGLE = 'partial-client'
+    try {
+      await expect(service().startAuth('google')).rejects.toThrow(/did not grant mail access/i)
+    } finally {
+      if (previous.issuer) process.env.SIMPLEMAIL_ISSUER_GOOGLE = previous.issuer
+      if (previous.client) process.env.SIMPLEMAIL_CLIENT_GOOGLE = previous.client
+      await partial.stop()
+    }
+  })
+
   it('rejects clients with no configured client id', async () => {
     const oauth = new OAuthService({
       settings: settingsWith(''),
@@ -145,11 +163,7 @@ describe('OAuth2 + PKCE against the mock provider', () => {
       openBrowser: async () => {}
     })
     delete process.env.SIMPLEMAIL_CLIENT_GOOGLE
-    delete process.env.SIMPLEMAIL_SCOPES_GOOGLE
     await expect(oauth.startAuth('google')).rejects.toThrow(/client ID/i)
     process.env.SIMPLEMAIL_CLIENT_GOOGLE = 'test-client'
-    // The mock provider does not mint ID tokens; email+profile exercises the
-    // same code path without requiring JWT verification.
-    process.env.SIMPLEMAIL_SCOPES_GOOGLE = 'email profile'
   })
 })

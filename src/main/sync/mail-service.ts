@@ -38,6 +38,7 @@ import type { InlineImageCache } from '../images/inline-cache'
 import type { SmtpClient, SmtpAuthProvider } from '../mail/smtp'
 import { SmtpSendError } from '../mail/smtp'
 import { MailAuthError } from '../mail/imap-provider'
+import { PROVIDERS } from '@shared/oauth/providers'
 
 export interface MailServiceDeps {
   repo: Repository
@@ -67,6 +68,7 @@ interface Runtime {
   idle?: { stop(): Promise<void> }
   idleTimer?: NodeJS.Timeout
   classifierRunning: boolean
+  lastError?: { message: string; at: number }
 }
 
 const MAX_INITIAL = 500
@@ -229,6 +231,41 @@ export class MailService {
 
   // --------------------------------------------------------------- connection
 
+  /** Avoid a toast storm when several operations fail for the same reason. */
+  private reportAccountError(runtime: Runtime, message: string, reauth = false): void {
+    const now = this.deps.clock.now()
+    if (runtime.lastError && runtime.lastError.message === message && now - runtime.lastError.at < 60_000) {
+      return
+    }
+    runtime.lastError = { message, at: now }
+    this.deps.emit('mail:sync-error', { accountId: runtime.account.id, message })
+    if (reauth) this.deps.emit('auth:needs-reauth', { accountId: runtime.account.id, message })
+  }
+
+  /** Detect a token that was granted without the mail scope (partial consent). */
+  private missingMailScope(runtime: Runtime, tokens: TokenSet): string | null {
+    if (runtime.account.provider === 'demo' || !tokens.scope) return null
+    const config = PROVIDERS[runtime.account.provider]
+    const granted = new Set(tokens.scope.split(/\s+/).filter(Boolean).map((s) => s.toLowerCase()))
+    const missing = config.requiredScopes.filter((scope) => !granted.has(scope.toLowerCase()))
+    if (!missing.length) return null
+    if (runtime.account.provider === 'google') {
+      return `Google has not granted Gmail access to this sign-in (missing ${missing.join(', ')}). In Google Cloud Console → OAuth consent screen → Data Access, add https://mail.google.com/ to the scopes, save, then use “Re-sign in”.`
+    }
+    return `Microsoft has not granted mail access to this sign-in (missing ${missing.join(', ')}). Add the delegated IMAP/SMTP permissions and grant consent, then use “Re-sign in”.`
+  }
+
+  private authFailureMessage(runtime: Runtime, reason: string): string {
+    const base = `Could not sign in to ${runtime.account.email}: ${reason}`
+    if (runtime.account.provider === 'google' && /invalid credentials|authentication failed/i.test(reason)) {
+      return `${base}. If this is Gmail, enable IMAP in Gmail settings (Forwarding and POP/IMAP) and ensure the https://mail.google.com/ scope is granted to the OAuth client.`
+    }
+    if (runtime.account.provider === 'microsoft' && /invalid credentials|authentication failed/i.test(reason)) {
+      return `${base}. Check that IMAP is enabled for this mailbox and that the IMAP.AccessAsUser.All permission was granted.`
+    }
+    return base
+  }
+
   private async ensureConnected(runtime: Runtime): Promise<boolean> {
     if (runtime.connected) return true
     let tokens: TokenSet
@@ -237,8 +274,13 @@ export class MailService {
     } catch (err) {
       runtime.needsReauth = true
       const message = err instanceof Error ? err.message : 'Sign in again'
-      this.deps.emit('auth:needs-reauth', { accountId: runtime.account.id, message })
-      this.deps.emit('mail:sync-error', { accountId: runtime.account.id, message })
+      this.reportAccountError(runtime, message, true)
+      return false
+    }
+    const missingScope = this.missingMailScope(runtime, tokens)
+    if (missingScope) {
+      runtime.needsReauth = true
+      this.reportAccountError(runtime, missingScope, true)
       return false
     }
     const attempt = async (): Promise<boolean> => {
@@ -250,6 +292,7 @@ export class MailService {
         })
         runtime.connected = true
         runtime.needsReauth = false
+        runtime.lastError = undefined
         return true
       } catch (err) {
         runtime.connected = false
@@ -265,34 +308,30 @@ export class MailService {
               })
               runtime.connected = true
               runtime.needsReauth = false
+              runtime.lastError = undefined
               return true
             } catch (retryErr) {
-              this.deps.emit('mail:sync-error', {
+              // The terminal message below includes the provider reason; avoid a
+              // second toast for the same connection attempt.
+              this.deps.logger.warn('IMAP reconnect after refresh failed', {
                 accountId: runtime.account.id,
-                message: `Could not connect after refreshing the sign-in: ${retryErr instanceof Error ? retryErr.message : retryErr}`
+                reason: retryErr instanceof Error ? retryErr.message : 'unknown'
               })
             }
           }
           runtime.needsReauth = true
           const reason = err instanceof Error ? err.message : 'unknown error'
-          this.deps.emit('auth:needs-reauth', {
-            accountId: runtime.account.id,
-            message: `Could not sign in to ${runtime.account.email}: ${reason}`
-          })
-          this.deps.emit('mail:sync-error', {
-            accountId: runtime.account.id,
-            message: `Could not sign in to ${runtime.account.email}: ${reason}`
-          })
+          this.reportAccountError(runtime, this.authFailureMessage(runtime, reason), true)
           return false
         }
         this.deps.logger.warn('IMAP connect failed', {
           accountId: runtime.account.id,
           reason: err instanceof Error ? err.message : 'unknown'
         })
-        this.deps.emit('mail:sync-error', {
-          accountId: runtime.account.id,
-          message: `Could not connect to the mail server: ${err instanceof Error ? err.message : 'unknown error'}`
-        })
+        this.reportAccountError(
+          runtime,
+          `Could not connect to the mail server: ${err instanceof Error ? err.message : 'unknown error'}`
+        )
         return false
       }
     }

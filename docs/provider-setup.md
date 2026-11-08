@@ -26,7 +26,10 @@ changes that rule, re-check this document when you upgrade.
 2. **APIs & Services → Library**: enable the Gmail API.
 3. **APIs & Services → OAuth consent screen**:
    - Choose **External** (or Internal for a Workspace domain).
-   - Add the scopes `openid`, `email`, `profile`, and `https://mail.google.com/`.
+   - Add the scopes `openid`, `email`, `profile`, and **`https://mail.google.com/`**.
+     `https://mail.google.com/` must be listed under **Data Access → Scopes** (use
+     “Add or remove scopes” and paste it). Enabling the Gmail API alone is not enough, and
+     without this scope IMAP authentication fails with “Invalid credentials (Failure)”.
    - While the app is in **Testing**, add your own account under **Test users**.
    - For other users, Google requires app verification for the restricted `mail.google.com`
      scope. That is a human-gated process outside this project.

@@ -290,6 +290,7 @@ export const useStore = create<State>((set, get) => ({
   archiveToRemove: null,
 
   toast(kind, message, actionLabel, action) {
+    if (!action && get().toasts.some((t) => t.kind === kind && t.message === message)) return
     const id = toastId++
     set((s) => ({ toasts: [...s.toasts, { id, kind, message, actionLabel, action }] }))
     if (!action) {

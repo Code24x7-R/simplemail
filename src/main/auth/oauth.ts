@@ -170,6 +170,7 @@ export class OAuthService {
         state
       })
       const tokens = this.mapTokens(raw)
+      this.assertRequiredScopes(resolved, tokens)
       const email = await this.resolveEmail(client, tokens)
       const displayName = email.split('@')[0]
       const account: Account = {
@@ -188,6 +189,23 @@ export class OAuthService {
     } finally {
       await server.close()
     }
+  }
+
+  private assertRequiredScopes(resolved: ResolvedProvider, tokens: TokenSet): void {
+    if (!tokens.scope) return
+    const granted = new Set(tokens.scope.split(/\s+/).filter(Boolean).map((s) => s.toLowerCase()))
+    const missing = resolved.config.requiredScopes.filter(
+      (scope) => !granted.has(scope.toLowerCase())
+    )
+    if (!missing.length) return
+    const detail =
+      resolved.id === 'google'
+        ? 'In Google Cloud Console → OAuth consent screen → Data Access, add https://mail.google.com/ to the scopes, save, then sign in again.'
+        : 'In Entra → App registrations → API permissions, add the IMAP and SMTP delegated permissions, grant consent, then sign in again.'
+    throw new TokenError(
+      'invalid_grant',
+      `${resolved.label} did not grant mail access (missing: ${missing.join(', ')}). ${detail}`
+    )
   }
 
   private async resolveEmail(client: Client, tokens: TokenSet): Promise<string> {

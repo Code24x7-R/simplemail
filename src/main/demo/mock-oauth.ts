@@ -3,6 +3,8 @@ import { createHash, createSign, generateKeyPairSync, randomUUID } from 'node:cr
 import { URL } from 'node:url'
 
 export interface MockOAuthOptions {
+  /** Scopes to omit from the granted token response (simulate partial consent). */
+  omitScopes?: string[]
   email?: string
   clientId?: string
   accessTokenTtlSeconds?: number
@@ -19,6 +21,7 @@ interface PendingCode {
   redirectUri: string
   challenge?: string
   email: string
+  scope?: string
 }
 
 /**
@@ -40,6 +43,7 @@ export class MockOAuthServer {
   private includeIss: boolean
   private requireClientSecret: boolean
   private clientSecret: string
+  private readonly omitScopes: string[]
   private readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
 
   constructor(options: MockOAuthOptions = {}) {
@@ -50,6 +54,7 @@ export class MockOAuthServer {
     this.includeIss = options.includeIss ?? true
     this.requireClientSecret = options.requireClientSecret ?? false
     this.clientSecret = options.clientSecret ?? 'test-client-secret'
+    this.omitScopes = options.omitScopes ?? []
   }
 
   async start(port = 0): Promise<{ port: number; issuer: string }> {
@@ -129,7 +134,12 @@ export class MockOAuthServer {
         return
       }
       const code = `code-${randomUUID()}`
-      this.codes.set(code, { redirectUri, challenge, email: this.email })
+      this.codes.set(code, {
+        redirectUri,
+        challenge,
+        email: this.email,
+        scope: url.searchParams.get('scope') ?? undefined
+      })
       const target = new URL(redirectUri)
       target.searchParams.set('code', code)
       target.searchParams.set('state', state)
@@ -166,13 +176,17 @@ export class MockOAuthServer {
           }
         }
         const tokens = this.issue(pending.email)
+        const granted = (pending.scope ?? body.scope ?? 'openid email profile')
+          .split(/\s+/)
+          .filter((s) => s && !this.omitScopes.includes(s))
+          .join(' ')
         return this.json(res, 200, {
           access_token: tokens.access,
           refresh_token: tokens.refresh,
           id_token: tokens.idToken,
           token_type: 'Bearer',
           expires_in: this.ttl,
-          scope: body.scope ?? 'openid email profile'
+          scope: granted
         })
       }
       if (body.grant_type === 'refresh_token') {

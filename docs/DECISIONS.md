@@ -401,3 +401,32 @@ exchange failed with `client_secret is missing`.
   and that a missing secret produces the actionable guidance.
 - `client_secret is missing` guidance now points to Settings → Accounts and the Google secret,
   not only to “use a desktop client”.
+
+## Bugfix: Google token lacked the Gmail IMAP scope → “Invalid credentials (Failure)”
+
+**Symptom:** sign-in completed and saved `32894601rr@gmail.com`, but IMAP failed with
+`Invalid credentials (Failure)`. The token row showed scope only:
+
+```
+openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile
+```
+
+**Cause:** Google did not grant `https://mail.google.com/`, so the access token is not valid for
+IMAP, regardless of Gmail’s IMAP setting. This happens when that scope is missing from the OAuth
+consent screen’s **Data Access** list (or consent was granted to a client/account without it).
+
+**Fix:**
+
+- `requiredScopes` per provider (Google: `https://mail.google.com/`; Microsoft: IMAP + SMTP).
+  After the token exchange, missing required scopes abort sign-in with an actionable message
+  naming the missing scope and the Cloud Console location.
+- Existing accounts are checked before IMAP: a stored token without the mail scope now produces
+  “Google has not granted Gmail access… use Re-sign in” instead of an IMAP credential error.
+- IMAP auth failures add Gmail-specific guidance (enable IMAP + check the scope).
+- Error toasts are deduplicated per account for 60 s (and identical toasts are not stacked), so a
+  failing sync no longer produces a wall of dialogs.
+- Mock OAuth can omit scopes; tests cover partial consent and the pre-IMAP check.
+
+**User action required:** add `https://mail.google.com/` under OAuth consent screen → Data Access,
+save; enable IMAP in Gmail settings; then remove/re-add the account (or Re-sign in) so a new token
+with the Gmail scope is issued.

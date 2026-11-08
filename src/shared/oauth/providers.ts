@@ -12,6 +12,8 @@ export const providerConfigSchema = z.object({
   smtpHost: z.string(),
   smtpPort: z.number().int().positive(),
   scopes: z.array(z.string()).min(1),
+  /** Scopes without which the account cannot read/send mail. */
+  requiredScopes: z.array(z.string()).default([]),
   /** Microsoft multi-tenant default; ignored by other providers. */
   tenant: z.string().optional()
 })
@@ -32,7 +34,8 @@ export const PROVIDERS: Record<Exclude<ProviderId, 'demo'>, ProviderConfig> = {
       'email',
       'profile',
       'https://mail.google.com/'
-    ]
+    ],
+    requiredScopes: ['https://mail.google.com/']
   },
   microsoft: {
     id: 'microsoft',
@@ -48,6 +51,10 @@ export const PROVIDERS: Record<Exclude<ProviderId, 'demo'>, ProviderConfig> = {
       'email',
       'profile',
       'offline_access',
+      'https://outlook.office.com/IMAP.AccessAsUser.All',
+      'https://outlook.office.com/SMTP.Send'
+    ],
+    requiredScopes: [
       'https://outlook.office.com/IMAP.AccessAsUser.All',
       'https://outlook.office.com/SMTP.Send'
     ]
