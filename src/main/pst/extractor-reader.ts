@@ -2,12 +2,104 @@ import type { PstFolderInfo, PstItemSummary, PstMessage, PstReader, PstScanResul
 import { mapPstMessage, isMailMessageClass, type RawPstItem } from '@shared/pst/map'
 import { estimateImportSeconds } from '@shared/pst/import-planner'
 
-interface FolderRecord {
+export interface FolderRecord {
   path: string
   name: string
   depth: number
   folder: any
   items?: Array<{ uid: number; node: any }>
+}
+
+export interface FolderWalkResult {
+  folders: FolderRecord[]
+  warnings: string[]
+}
+
+export interface FolderItemsResult {
+  items: Array<{ uid: number; node: any }>
+  warnings: string[]
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * Walks the PST folder tree without letting one unreadable branch abort the
+ * whole file. A damaged B-tree (pst-extractor's "findBtreeItem Unable to find"
+ * error) is recorded as a warning and the remaining siblings are still read.
+ */
+export function collectPstFolders(root: any): FolderWalkResult {
+  const folders: FolderRecord[] = []
+  const warnings: string[] = []
+  const visit = (folder: any, prefix: string, depth: number): void => {
+    let name = 'Folder'
+    try {
+      name = String(folder?.displayName ?? folder?.name ?? 'Folder')
+    } catch {
+      name = 'Folder'
+    }
+    const folderPath = prefix ? `${prefix}/${name}` : name
+    folders.push({ path: folderPath, name, depth, folder })
+    let children: unknown[] = []
+    try {
+      const result = folder?.getSubFolders?.()
+      if (Array.isArray(result)) children = result
+      else if (result != null) warnings.push(`${folderPath}: folder list could not be read`)
+    } catch (err) {
+      warnings.push(`${folderPath}: subfolders could not be read (${errorText(err)})`)
+      return
+    }
+    for (const child of children) {
+      if (child && typeof child === 'object') visit(child, folderPath, depth + 1)
+    }
+  }
+  if (!root || typeof root !== 'object') {
+    return { folders, warnings: ['The PST root folder could not be read.'] }
+  }
+  visit(root, '', 0)
+  return { folders, warnings }
+}
+
+/**
+ * Reads one folder's child list. If pst-extractor hits an inconsistent index
+ * node part-way through, the items already read are kept and the truncation is
+ * recorded instead of discarding the folder.
+ */
+export function readFolderItems(record: FolderRecord): FolderItemsResult {
+  if (record.items) return { items: record.items, warnings: [] }
+  const items: Array<{ uid: number; node: any }> = []
+  const warnings: string[] = []
+  const folder = record.folder
+  try {
+    folder?.moveChildCursorTo?.(0)
+  } catch {
+    /* the cursor may already be at the start */
+  }
+  for (;;) {
+    let child: any
+    try {
+      child = folder?.getNextChild?.()
+    } catch (err) {
+      warnings.push(`${record.path}: reading stopped after ${items.length} item(s) (${errorText(err)})`)
+      break
+    }
+    if (!child) break
+    let nodeId = items.length
+    try {
+      const candidate = Number(child.descriptorNodeId ?? items.length)
+      if (Number.isFinite(candidate) && candidate >= 0) nodeId = candidate
+    } catch {
+      /* fall back to the positional id */
+    }
+    items.push({ uid: nodeId, node: child })
+    if (items.length > 500_000) {
+      warnings.push(`${record.path}: item limit reached (500,000)`)
+      break
+    }
+  }
+  record.items = items
+  return { items, warnings }
 }
 
 function readStream(attachment: any): Uint8Array {
@@ -27,42 +119,45 @@ function readStream(attachment: any): Uint8Array {
 /**
  * pst-extractor adapter (PST-05/PST-06). Runs inside the utility process only.
  * It never writes to the PST file and converts every message through the pure
- * mapping functions in shared/.
+ * mapping functions in shared/. Damaged index nodes are skipped and reported
+ * instead of failing the entire archive (PST-12).
  */
 export class ExtractorPstReader implements PstReader {
   private pst: any = null
   private folderRecords: FolderRecord[] = []
   private byUid = new Map<number, { folder: FolderRecord; node: any }>()
+  private warnings: string[] = []
 
   async open(path: string): Promise<PstScanResult> {
     const { PSTFile } = await import('pst-extractor')
-    this.pst = new PSTFile(path)
-    const root = this.pst.getRootFolder()
+    try {
+      this.pst = new PSTFile(path)
+    } catch (err) {
+      throw new Error(`The PST file could not be opened (${errorText(err)})`)
+    }
+    let root: any
+    try {
+      root = this.pst.getRootFolder()
+    } catch (err) {
+      throw new Error(`The PST file's root folder could not be read (${errorText(err)})`)
+    }
     this.folderRecords = []
     this.byUid.clear()
-    const walk = (folder: any, prefix: string, depth: number): void => {
-      const name = String(folder.displayName ?? folder.name ?? 'Folder')
-      const folderPath = prefix ? `${prefix}/${name}` : name
-      this.folderRecords.push({ path: folderPath, name, depth, folder })
-      for (const child of folder.getSubFolders?.() ?? []) walk(child, folderPath, depth + 1)
-    }
-    walk(root, '', 0)
+    this.warnings = []
+    const walked = collectPstFolders(root)
+    this.folderRecords = walked.folders
+    this.warnings.push(...walked.warnings)
 
     let mail = 0
     const skipped: Record<string, number> = {}
     let total = 0
     for (const record of this.folderRecords) {
-      let items: Array<{ uid: number; node: any }>
-      try {
-        items = this.readItems(record)
-      } catch {
-        items = []
-      }
+      const items = this.readItems(record)
       for (const item of items) {
         total += 1
         let messageClass = ''
         try {
-          messageClass = String(item.node.messageClass ?? '')
+          messageClass = String(item.node?.messageClass ?? '')
         } catch {
           messageClass = ''
         }
@@ -87,36 +182,17 @@ export class ExtractorPstReader implements PstReader {
       mailMessages: mail,
       skippedClasses: skipped,
       totalBytes,
-      estimatedSeconds: estimateImportSeconds(mail, totalBytes)
+      estimatedSeconds: estimateImportSeconds(mail, totalBytes),
+      warnings: [...this.warnings]
     }
   }
 
   private readItems(record: FolderRecord): Array<{ uid: number; node: any }> {
     if (record.items) return record.items
-    const items: Array<{ uid: number; node: any }> = []
-    const folder = record.folder
-    let index = 0
-    try {
-      folder.moveChildCursorTo?.(0)
-    } catch {
-      /* ignore */
-    }
-    for (;;) {
-      let child: any
-      try {
-        child = folder.getNextChild?.()
-      } catch {
-        break
-      }
-      if (!child) break
-      const nodeId = Number(child.descriptorNodeId ?? index)
-      items.push({ uid: nodeId >= 0 ? nodeId : index, node: child })
-      index += 1
-      if (index > 500_000) break
-    }
-    record.items = items
-    for (const item of items) this.byUid.set(item.uid, { folder: record, node: item.node })
-    return items
+    const result = readFolderItems(record)
+    this.warnings.push(...result.warnings)
+    for (const item of result.items) this.byUid.set(item.uid, { folder: record, node: item.node })
+    return result.items
   }
 
   async folders(): Promise<PstFolderInfo[]> {
@@ -138,7 +214,10 @@ export class ExtractorPstReader implements PstReader {
     const out: PstItemSummary[] = []
     for (const item of items) {
       const mapped = this.mapItem(item.node, item.uid, record.path)
-      if (!mapped) continue
+      if (!mapped) {
+        this.warnings.push(`${record.path}: item ${item.uid} could not be read`)
+        continue
+      }
       const m = mapped.message
       out.push({
         uid: m.uid,
@@ -240,6 +319,11 @@ export class ExtractorPstReader implements PstReader {
     return { ...mapped.message, attachments }
   }
 
+  /** Non-fatal warnings collected so far (damaged index nodes, skipped items). */
+  getWarnings(): string[] {
+    return [...this.warnings]
+  }
+
   async close(): Promise<void> {
     try {
       this.pst?.close?.()
@@ -249,5 +333,6 @@ export class ExtractorPstReader implements PstReader {
     this.pst = null
     this.folderRecords = []
     this.byUid.clear()
+    this.warnings = []
   }
 }

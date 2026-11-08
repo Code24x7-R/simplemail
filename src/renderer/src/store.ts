@@ -90,6 +90,7 @@ export interface ImportState {
     skippedClasses: Record<string, number>
     totalBytes: number
     estimatedSeconds: number
+    warnings?: string[]
   } | null
   archiveId: string | null
   progress: {
@@ -713,8 +714,17 @@ export const useStore = create<State>((set, get) => ({
     set({ importState: { ...get().importState, error: null, progress: null } })
     try {
       if (mode === 'attach') {
-        const result = (await invoke('pst:attach', { path })) as { archive: ArchiveInfo; scan: unknown }
-        get().toast('success', `Attached ${result.archive.name}`)
+        const result = (await invoke('pst:attach', { path })) as {
+          archive: ArchiveInfo
+          scan: { warnings?: string[] }
+        }
+        const warnings = result.scan?.warnings?.length ?? 0
+        get().toast(
+          warnings ? 'info' : 'success',
+          warnings
+            ? `Attached ${result.archive.name}; ${warnings} part(s) could not be read.`
+            : `Attached ${result.archive.name}`
+        )
         set({ importState: { ...emptyImport } })
         await get().refreshAll()
       } else {
@@ -859,6 +869,12 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'pst:cancelled':
         state.toast('info', 'Import cancelled. It can be resumed later.')
+        break
+      case 'pst:warning':
+        state.toast(
+          'info',
+          payload?.message ?? 'Part of the archive could not be read. Readable items will still be imported.'
+        )
         break
       case 'llm:chunk':
         set((s) => ({ llmOutput: s.llmOutput + (payload?.text ?? '') }))

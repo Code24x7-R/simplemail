@@ -115,8 +115,11 @@ export class PstService {
     if (/password|encrypt|crypt/i.test(message)) {
       return 'This PST file is password-protected or encrypted, which SimpleMail cannot read. Export an unencrypted copy from Outlook.'
     }
-    if (/truncat|corrupt|invalid|out of range/i.test(message)) {
-      return `The PST file appears to be damaged (${message}). SimpleMail can only import the parts that are readable.`
+    if (/findBtreeItem|unable to find .*is desc|b-?tree|descriptor index|internal index/i.test(message)) {
+      return 'This PST file has an inconsistent internal index, so some items cannot be read. You can still import the readable parts, or repair/export the file from Outlook (ScanPST) and try again.'
+    }
+    if (/truncat|corrupt|invalid|out of range|unexpected end/i.test(message)) {
+      return 'The PST file appears to be damaged. SimpleMail can only import the parts that are readable.'
     }
     return message
   }
@@ -155,12 +158,13 @@ export class PstService {
 
   async attach(path: string): Promise<{ archive: ArchiveInfo; scan: PstScanResult }> {
     await this.validatePath(path)
-    const reader = await this.deps.createReader(path)
+    let reader: PstReader | null = null
     let scan: PstScanResult
     try {
+      reader = await this.deps.createReader(path)
       scan = await reader.open(path)
     } catch (err) {
-      await reader.close().catch(() => {})
+      await reader?.close().catch(() => {})
       throw new Error(this.describeReaderError(err))
     }
     const archiveId = stableHash(`attach:${path}:${scan.totalMessages}`)
@@ -195,7 +199,13 @@ export class PstService {
     this.running.add(archiveId)
     this.cancelled.delete(archiveId)
     const store = this.store(archiveId)
-    const reader = await this.deps.createReader(path)
+    let reader: PstReader
+    try {
+      reader = await this.deps.createReader(path)
+    } catch (err) {
+      this.running.delete(archiveId)
+      throw new Error(this.describeReaderError(err))
+    }
     void this.runImport(archiveId, path, reader, store, folderSubset).finally(() => {
       this.running.delete(archiveId)
     })
@@ -212,6 +222,13 @@ export class PstService {
     const now = this.deps.clock.now()
     try {
       const scan = await reader.open(sourcePath)
+      if (scan.warnings?.length) {
+        this.deps.emit('pst:warning', {
+          archiveId,
+          warnings: scan.warnings,
+          message: `${scan.warnings.length} part(s) of the archive could not be read. The readable items will still be imported.`
+        })
+      }
       this.deps.repo.addArchive({
         id: archiveId,
         name: sourcePath.split(/[\\/]/).pop() ?? 'Outlook archive',

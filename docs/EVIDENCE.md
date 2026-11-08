@@ -157,7 +157,7 @@ search/100k         : 1.2 ms (100 hits)
 | ID | Status | Evidence |
 |---|---|---|
 | PST-01 | automated-pass | File picker/filter, absolute `.pst` check, `!BDN` magic check, `.ost` rejection with explanation; tests for extension, magic and OST. |
-| PST-02 | automated-pass | Scan reports format, folders, counts, skipped classes, size, estimate; integration test. |
+| PST-02 | automated-pass | Scan reports format, folders, counts, skipped classes, size, estimate and non-fatal read warnings; integration test. |
 | PST-03 | automated-pass | Import is the default; attach opens read-only and stays in place. |
 | PST-04 | failed | Attach browsing works; Locate/Detach, “archive unavailable” recovery UI and “Index for search” are not implemented. |
 | PST-05 | failed | Parsing runs in an Electron `utilityProcess` with zod-validated replies and crash rejection; no memory/time limits or heartbeat. |
@@ -167,7 +167,7 @@ search/100k         : 1.2 ms (100 hits)
 | PST-09 | manual-pass | Separate `archive.db` + content-addressed blobs, non-disposable, survives clear-cache test; no archive schema migration/backup path exists yet. |
 | PST-10 | automated-pass | Background import, progress, cancel + resume without duplicates, dedupe, per-item failures, saved cursor. |
 | PST-11 | failed | Archives group, read-only server actions, archive search; local mark-read/star for imported archives is not implemented. |
-| PST-12 | manual-pass | Locked/encrypted/corrupt/OST errors are actionable; out-of-disk and file-disappears-mid-import are only partially handled. |
+| PST-12 | automated-pass | Locked/encrypted/corrupt/OST errors are actionable; inconsistent-index (`findBtreeItem`) errors map to ScanPST guidance and partial traversal keeps readable folders/items. Unit + integration tests. Real damaged PST and out-of-disk/missing-mid-import remain `unverified-environment`. |
 | PST-13 | failed | Upload to IMAP not built (Should). |
 
 ## Smart sorting

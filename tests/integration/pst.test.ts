@@ -23,7 +23,8 @@ interface Harness {
 function harness(
   options: FakePstOptions = {},
   archivesDir?: string,
-  shared?: { repo: Repository; dir: string }
+  shared?: { repo: Repository; dir: string },
+  readerFactory?: (path: string) => Promise<PstReader>
 ): Harness {
   const dir = archivesDir ?? shared?.dir ?? mkdtempSync(join(tmpdir(), 'simplemail-pst-'))
   const db = shared ? null : openDatabase(':memory:', { memory: true })
@@ -35,10 +36,12 @@ function harness(
     clock: fixedClock(Date.UTC(2024, 0, 1)),
     logger,
     emit: (channel, payload) => events.push({ channel, payload }),
-    createReader: async (path: string): Promise<PstReader> => {
-      if (path.includes('corrupt')) throw new Error('truncated file')
-      return new FakePstReader(options)
-    },
+    createReader:
+      readerFactory ??
+      (async (path: string): Promise<PstReader> => {
+        if (path.includes('corrupt')) throw new Error('truncated file')
+        return new FakePstReader(options)
+      }),
     createArchivePath: (archiveId) => join(dir, `${archiveId}.db`),
     pickFile: async () => null,
     sanitizer: mainSanitizer
@@ -207,5 +210,46 @@ describe('PST import', () => {
   it('surfaces a corrupt file as an actionable error instead of crashing', async () => {
     current = harness()
     await expect(current.service.scan(pstFile(current.dir, 'corrupt.pst'))).rejects.toThrow(/damaged/)
+  })
+
+  it('explains a broken B-tree index instead of exposing the raw library error', async () => {
+    current = harness({ total: 10, openError: 'PSTFile :: findBtreeItem Unable to find 8750 is desc: true' })
+    const file = pstFile(current.dir, 'broken-index.pst')
+    await expect(current.service.scan(file)).rejects.toThrow(/inconsistent internal index/)
+    await expect(current.service.scan(file)).rejects.toThrow(/ScanPST/)
+  })
+
+  it('reports a broken index during import and still closes cleanly', async () => {
+    current = harness({ total: 10, openError: 'PSTFile :: findBtreeItem Unable to find 8750 is desc: true' })
+    const { archiveId } = await current.service.import(pstFile(current.dir, 'broken-index.pst'))
+    await waitFor(() => current!.events.some((e) => e.channel === 'pst:error'))
+    const error = current.events.find((e) => e.channel === 'pst:error')!
+    expect(error.payload.archiveId).toBe(archiveId)
+    expect(error.payload.message).toMatch(/inconsistent internal index/)
+    expect(error.payload.message).not.toContain('findBtreeItem')
+  })
+
+  it('shows non-fatal read warnings during scan and import', async () => {
+    const warning = 'Inbox: reading stopped after 2 item(s) (PSTFile :: findBtreeItem Unable to find 8750 is desc: true)'
+    const factory = async (): Promise<PstReader> => {
+      const base = new FakePstReader({ total: 9 })
+      return {
+        open: async (path: string) => ({ ...(await base.open(path)), warnings: [warning] }),
+        folders: () => base.folders(),
+        listMessages: (folder, offset, limit) => base.listMessages(folder, offset, limit),
+        message: (uid) => base.message(uid),
+        close: () => base.close()
+      }
+    }
+    current = harness({}, undefined, undefined, factory)
+    const file = pstFile(current.dir, 'partial.pst')
+    const scan = await current.service.scan(file)
+    expect(scan.warnings?.[0]).toContain('reading stopped after 2 item(s)')
+    const { archiveId } = await current.service.import(file)
+    await waitFor(() => current!.events.some((e) => e.channel === 'pst:warning'))
+    const event = current.events.find((e) => e.channel === 'pst:warning')!
+    expect(event.payload.archiveId).toBe(archiveId)
+    expect(event.payload.message).toMatch(/could not be read/)
+    await waitFor(() => current!.events.some((e) => e.channel === 'pst:done'))
   })
 })

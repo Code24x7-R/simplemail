@@ -354,6 +354,8 @@ export interface PstScanResult {
   skippedClasses: Record<string, number>
   totalBytes: number
   estimatedSeconds: number
+  /** Non-fatal problems found while reading a damaged or inconsistent file. */
+  warnings?: string[]
 }
 
 export interface PstMessage extends PstItemSummary {

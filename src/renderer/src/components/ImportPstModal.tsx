@@ -66,6 +66,23 @@ export function ImportPstModal() {
                     : 'none'}
                 </dd>
               </dl>
+              {state.scan.warnings && state.scan.warnings.length > 0 && (
+                <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+                  <strong>
+                    Some parts of this file could not be read ({state.scan.warnings.length}).
+                  </strong>{' '}
+                  The readable items can still be imported. Repairing the file with Outlook's ScanPST tool may recover
+                  the rest.
+                  <ul className="mt-1 list-disc pl-4">
+                    {state.scan.warnings.slice(0, 5).map((warning, index) => (
+                      <li key={index}>{warning}</li>
+                    ))}
+                    {state.scan.warnings.length > 5 && (
+                      <li>…and {state.scan.warnings.length - 5} more</li>
+                    )}
+                  </ul>
+                </div>
+              )}
               <div className="mb-3 max-h-40 overflow-y-auto rounded border border-slate-200 dark:border-slate-700">
                 {state.scan.folders.map((folder) => (
                   <div key={folder.path} className="flex justify-between border-b border-slate-100 px-2 py-1 text-[11.5px] last:border-0 dark:border-slate-800">

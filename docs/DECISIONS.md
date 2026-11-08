@@ -133,3 +133,35 @@ an isolated test profile still collided with any normally-running SimpleMail ins
 second process exited immediately. `applyProfileOverride()` now runs before the lock. This
 keeps test runs and demo profiles independent while preserving single-instance behaviour for
 normal launches.
+
+## Bugfix: PST open failed with `findBtreeItem Unable to find 8750 is desc: true`
+
+**Symptom:** opening/importing a real PST surfaced the raw pst-extractor error
+`PSTFile :: findBtreeItem Unable to find 8750 is desc: true`.
+
+**Root cause:** pst-extractor throws that error when a descriptor node referenced by the PST's
+B-tree is missing or inconsistent. Two problems in SimpleMail made it fatal and user-visible:
+
+1. `ExtractorPstReader.open()` walked the folder tree and read items without isolating a
+   failing branch, so one bad index node aborted the whole scan/open.
+2. `PstService.describeReaderError()` only recognised passwords/truncation/corruption, so the
+   raw library text was passed straight to the UI.
+
+**Fix:**
+
+- `collectPstFolders()` and `readFolderItems()` isolate each branch and each item-list read:
+  a broken subfolder or index node records a warning and traversal continues with siblings;
+  items read before the failure are kept.
+- `open()` wraps PST construction/root errors; `createReader` failures are wrapped for attach
+  and import.
+- `describeReaderError()` classifies B-tree/descriptor/inconsistent-index errors as an
+  actionable message: import readable parts, or repair/export with Outlook's ScanPST.
+- Scan results expose `warnings`; the Import dialog lists them (first five) and a `pst:warning`
+  event shows a non-blocking notice during import. Attach mode reports the same warning count.
+
+**Tests:** `tests/unit/pst-reader.test.ts` (sibling traversal, partial item read, malformed
+folder lists) and three new integration cases in `tests/integration/pst.test.ts` (actionable
+scan error, actionable import error without raw text, warnings surfaced for scan and import).
+
+**Limitation:** a real damaged PST was not available on this machine. The failure mode is
+simulated at the adapter boundary; real-file recovery remains `unverified-environment`.

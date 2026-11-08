@@ -41,7 +41,8 @@ npm run package      # NSIS installer in release/
    consent (marked `unverified-environment`).
 2. **Real PST files** were not available; `pst-extractor` adapter is implemented and isolated,
    but real-file parsing and large-file streaming are unverified. All logic is tested with a
-   deterministic fake reader.
+   deterministic fake reader. Damaged B-tree/partial-read handling is tested with synthetic
+   folder/item nodes (PST-12).
 3. **Updater** behaviour against a real feed is untested. Publishing is disabled (`publish: null`).
 4. **Electron fuses** and `mailto:` handler registration were not built (Should/optional).
 5. **Visual design** was verified in the running app but not with a formal design review.

@@ -14,6 +14,7 @@ export type EventChannel =
   | 'pst:done'
   | 'pst:error'
   | 'pst:cancelled'
+  | 'pst:warning'
   | 'llm:chunk'
   | 'update:status'
 
@@ -37,6 +38,7 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'pst:done',
   'pst:error',
   'pst:cancelled',
+  'pst:warning',
   'llm:chunk',
   'update:status'
 ]
