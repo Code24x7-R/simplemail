@@ -17,12 +17,12 @@ Lines        : 87.01% ( 958/1101 )
 
 
  Test Files  6 passed (6)
-      Tests  48 passed (48)
-   Start at  16:45:46
-   Duration  7.52s (import 53%, tests 45%, transform 1%, worker 1%)
+      Tests  51 passed (51)
+   Start at  16:54:11
+   Duration  7.68s (import 52%, tests 46%, transform 1%)
 
-    Isolate  6 workers spawned Â· ~170ms startup each (spawn + environment, per file)
-             at least ~848ms faster with isolate: false â€” reuses workers across files instead of one per file
+    Isolate  6 workers spawned Â· ~147ms startup each (spawn + environment, per file)
+             at least ~735ms faster with isolate: false â€” reuses workers across files instead of one per file
 
 
 > simplemail@0.1.0 build
@@ -32,24 +32,24 @@ Lines        : 87.01% ( 958/1101 )
 transforming...
 [32mâœ“[39m 389 modules transformed.
 rendering chunks...
-[2mout/main/[22m[36mpst-worker.js           [39m[1m[2m    8.78 kB[22m[1m[22m
+[2mout/main/[22m[36mpst-worker.js           [39m[1m[2m   10.72 kB[22m[1m[22m
 [2mout/main/[22m[36mchunks/map-hgMR-VwO.js  [39m[1m[2m   15.67 kB[22m[1m[22m
-[2mout/main/[22m[36mindex.js                [39m[1m[33m2,209.87 kB[39m[22m
-[32mâœ“ built in 1.88s[39m
+[2mout/main/[22m[36mindex.js                [39m[1m[33m2,210.63 kB[39m[22m
+[32mâœ“ built in 1.92s[39m
 [36mvite v7.3.7 [32mbuilding ssr environment for production...[36m[39m
 transforming...
 [32mâœ“[39m 2 modules transformed.
 rendering chunks...
-[2mout/preload/[22m[36mindex.cjs  [39m[1m[2m1.33 kB[22m[1m[22m
-[32mâœ“ built in 11ms[39m
+[2mout/preload/[22m[36mindex.cjs  [39m[1m[2m1.35 kB[22m[1m[22m
+[32mâœ“ built in 16ms[39m
 [36mvite v7.3.7 [32mbuilding client environment for production...[36m[39m
 transforming...
 [32mâœ“[39m 251 modules transformed.
 rendering chunks...
 [2m../../out/renderer/[22m[32mindex.html                 [39m[1m[2m    0.40 kB[22m[1m[22m
 [2m../../out/renderer/[22m[35massets/index-Dke4NLUE.css  [39m[1m[2m   30.58 kB[22m[1m[22m
-[2m../../out/renderer/[22m[36massets/index-C9p5Fucg.js   [39m[1m[33m1,135.40 kB[39m[22m
-[32mâœ“ built in 1.14s[39m
+[2m../../out/renderer/[22m[36massets/index-CikMTZP1.js   [39m[1m[33m1,136.94 kB[39m[22m
+[32mâœ“ built in 1.12s[39m
 
 > simplemail@0.1.0 test:e2e
 > playwright test
@@ -57,14 +57,14 @@ rendering chunks...
 
 Running 6 tests using 1 worker
 
-  âœ“  1 tests\e2e\app.spec.ts:29:1 â€º launches with the demo account and lists inbox mail (83ms)
-  âœ“  2 tests\e2e\app.spec.ts:36:1 â€º opens a hostile HTML message without executing scripts or loading remote content (455ms)
-  âœ“  3 tests\e2e\app.spec.ts:47:1 â€º viewer is sandboxed with no Node, no bridge and no scripts (121ms)
-  âœ“  4 tests\e2e\app.spec.ts:68:1 â€º compose window sends exactly one message through the demo SMTP server (336ms)
-  âœ“  5 tests\e2e\app.spec.ts:77:1 â€º move picker offers deterministic folder choices (219ms)
-  âœ“  6 tests\e2e\packaged.spec.ts:6:1 â€º packaged app launches, loads native SQLite and syncs the demo account (1.4s)
+  âœ“  1 tests\e2e\app.spec.ts:29:1 â€º launches with the demo account and lists inbox mail (80ms)
+  âœ“  2 tests\e2e\app.spec.ts:36:1 â€º opens a hostile HTML message without executing scripts or loading remote content (200ms)
+  âœ“  3 tests\e2e\app.spec.ts:47:1 â€º viewer is sandboxed with no Node, no bridge and no scripts (111ms)
+  âœ“  4 tests\e2e\app.spec.ts:68:1 â€º compose window sends exactly one message through the demo SMTP server (298ms)
+  âœ“  5 tests\e2e\app.spec.ts:77:1 â€º move picker offers deterministic folder choices (229ms)
+  âœ“  6 tests\e2e\packaged.spec.ts:6:1 â€º packaged app launches, loads native SQLite and syncs the demo account (1.3s)
 
-  6 passed (5.5s)
+  6 passed (4.8s)
 
 [33mnode_modules/zod/v4/core/util.js (400:0): A comment
 
