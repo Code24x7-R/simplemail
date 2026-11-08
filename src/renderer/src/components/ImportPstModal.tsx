@@ -66,6 +66,22 @@ export function ImportPstModal() {
                     : 'none'}
                 </dd>
               </dl>
+              {state.scan.skippedFolders && state.scan.skippedFolders.length > 0 && (
+                <div className="mb-3 rounded border border-slate-300 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                  <strong>
+                    {state.scan.skippedFolders.length} Outlook search/internal folder(s) skipped.
+                  </strong>{' '}
+                  They contain no mail; this is normal for Outlook data files.
+                  <ul className="mt-1 list-disc pl-4">
+                    {state.scan.skippedFolders.slice(0, 5).map((folder, index) => (
+                      <li key={index}>{folder}</li>
+                    ))}
+                    {state.scan.skippedFolders.length > 5 && (
+                      <li>…and {state.scan.skippedFolders.length - 5} more</li>
+                    )}
+                  </ul>
+                </div>
+              )}
               {state.scan.warnings && state.scan.warnings.length > 0 && (
                 <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
                   <strong>

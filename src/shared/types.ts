@@ -356,6 +356,8 @@ export interface PstScanResult {
   estimatedSeconds: number
   /** Non-fatal problems found while reading a damaged or inconsistent file. */
   warnings?: string[]
+  /** Outlook-internal or non-mail folders that were skipped (no mail inside). */
+  skippedFolders?: string[]
 }
 
 export interface PstMessage extends PstItemSummary {

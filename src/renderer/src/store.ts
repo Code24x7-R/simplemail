@@ -91,6 +91,7 @@ export interface ImportState {
     totalBytes: number
     estimatedSeconds: number
     warnings?: string[]
+    skippedFolders?: string[]
   } | null
   archiveId: string | null
   progress: {

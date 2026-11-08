@@ -165,3 +165,24 @@ scan error, actionable import error without raw text, warnings surfaced for scan
 
 **Limitation:** a real damaged PST was not available on this machine. The failure mode is
 simulated at the adapter boundary; real-file recovery remains `unverified-environment`.
+
+## Follow-up: PST scan accuracy on a real Outlook file (Unicode, 5,791 items)
+
+Testing a real 23 MB Unicode PST (`backup.pst`) showed two scan-quality issues even though
+the file's mail was fully readable:
+
+1. The dialog said **Format: unknown** — the adapter hard-coded `'unknown'`.
+2. Two Outlook **search folders** (`SPAM Search Folder 2`, `ItemProcSearch`) produced
+   `findBtreeItem` warnings. They contain no mail; treating them as damaged mail folders was
+   misleading.
+
+**Fix:** `pstFormatForFileType()` maps pst-extractor's file type (14/15 ANSI, 23/36 Unicode).
+Folder traversal now classifies unreadable **Outlook-internal or non-mail containers**
+(`Outlook.*`, `IPF.Appointment/Contact/Task/StickyNote/Journal/Configuration/OutlookHomepage`,
+or names matching search folder/ItemProc/Search Root) as `skippedFolders` instead of
+`warnings`. The Import dialog shows them in a neutral “no mail; normal for Outlook data files”
+note. Amber warnings remain reserved for mail-bearing folders.
+
+**Verified read-only against the real file:** format `unicode`, 5,791 total / 5,772 mail,
+`warnings: []`, `skippedFolders: [SPAM Search Folder 2, ItemProcSearch]`, `Polycom` 8 items.
+No message content was inspected or retained.

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { collectPstFolders, readFolderItems, type FolderRecord } from '@main/pst/extractor-reader'
+import {
+  collectPstFolders,
+  isNonMailOrInternalFolder,
+  pstFormatForFileType,
+  readFolderItems,
+  type FolderRecord
+} from '@main/pst/extractor-reader'
 
 const BTREE_ERROR = 'PSTFile :: findBtreeItem Unable to find 8750 is desc: true'
 
@@ -65,5 +71,46 @@ describe('PST folder traversal resilience (PST-12)', () => {
     const result = collectPstFolders(bad)
     expect(result.folders.map((f) => f.path)).toEqual(['Bad'])
     expect(result.warnings[0]).toContain('folder list could not be read')
+  })
+
+  it('does not warn about unreadable Outlook search/config folders', () => {
+    const searchFolder = {
+      displayName: 'SPAM Search Folder 2',
+      containerClass: '',
+      getSubFolders: () => {
+        throw new Error(BTREE_ERROR)
+      }
+    }
+    const processor = {
+      displayName: 'ItemProcSearch',
+      containerClass: 'Outlook.ItemProcessor',
+      getSubFolders: () => {
+        throw new Error(BTREE_ERROR)
+      }
+    }
+    const root = node('Root', { children: [searchFolder, processor, node('Inbox')] })
+    const result = collectPstFolders(root)
+    expect(result.warnings).toEqual([])
+    expect(result.skippedFolders).toHaveLength(2)
+    expect(result.skippedFolders[0]).toContain('SPAM Search Folder 2')
+    expect(result.skippedFolders[1]).toContain('ItemProcSearch')
+    expect(result.folders.map((f) => f.path)).toEqual([
+      'Root',
+      'Root/SPAM Search Folder 2',
+      'Root/ItemProcSearch',
+      'Root/Inbox'
+    ])
+  })
+
+  it('recognises non-mail containers and maps PST formats', () => {
+    expect(isNonMailOrInternalFolder({ containerClass: 'IPF.Appointment' }, 'Calendar')).toBe(true)
+    expect(isNonMailOrInternalFolder({ containerClass: 'IPF.Contact' }, 'Contacts')).toBe(true)
+    expect(isNonMailOrInternalFolder({ containerClass: 'IPF.Imap' }, 'Inbox')).toBe(false)
+    expect(isNonMailOrInternalFolder({ containerClass: '' }, 'Top of Outlook data file')).toBe(false)
+    expect(pstFormatForFileType(14)).toBe('ansi')
+    expect(pstFormatForFileType(15)).toBe('ansi')
+    expect(pstFormatForFileType(23)).toBe('unicode')
+    expect(pstFormatForFileType(36)).toBe('unicode')
+    expect(pstFormatForFileType(0)).toBe('unknown')
   })
 })

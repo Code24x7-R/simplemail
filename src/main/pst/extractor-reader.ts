@@ -13,6 +13,7 @@ export interface FolderRecord {
 export interface FolderWalkResult {
   folders: FolderRecord[]
   warnings: string[]
+  skippedFolders: string[]
 }
 
 export interface FolderItemsResult {
@@ -24,6 +25,37 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** Maps pst-extractor's file type to the user-facing PST format (PST-02). */
+export function pstFormatForFileType(fileType: number): 'ansi' | 'unicode' | 'unknown' {
+  // 14/15 = ANSI; 23 = Unicode; 36 = Outlook 2013+ Unicode.
+  if (fileType === 14 || fileType === 15) return 'ansi'
+  if (fileType === 23 || fileType === 36) return 'unicode'
+  return 'unknown'
+}
+
+/**
+ * Outlook search/configuration containers and non-mail item folders carry no
+ * mail. Failing to enumerate their children is not mail data loss, so it is
+ * reported as a skipped folder rather than a read warning.
+ */
+export function isNonMailOrInternalFolder(folder: any, name: string): boolean {
+  let containerClass = ''
+  try {
+    containerClass = String(folder?.containerClass ?? '')
+  } catch {
+    containerClass = ''
+  }
+  if (/^Outlook\./i.test(containerClass)) return true
+  if (
+    /^(IPF\.(Appointment|Contact|Task|StickyNote|Journal|Configuration)|IPF\.Note\.OutlookHomepage)$/i.test(
+      containerClass
+    )
+  ) {
+    return true
+  }
+  return /search folder|itemproc|finder|search root/i.test(name)
+}
+
 /**
  * Walks the PST folder tree without letting one unreadable branch abort the
  * whole file. A damaged B-tree (pst-extractor's "findBtreeItem Unable to find"
@@ -32,6 +64,11 @@ function errorText(err: unknown): string {
 export function collectPstFolders(root: any): FolderWalkResult {
   const folders: FolderRecord[] = []
   const warnings: string[] = []
+  const skippedFolders: string[] = []
+  const report = (folder: any, name: string, detail: string): void => {
+    if (isNonMailOrInternalFolder(folder, name)) skippedFolders.push(detail)
+    else warnings.push(detail)
+  }
   const visit = (folder: any, prefix: string, depth: number): void => {
     let name = 'Folder'
     try {
@@ -45,9 +82,9 @@ export function collectPstFolders(root: any): FolderWalkResult {
     try {
       const result = folder?.getSubFolders?.()
       if (Array.isArray(result)) children = result
-      else if (result != null) warnings.push(`${folderPath}: folder list could not be read`)
+      else if (result != null) report(folder, name, `${folderPath}: folder list could not be read`)
     } catch (err) {
-      warnings.push(`${folderPath}: subfolders could not be read (${errorText(err)})`)
+      report(folder, name, `${folderPath}: subfolders could not be read (${errorText(err)})`)
       return
     }
     for (const child of children) {
@@ -55,10 +92,10 @@ export function collectPstFolders(root: any): FolderWalkResult {
     }
   }
   if (!root || typeof root !== 'object') {
-    return { folders, warnings: ['The PST root folder could not be read.'] }
+    return { folders, warnings: ['The PST root folder could not be read.'], skippedFolders }
   }
   visit(root, '', 0)
-  return { folders, warnings }
+  return { folders, warnings, skippedFolders }
 }
 
 /**
@@ -127,6 +164,7 @@ export class ExtractorPstReader implements PstReader {
   private folderRecords: FolderRecord[] = []
   private byUid = new Map<number, { folder: FolderRecord; node: any }>()
   private warnings: string[] = []
+  private skippedFolders: string[] = []
 
   async open(path: string): Promise<PstScanResult> {
     const { PSTFile } = await import('pst-extractor')
@@ -144,9 +182,11 @@ export class ExtractorPstReader implements PstReader {
     this.folderRecords = []
     this.byUid.clear()
     this.warnings = []
+    this.skippedFolders = []
     const walked = collectPstFolders(root)
     this.folderRecords = walked.folders
     this.warnings.push(...walked.warnings)
+    this.skippedFolders.push(...walked.skippedFolders)
 
     let mail = 0
     const skipped: Record<string, number> = {}
@@ -176,14 +216,15 @@ export class ExtractorPstReader implements PstReader {
         mailCount: f.items?.length ?? 0
       }))
     return {
-      format: 'unknown',
+      format: pstFormatForFileType(Number(this.pst?.pstFileType ?? 0)),
       folders: folderInfos,
       totalMessages: total,
       mailMessages: mail,
       skippedClasses: skipped,
       totalBytes,
       estimatedSeconds: estimateImportSeconds(mail, totalBytes),
-      warnings: [...this.warnings]
+      warnings: [...this.warnings],
+      skippedFolders: [...this.skippedFolders]
     }
   }
 
@@ -334,5 +375,6 @@ export class ExtractorPstReader implements PstReader {
     this.folderRecords = []
     this.byUid.clear()
     this.warnings = []
+    this.skippedFolders = []
   }
 }
