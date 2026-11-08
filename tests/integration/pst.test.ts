@@ -1,0 +1,211 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PstService } from '@main/pst/pst-service'
+import { FakePstReader, type FakePstOptions } from '@main/pst/fake-reader'
+import { openDatabase } from '@main/db/database'
+import { Repository } from '@main/db/repository'
+import { mainSanitizer } from '@main/html/sanitizer'
+import { fixedClock } from '@shared/runtime'
+import type { PstReader } from '@shared/types'
+
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+interface Harness {
+  service: PstService
+  repo: Repository
+  dir: string
+  events: Array<{ channel: string; payload: any }>
+  close: () => void
+}
+
+function harness(
+  options: FakePstOptions = {},
+  archivesDir?: string,
+  shared?: { repo: Repository; dir: string }
+): Harness {
+  const dir = archivesDir ?? shared?.dir ?? mkdtempSync(join(tmpdir(), 'simplemail-pst-'))
+  const db = shared ? null : openDatabase(':memory:', { memory: true })
+  const repo = shared?.repo ?? new Repository(db!)
+  const events: Array<{ channel: string; payload: any }> = []
+  const service = new PstService({
+    repo,
+    archivesDir: dir,
+    clock: fixedClock(Date.UTC(2024, 0, 1)),
+    logger,
+    emit: (channel, payload) => events.push({ channel, payload }),
+    createReader: async (path: string): Promise<PstReader> => {
+      if (path.includes('corrupt')) throw new Error('truncated file')
+      return new FakePstReader(options)
+    },
+    createArchivePath: (archiveId) => join(dir, `${archiveId}.db`),
+    pickFile: async () => null,
+    sanitizer: mainSanitizer
+  })
+  return { service, repo, dir, events, close: () => db?.close() }
+}
+
+function pstFile(dir: string, name: string): string {
+  const path = join(dir, name)
+  writeFileSync(path, Buffer.concat([Buffer.from('!BDN', 'ascii'), Buffer.alloc(512)]))
+  return path
+}
+
+async function waitFor(check: () => boolean, timeout = 20_000): Promise<void> {
+  const start = Date.now()
+  return new Promise<void>((resolve, reject) => {
+    const timer = setInterval(() => {
+      if (check()) {
+        clearInterval(timer)
+        resolve()
+      } else if (Date.now() - start > timeout) {
+        clearInterval(timer)
+        reject(new Error('timed out waiting for condition'))
+      }
+    }, 25)
+  })
+}
+
+let current: Harness | null = null
+afterEach(async () => {
+  await current?.service.close()
+  current?.close()
+  current = null
+})
+
+describe('PST scanning and attach', () => {
+  it('scans a PST and reports mail vs skipped classes', async () => {
+    current = harness({ total: 60 })
+    const scan = await current.service.scan(pstFile(current.dir, 'legacy.pst'))
+    expect(scan.totalMessages).toBe(60)
+    expect(scan.mailMessages).toBeLessThan(60)
+    expect(scan.skippedClasses['IPM.Appointment']).toBeGreaterThan(0)
+    expect(scan.folders.length).toBeGreaterThan(1)
+    expect(scan.estimatedSeconds).toBeGreaterThan(0)
+  })
+
+  it('rejects OST files with an actionable explanation', async () => {
+    current = harness()
+    await expect(current.service.scan('mailbox.ost')).rejects.toThrow(/OST files are tied to an Exchange profile/)
+  })
+
+  it('rejects a non-PST file before parsing', async () => {
+    current = harness()
+    await expect(current.service.scan('notes.txt')).rejects.toThrow(/\.pst/)
+  })
+
+  it('rejects a .pst file whose magic header is missing', async () => {
+    current = harness()
+    const path = join(current.dir, 'fake.pst')
+    writeFileSync(path, Buffer.from('this is not a pst file'))
+    await expect(current.service.scan(path)).rejects.toThrow(/not a valid Outlook PST/)
+  })
+
+  it('attaches a file read-only and browses it in place', async () => {
+    current = harness({ total: 30 })
+    const attached = await current.service.attach(pstFile(current.dir, 'legacy.pst'))
+    expect(attached.archive.mode).toBe('attach')
+    const folders = await current.service.archiveFolders(attached.archive.id)
+    expect(folders.length).toBeGreaterThan(1)
+    const messages = await current.service.archiveMessages(attached.archive.id, folders[0].path, 0, 10)
+    expect(messages.length).toBeGreaterThan(0)
+    const detail = await current.service.archiveMessage(attached.archive.id, messages[0].uid)
+    expect(detail.html ?? detail.text).toBeTruthy()
+    expect(detail.html ?? '').not.toContain('<script')
+  })
+})
+
+describe('PST import', () => {
+  it('imports mail, sanitizes hostile HTML, stores attachments and survives cache clearing', async () => {
+    current = harness({ total: 60 })
+    const { service, events, repo } = current
+    const { archiveId } = await service.import(pstFile(current.dir, 'legacy.pst'))
+    await waitFor(() => events.some((e) => e.channel === 'pst:done' && e.payload.archiveId === archiveId))
+    const done = events.find((e) => e.channel === 'pst:done')!
+    expect(done.payload.progress.messagesImported).toBeGreaterThan(0)
+    expect(done.payload.progress.failed).toBe(0)
+
+    const archives = service.listArchives()
+    expect(archives[0]).toMatchObject({ id: archiveId, mode: 'import', complete: true })
+
+    const folders = await service.archiveFolders(archiveId)
+    expect(folders.length).toBeGreaterThan(1)
+    const messages = await service.archiveMessages(archiveId, folders[0].path, 0, 50)
+    expect(messages.length).toBeGreaterThan(0)
+    const detail = await service.archiveMessage(archiveId, messages[0].uid)
+    expect(detail.html ?? '').not.toMatch(/<script/i)
+    expect(detail.html ?? '').not.toMatch(/onerror/i)
+    expect(detail.html ?? '').not.toMatch(/javascript:/i)
+
+    // Find a message with an attachment and read the stored blob.
+    let attachmentMessage: { uid: number; folderPath: string } | null = null
+    for (const folder of folders) {
+      const list = await service.archiveMessages(archiveId, folder.path, 0, 500)
+      const hit = list.find((m) => m.hasAttachments)
+      if (hit) {
+        attachmentMessage = { uid: hit.uid, folderPath: folder.path }
+        break
+      }
+    }
+    expect(attachmentMessage).toBeTruthy()
+    const withAttachment = await service.archiveMessage(archiveId, attachmentMessage!.uid, attachmentMessage!.folderPath)
+    expect(withAttachment.attachments.length).toBeGreaterThan(0)
+    const blob = await service.archiveAttachment(archiveId, attachmentMessage!.uid, withAttachment.attachments[0].id)
+    expect(blob.content.length).toBeGreaterThan(0)
+
+    // "Clear local cache" must not touch imported archives.
+    repo.clearCache()
+    expect((await service.archiveMessages(archiveId, folders[0].path, 0, 10)).length).toBeGreaterThan(0)
+  })
+
+  it('cancels, then resumes without duplicates', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplemail-pst-resume-'))
+    current = harness({ total: 120, messageDelayMs: 6 }, dir)
+    const { service, events } = current
+    const { archiveId } = await service.import(pstFile(current.dir, 'legacy.pst'))
+    await waitFor(() =>
+      events.some(
+        (e) => e.channel === 'pst:progress' && e.payload.archiveId === archiveId && e.payload.progress.messagesImported >= 3
+      )
+    )
+    await service.cancel(archiveId)
+    await waitFor(() => events.some((e) => e.channel === 'pst:cancelled'))
+    const cancelled = events.find((e) => e.channel === 'pst:cancelled')!
+    const importedBefore = cancelled.payload.progress.messagesImported
+    expect(importedBefore).toBeGreaterThan(0)
+    expect(importedBefore).toBeLessThan(120)
+
+    // A new service over the same database resumes from the persisted cursors.
+    await service.close()
+    const resumed = harness({ total: 120 }, dir, { repo: current.repo, dir })
+    current = resumed
+    const again = await resumed.service.import(pstFile(dir, 'legacy.pst'))
+    expect(again.archiveId).toBe(archiveId)
+    expect(again.resume).toBe(true)
+    await waitFor(() => resumed.events.some((e) => e.channel === 'pst:done'))
+    const folders = await resumed.service.archiveFolders(archiveId)
+    const total = await resumed.service.archiveCount(archiveId, folders[0].path)
+    expect(total).toBeGreaterThan(0)
+    const all = await resumed.service.archiveMessages(archiveId, folders[0].path, 0, 1000)
+    const unique = new Set(all.map((m) => m.messageId))
+    expect(unique.size).toBe(all.length)
+  })
+
+  it('removes an archive and its files only after explicit confirmation', async () => {
+    current = harness({ total: 12 })
+    const { service, repo, dir } = current
+    const { archiveId } = await service.import(pstFile(current.dir, 'legacy.pst'))
+    await waitFor(() => current!.events.some((e) => e.channel === 'pst:done'))
+    await expect(service.remove(archiveId, false)).rejects.toThrow(/confirmation/)
+    expect(repo.listArchives()).toHaveLength(1)
+    await service.remove(archiveId, true)
+    expect(repo.listArchives()).toHaveLength(0)
+    expect(existsSync(join(dir, `${archiveId}.db`))).toBe(false)
+  })
+
+  it('surfaces a corrupt file as an actionable error instead of crashing', async () => {
+    current = harness()
+    await expect(current.service.scan(pstFile(current.dir, 'corrupt.pst'))).rejects.toThrow(/damaged/)
+  })
+})

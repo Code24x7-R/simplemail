@@ -1,0 +1,300 @@
+import { useEffect, useState } from 'react'
+import type { Folder } from '@shared/types'
+import { useStore } from '../store'
+import { invoke, errorMessage } from '../lib/api'
+
+const ORDER = ['inbox', 'sent', 'drafts', 'archive', 'junk', 'trash', 'none']
+const SPECIAL_LABEL: Record<string, string> = {
+  inbox: 'Inbox',
+  sent: 'Sent',
+  drafts: 'Drafts',
+  archive: 'Archive',
+  junk: 'Junk',
+  trash: 'Trash',
+  none: ''
+}
+
+function folderSort(a: Folder, b: Folder): number {
+  const ai = ORDER.indexOf(a.specialUse)
+  const bi = ORDER.indexOf(b.specialUse)
+  if (ai !== bi) return ai - bi
+  return a.name.localeCompare(b.name)
+}
+
+export function Sidebar() {
+  const accounts = useStore((s) => s.accounts)
+  const accountId = useStore((s) => s.accountId)
+  const folders = useStore((s) => s.folders)
+  const target = useStore((s) => s.target)
+  const archives = useStore((s) => s.archives)
+  const queueCount = useStore((s) => s.queueCount)
+  const syncProgress = useStore((s) => s.syncProgress)
+  const selectAccount = useStore((s) => s.selectAccount)
+  const selectTarget = useStore((s) => s.selectTarget)
+  const syncNow = useStore((s) => s.syncNow)
+  const openCompose = useStore((s) => s.openCompose)
+  const pickPst = useStore((s) => s.pickPst)
+  const setView = useStore((s) => s.setView)
+  const toast = useStore((s) => s.toast)
+  const [showAdd, setShowAdd] = useState(false)
+  const [archiveFolders, setArchiveFolders] = useState<Record<string, Array<{ path: string; name: string; depth: number; messageCount: number }>>>({})
+  const [openArchive, setOpenArchive] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!openArchive) return
+    if (archiveFolders[openArchive]) return
+    void invoke('archives:folders', { archiveId: openArchive })
+      .then((folders) => {
+        setArchiveFolders((prev) => ({ ...prev, [openArchive]: folders as never }))
+      })
+      .catch((err) => toast('error', errorMessage(err)))
+  }, [openArchive, archiveFolders, toast])
+
+  const currentAccount = accounts.find((a) => a.id === accountId)
+  const isActive = (kind: 'mail' | 'archive', folderPath: string): boolean =>
+    (target?.kind === kind &&
+      (kind === 'mail'
+        ? target.kind === 'mail' && target.folderPath === folderPath
+        : target.kind === 'archive' && target.folderPath === folderPath))
+
+  async function connect(provider: 'google' | 'microsoft' | 'demo') {
+    setBusy(true)
+    try {
+      if (provider === 'demo') {
+        await invoke('accounts:demo', {})
+      } else {
+        await invoke('accounts:startAuth', { provider })
+      }
+      await useStore.getState().refreshAll()
+      const latest = useStore.getState().accounts.at(-1)
+      if (latest) await selectAccount(latest.id)
+      setShowAdd(false)
+    } catch (err) {
+      toast('error', errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center justify-between px-3 py-3">
+        <div>
+          <div className="text-base font-semibold tracking-tight">SimpleMail</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            {useStore.getState().info?.edition === 'installed' ? 'Installed' : 'Development'}
+          </div>
+        </div>
+        <button
+          className="rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+          onClick={() => openCompose()}
+          disabled={!currentAccount}
+          title="Compose (c)"
+        >
+          Compose
+        </button>
+      </div>
+
+      <div className="border-b border-slate-200 px-2 pb-2 dark:border-slate-800">
+        {accounts.map((account) => (
+          <button
+            key={account.id}
+            onClick={() => void selectAccount(account.id)}
+            className={`mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+              account.id === accountId
+                ? 'bg-slate-100 font-medium dark:bg-slate-800'
+                : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-700 text-[11px] font-bold text-white">
+              {account.displayName.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{account.displayName}</span>
+              <span className="block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                {account.email}
+              </span>
+            </span>
+          </button>
+        ))}
+        <button
+          className="mt-1 w-full rounded-md border border-dashed border-slate-300 px-2 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          onClick={() => setShowAdd((v) => !v)}
+        >
+          + Add account
+        </button>
+        {showAdd && (
+          <div className="mt-1 space-y-1 rounded-md border border-slate-200 p-2 text-xs dark:border-slate-700">
+            <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('google')}>
+              Connect Google
+            </button>
+            <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('microsoft')}>
+              Connect Microsoft
+            </button>
+            {useStore.getState().info?.demo && (
+              <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('demo')}>
+                Use demo mailbox
+              </button>
+            )}
+            <p className="pt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+              OAuth client IDs are configured in Settings → Accounts.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-2" aria-label="Folders">
+        <div className="mb-1 flex items-center justify-between px-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Folders
+          </span>
+          <button
+            className="rounded px-1 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            onClick={() => void syncNow()}
+            title="Sync now"
+          >
+            Sync
+          </button>
+        </div>
+        {[...folders].sort(folderSort).map((folder) => (
+          <button
+            key={folder.path}
+            onClick={() =>
+              currentAccount &&
+              void selectTarget({
+                kind: 'mail',
+                accountId: currentAccount.id,
+                folderPath: folder.path,
+                name: folder.name
+              })
+            }
+            className={`mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${
+              isActive('mail', folder.path)
+                ? 'bg-blue-50 font-medium text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
+                : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <span className="w-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
+              {folder.specialUse === 'inbox'
+                ? '▣'
+                : folder.specialUse === 'sent'
+                  ? '↗'
+                  : folder.specialUse === 'drafts'
+                    ? '✎'
+                    : folder.specialUse === 'junk'
+                      ? '⊘'
+                      : folder.specialUse === 'trash'
+                        ? '🗑'
+                        : folder.specialUse === 'archive'
+                          ? '▤'
+                          : '▢'}
+            </span>
+            <span className="flex-1 truncate">{SPECIAL_LABEL[folder.specialUse] || folder.name}</span>
+            {folder.unread ? (
+              <span className="rounded-full bg-blue-700 px-1.5 text-[10px] font-semibold text-white">
+                {folder.unread}
+              </span>
+            ) : null}
+          </button>
+        ))}
+
+        <div className="mt-3 flex items-center justify-between px-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Smart views
+          </span>
+          <button
+            className="rounded px-1 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            onClick={() => void setView('subscriptions')}
+          >
+            Manage
+          </button>
+        </div>
+        <button
+          onClick={() => void setView('subscriptions')}
+          className={`mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${
+            target?.kind === 'virtual'
+              ? 'bg-blue-50 font-medium text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
+              : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+          }`}
+        >
+          <span className="w-4 text-center text-[11px]">✉</span>
+          <span className="flex-1 truncate">Subscriptions</span>
+        </button>
+
+        {archives.length > 0 && (
+          <>
+            <div className="mt-3 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Archives
+            </div>
+            {archives.map((archive) => (
+              <div key={archive.id}>
+                <button
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                  onClick={() => setOpenArchive((v) => (v === archive.id ? null : archive.id))}
+                >
+                  <span className="w-4 text-center text-[11px]">{openArchive === archive.id ? '▾' : '▸'}</span>
+                  <span className="flex-1 truncate" title={archive.sourcePath}>
+                    {archive.name}
+                  </span>
+                  <span className="text-[10px] text-slate-500">{archive.mode === 'attach' ? 'linked' : 'imported'}</span>
+                </button>
+                {openArchive === archive.id && (
+                  <div className="ml-4">
+                    {(archiveFolders[archive.id] ?? []).map((folder) => (
+                      <button
+                        key={folder.path}
+                        onClick={() =>
+                          void selectTarget({
+                            kind: 'archive',
+                            archiveId: archive.id,
+                            folderPath: folder.path,
+                            name: folder.name
+                          })
+                        }
+                        className={`mb-0.5 flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[12px] ${
+                          target?.kind === 'archive' &&
+                          target.archiveId === archive.id &&
+                          target.folderPath === folder.path
+                            ? 'bg-blue-50 font-medium text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <span className="flex-1 truncate">{folder.name}</span>
+                        <span className="text-[10px] text-slate-500">{folder.messageCount}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </>
+        )}
+      </nav>
+
+      <div className="border-t border-slate-200 p-2 text-[12px] dark:border-slate-800">
+        {queueCount > 0 && (
+          <div className="mb-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+            Offline queue: {queueCount}
+          </div>
+        )}
+        {syncProgress && (
+          <div className="mb-1 truncate px-2 text-[10px] text-slate-500 dark:text-slate-400">
+            Syncing {syncProgress.folder} ({syncProgress.done}/{syncProgress.total})
+          </div>
+        )}
+        <div className="flex gap-1">
+          <button className="flex-1 rounded px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => void pickPst()}>
+            Import PST…
+          </button>
+          <button className="rounded px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => void setView('settings')} title="Settings">
+            ⚙
+          </button>
+          <button className="rounded px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => void setView('about')} title="About">
+            i
+          </button>
+        </div>
+      </div>
+    </aside>
+  )
+}

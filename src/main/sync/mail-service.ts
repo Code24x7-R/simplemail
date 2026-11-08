@@ -1,0 +1,1136 @@
+import type {
+  Account,
+  Capabilities,
+  Category,
+  Clock,
+  Folder,
+  HtmlSanitizer,
+  Logger,
+  MailAddress,
+  MailProvider,
+  MessageDetail,
+  MessageFlags,
+  OutgoingMessage,
+  RandomSource,
+  RemoteFolder,
+  TokenSet
+} from '@shared/types'
+import { TokenManager } from '@shared/oauth/token-manager'
+import type { RefreshFn } from '@shared/oauth/token-manager'
+import { planMoveCommands, planSync, chunkUids } from '@shared/mail/imap-command'
+import { findSpecialUse, junkFolderName } from '@shared/mail/folder-map'
+import { parseListUnsubscribe, listIdValue, type HeaderMap } from '@shared/mail/headers'
+import { emailDomain } from '@shared/mail/addresses'
+import { assessSender } from '@shared/sort/assess'
+import { classifyBulk, CLASSIFIER_VERSION } from '@shared/sort/classify'
+import { senderKey, suggestFolders } from '@shared/sort/suggest'
+import { parseMailtoUnsubscribe } from '@shared/sort/network-guard'
+import { sanitizeForStorage } from '../html/sanitizer'
+import { SANITIZER_VERSION } from '@shared/html/policy'
+import { parseSearchQuery, toFtsMatch, hasTextFilter } from '@shared/mail/search-grammar'
+import type { Repository, MessageRow } from '../db/repository'
+import type { SettingsStore } from '../settings-store'
+import type { VaultTokenStore } from '../auth/vault'
+import { TokenVaultUnavailable } from '../auth/vault'
+import type { OAuthService } from '../auth/oauth'
+import type { GuardedHttpClient } from '../net/http-client'
+import type { InlineImageCache } from '../images/inline-cache'
+import type { SmtpClient, SmtpAuthProvider } from '../mail/smtp'
+import { SmtpSendError } from '../mail/smtp'
+import { MailAuthError } from '../mail/imap-provider'
+
+export interface MailServiceDeps {
+  repo: Repository
+  settings: SettingsStore
+  vault: VaultTokenStore
+  oauth: OAuthService | null
+  logger: Logger
+  clock: Clock
+  random: RandomSource
+  emit: (channel: string, payload: unknown) => void
+  createProvider: (account: Account) => MailProvider
+  createSmtp: (account: Account, auth: SmtpAuthProvider) => SmtpClient
+  sanitizer: HtmlSanitizer
+  http: GuardedHttpClient
+  openExternal: (url: string) => Promise<void>
+  inlineCache: InlineImageCache
+  demoToken?: string
+}
+
+interface Runtime {
+  account: Account
+  manager: TokenManager
+  provider: MailProvider
+  connected: boolean
+  needsReauth: boolean
+  syncing: boolean
+  idle?: { stop(): Promise<void> }
+  idleTimer?: NodeJS.Timeout
+  classifierRunning: boolean
+}
+
+const MAX_INITIAL = 500
+const FETCH_BATCH = 100
+const MOVE_CHUNK = 100
+
+const yieldToLoop = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+
+function parseHeaders(json: string | null): HeaderMap {
+  if (!json) return {}
+  try {
+    return JSON.parse(json) as HeaderMap
+  } catch {
+    return {}
+  }
+}
+
+function flagsFromJson(json: string): MessageFlags {
+  try {
+    return JSON.parse(json) as MessageFlags
+  } catch {
+    return {
+      seen: false,
+      flagged: false,
+      answered: false,
+      deleted: false,
+      draft: false,
+      junk: false,
+      notJunk: false
+    }
+  }
+}
+
+/**
+ * Orchestrates authentication, sync, actions, search, smart sorting and
+ * unsubscribe. All network effects go through the injected provider, SMTP
+ * client and guarded HTTP client.
+ */
+export class MailService {
+  private readonly runtimes = new Map<string, Runtime>()
+
+  constructor(private readonly deps: MailServiceDeps) {}
+
+  // ------------------------------------------------------------------ runtime
+
+  private async runtimeFor(account: Account): Promise<Runtime> {
+    const existing = this.runtimes.get(account.id)
+    if (existing) return existing
+    const refresh: RefreshFn =
+      account.provider === 'demo'
+        ? async () => ({
+            accessToken: this.deps.demoToken ?? 'demo-token',
+            refreshToken: this.deps.demoToken ?? 'demo-token',
+            expiresAt: this.deps.clock.now() + 365 * 86_400_000
+          })
+        : this.deps.oauth!.createRefreshFn(account.provider)
+    const manager = new TokenManager({
+      accountId: account.id,
+      store: this.deps.vault,
+      clock: this.deps.clock,
+      refresh,
+      logger: this.deps.logger
+    })
+    await manager.init()
+    const runtime: Runtime = {
+      account,
+      manager,
+      provider: this.deps.createProvider(account),
+      connected: false,
+      needsReauth: false,
+      syncing: false,
+      classifierRunning: false
+    }
+    this.runtimes.set(account.id, runtime)
+    return runtime
+  }
+
+  listAccounts(): Account[] {
+    return this.deps.repo.listAccounts()
+  }
+
+  async ensureDemoAccount(email: string, token: string, displayName = 'Demo User'): Promise<Account> {
+    const existing = this.deps.repo.listAccounts().find((a) => a.provider === 'demo')
+    if (existing) return existing
+    const account: Account = {
+      id: this.deps.random.uuid(),
+      provider: 'demo',
+      email,
+      displayName,
+      createdAt: this.deps.clock.now()
+    }
+    this.deps.repo.upsertAccount(account)
+    const tokens: TokenSet = {
+      accessToken: token,
+      refreshToken: token,
+      expiresAt: this.deps.clock.now() + 365 * 86_400_000
+    }
+    try {
+      await this.deps.vault.save(account.id, tokens)
+    } catch (err) {
+      if (!(err instanceof TokenVaultUnavailable)) throw err
+    }
+    return account
+  }
+
+  async startOAuth(provider: 'google' | 'microsoft'): Promise<Account> {
+    if (!this.deps.oauth) throw new Error('OAuth is not configured')
+    const { account, tokens } = await this.deps.oauth.startAuth(provider)
+    this.deps.repo.upsertAccount(account)
+    try {
+      await this.deps.vault.save(account.id, tokens)
+    } catch (err) {
+      if (err instanceof TokenVaultUnavailable) {
+        this.deps.emit('auth:vault-unavailable', {
+          message: err.message
+        })
+      } else {
+        throw err
+      }
+    }
+    await this.syncAccount(account.id)
+    return account
+  }
+
+  async reauth(accountId: string): Promise<Account> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account || account.provider === 'demo') throw new Error('This account cannot be re-authorised')
+    if (!this.deps.oauth) throw new Error('OAuth is not configured')
+    const { tokens } = await this.deps.oauth.startAuth(account.provider)
+    await this.deps.vault.save(account.id, tokens)
+    const runtime = this.runtimes.get(account.id)
+    if (runtime) {
+      await runtime.provider.close()
+      runtime.connected = false
+      runtime.needsReauth = false
+      runtime.manager.markNeedsReauth()
+      // A fresh manager reads the new tokens from the vault.
+      this.runtimes.delete(account.id)
+    }
+    await this.syncAccount(account.id)
+    return account
+  }
+
+  async removeAccount(accountId: string): Promise<void> {
+    const runtime = this.runtimes.get(accountId)
+    if (runtime) {
+      await this.stopIdle(runtime)
+      await runtime.provider.close().catch(() => {})
+      this.runtimes.delete(accountId)
+    }
+    const account = this.deps.repo.getAccount(accountId)
+    if (account && account.provider !== 'demo' && this.deps.oauth) {
+      const tokens = await this.deps.vault.load(account.id)
+      if (tokens?.refreshToken) await this.deps.oauth.revoke(account.provider, tokens.refreshToken)
+    }
+    await this.deps.vault.clear(accountId)
+    this.deps.repo.removeAccount(accountId)
+    this.deps.emit('accounts:changed', {})
+  }
+
+  // --------------------------------------------------------------- connection
+
+  private async ensureConnected(runtime: Runtime): Promise<boolean> {
+    if (runtime.connected) return true
+    let tokens: TokenSet
+    try {
+      tokens = await runtime.manager.getAccessToken()
+    } catch (err) {
+      runtime.needsReauth = true
+      this.deps.emit('auth:needs-reauth', {
+        accountId: runtime.account.id,
+        message: err instanceof Error ? err.message : 'Sign in again'
+      })
+      return false
+    }
+    const attempt = async (): Promise<boolean> => {
+      try {
+        await runtime.provider.connect({
+          accountId: runtime.account.id,
+          email: runtime.account.email,
+          accessToken: tokens.accessToken
+        })
+        runtime.connected = true
+        runtime.needsReauth = false
+        return true
+      } catch (err) {
+        runtime.connected = false
+        if (err instanceof MailAuthError) {
+          const refreshed = await runtime.manager.handleAuthFailure()
+          if (refreshed) {
+            tokens = runtime.manager.snapshot() ?? tokens
+            try {
+              await runtime.provider.connect({
+                accountId: runtime.account.id,
+                email: runtime.account.email,
+                accessToken: tokens.accessToken
+              })
+              runtime.connected = true
+              runtime.needsReauth = false
+              return true
+            } catch {
+              /* fall through */
+            }
+          }
+          runtime.needsReauth = true
+          this.deps.emit('auth:needs-reauth', {
+            accountId: runtime.account.id,
+            message: 'Your sign-in has expired. Sign in again to continue.'
+          })
+          return false
+        }
+        this.deps.logger.warn('IMAP connect failed', {
+          accountId: runtime.account.id,
+          reason: err instanceof Error ? err.message : 'unknown'
+        })
+        return false
+      }
+    }
+    return attempt()
+  }
+
+  private capabilities(runtime: Runtime): Capabilities {
+    const provider = runtime.provider as MailProvider & { getCapabilities?: () => Capabilities }
+    return (
+      provider.getCapabilities?.() ?? {
+        move: false,
+        uidplus: false,
+        condstore: false,
+        idle: false,
+        keywords: true,
+        authMechanisms: []
+      }
+    )
+  }
+
+  // --------------------------------------------------------------------- sync
+
+  async syncAccount(accountId: string, folders?: string[]): Promise<{ ok: boolean; folders: number }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (runtime.syncing) return { ok: true, folders: 0 }
+    runtime.syncing = true
+    try {
+      if (!(await this.ensureConnected(runtime))) return { ok: false, folders: 0 }
+      const remote = await runtime.provider.listFolders()
+      const folderRecords: Folder[] = remote.map((f: RemoteFolder) => ({ ...f, accountId }))
+      this.deps.repo.upsertFolders(accountId, folderRecords)
+      let processed = 0
+      for (const folder of remote) {
+        if (folders && !folders.includes(folder.path)) continue
+        processed += 1
+        try {
+          await this.syncFolder(runtime, folder)
+        } catch (err) {
+          this.deps.logger.warn('folder sync failed', {
+            accountId,
+            folder: folder.path,
+            reason: err instanceof Error ? err.message : 'unknown'
+          })
+        }
+        this.deps.emit('mail:sync-progress', {
+          accountId,
+          folder: folder.path,
+          done: processed,
+          total: remote.filter((f) => !folders || folders.includes(f.path)).length
+        })
+        await yieldToLoop()
+      }
+      await this.applyRules(accountId)
+      await this.replayOutbox(accountId)
+      void this.classifyInBackground(accountId)
+      this.deps.emit('mail:updated', { accountId })
+      await this.startIdle(runtime)
+      return { ok: true, folders: processed }
+    } finally {
+      runtime.syncing = false
+    }
+  }
+
+  private async syncFolder(runtime: Runtime, folder: RemoteFolder): Promise<void> {
+    const accountId = runtime.account.id
+    const cached = this.deps.repo.getFolder(accountId, folder.path)
+    const state = await runtime.provider.mailboxState(folder.path)
+    const plan = planSync(
+      cached
+        ? {
+            uidValidity: cached.uidValidity ?? 0,
+            uidNext: cached.uidNext ?? 1,
+            highestModSeq: cached.highestModSeq
+          }
+        : null,
+      state,
+      { maxInitial: MAX_INITIAL }
+    )
+    if (plan.reset) this.deps.repo.resetFolder(accountId, folder.path)
+    for (const [from, to] of plan.fetchRanges) {
+      const all: number[] = []
+      for (let uid = from; uid <= to; uid++) all.push(uid)
+      for (const chunk of chunkUids(all, FETCH_BATCH)) {
+        const headers = await runtime.provider.fetchHeaders(folder.path, chunk[0], chunk[chunk.length - 1])
+        if (headers.length) {
+          this.deps.repo.upsertHeaders(accountId, folder.path, state.uidValidity, headers, this.deps.clock.now())
+        }
+        await yieldToLoop()
+      }
+    }
+    if (plan.kind === 'flags') {
+      const cachedRows = this.deps.repo.listMessages({
+        accountId,
+        folderPath: folder.path,
+        limit: MAX_INITIAL
+      })
+      if (cachedRows.length) {
+        const uids = cachedRows.map((m) => m.uid)
+        const headers = await runtime.provider.fetchHeaders(folder.path, Math.min(...uids), Math.max(...uids))
+        this.deps.repo.upsertHeaders(accountId, folder.path, state.uidValidity, headers, this.deps.clock.now())
+      }
+    }
+    this.deps.repo.updateFolderState(accountId, folder.path, {
+      uidValidity: state.uidValidity,
+      uidNext: plan.nextUidNext,
+      highestModSeq: plan.nextHighestModSeq,
+      total: state.exists
+    })
+  }
+
+  private async startIdle(runtime: Runtime): Promise<void> {
+    await this.stopIdle(runtime)
+    const caps = this.capabilities(runtime)
+    if (!caps.idle) return
+    try {
+      const handle = await runtime.provider.idle('INBOX', () => {
+        if (runtime.idleTimer) clearTimeout(runtime.idleTimer)
+        runtime.idleTimer = setTimeout(() => {
+          void this.syncAccount(runtime.account.id, ['INBOX'])
+        }, 2000)
+      })
+      runtime.idle = handle
+    } catch (err) {
+      this.deps.logger.warn('IDLE could not start', { reason: err instanceof Error ? err.message : 'unknown' })
+    }
+  }
+
+  private async stopIdle(runtime: Runtime): Promise<void> {
+    if (runtime.idleTimer) {
+      clearTimeout(runtime.idleTimer)
+      runtime.idleTimer = undefined
+    }
+    if (runtime.idle) {
+      await runtime.idle.stop().catch(() => {})
+      runtime.idle = undefined
+    }
+  }
+
+  // --------------------------------------------------------------- read paths
+
+  async folders(accountId: string): Promise<Folder[]> {
+    let folders = this.deps.repo.listFolders(accountId)
+    if (!folders.length) {
+      const account = this.deps.repo.getAccount(accountId)
+      if (account) {
+        const runtime = await this.runtimeFor(account)
+        if (await this.ensureConnected(runtime)) {
+          const remote = await runtime.provider.listFolders()
+          this.deps.repo.upsertFolders(accountId, remote.map((f) => ({ ...f, accountId })))
+          folders = this.deps.repo.listFolders(accountId)
+        }
+      }
+    }
+    return folders
+  }
+
+  listMessages(options: {
+    accountId?: string
+    folderPath?: string
+    offset?: number
+    limit?: number
+    unreadOnly?: boolean
+    category?: Category
+  }): ReturnType<Repository['listMessages']> {
+    return this.deps.repo.listMessages({
+      ...options,
+      hidePromotions: this.deps.settings.get().hidePromotions
+    })
+  }
+
+  countMessages(options: {
+    accountId?: string
+    folderPath?: string
+    unreadOnly?: boolean
+    category?: Category
+  }): number {
+    return this.deps.repo.countMessages({
+      ...options,
+      hidePromotions: this.deps.settings.get().hidePromotions
+    })
+  }
+
+  async getMessage(accountId: string, folderPath: string, uid: number): Promise<MessageDetail> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    let row = this.deps.repo.getMessageRow(accountId, folderPath, uid)
+    if (!row) throw new Error('Message not found')
+    if (!row.body_fetched) {
+      const ok = await this.ensureConnected(runtime)
+      if (!ok) {
+        return this.headerOnlyDetail(row)
+      }
+      try {
+        await this.fetchBody(runtime, folderPath, uid)
+        row = this.deps.repo.getMessageRow(accountId, folderPath, uid) ?? row
+      } catch (err) {
+        this.deps.logger.warn('message body fetch failed', {
+          reason: err instanceof Error ? err.message : 'unknown'
+        })
+        return this.headerOnlyDetail(row)
+      }
+    }
+    return this.renderDetail(row)
+  }
+
+  private headerOnlyDetail(row: MessageRow & { folder_path: string }): MessageDetail {
+    return {
+      id: row.id,
+      accountId: row.account_id,
+      folderPath: row.folder_path,
+      uid: row.uid,
+      messageId: row.message_id,
+      subject: row.subject,
+      from: JSON.parse(row.from_json) as MailAddress[],
+      to: JSON.parse(row.to_json) as MailAddress[],
+      date: row.date,
+      size: row.size,
+      flags: flagsFromJson(row.flags_json),
+      snippet: row.snippet,
+      hasAttachments: Boolean(row.has_attachments),
+      headers: {},
+      attachments: [],
+      sanitizerVersion: SANITIZER_VERSION,
+      text: 'This message is not available offline yet. Reconnect to download it.'
+    }
+  }
+
+  private renderDetail(row: MessageRow & { folder_path: string }): MessageDetail {
+    const ref = `${row.account_id}|${row.folder_path}|${row.uid}`
+    const from = JSON.parse(row.from_json) as MailAddress[]
+    const sender = from[0]?.address?.toLowerCase() ?? ''
+    const settings = this.deps.settings.get()
+    const allowed =
+      settings.remoteImages === 'allow' ||
+      this.deps.repo.hasImageAllowance(row.account_id, 'message', ref) ||
+      (sender !== '' && this.deps.repo.hasImageAllowance(row.account_id, 'sender', sender))
+    const sanitized = sanitizeForStorage(row.html ?? undefined, row.text ?? undefined, {
+      allowRemoteImages: allowed,
+      messageRef: ref
+    })
+    const headers = parseHeaders(row.headers_json)
+    const assessment = assessSender({
+      headers,
+      from,
+      linkMismatches: sanitized.metadata.linkMismatches
+    })
+    return {
+      id: row.id,
+      accountId: row.account_id,
+      folderPath: row.folder_path,
+      uid: row.uid,
+      messageId: row.message_id,
+      subject: row.subject,
+      from,
+      to: JSON.parse(row.to_json) as MailAddress[],
+      date: row.date,
+      size: row.size,
+      flags: flagsFromJson(row.flags_json),
+      snippet: row.snippet,
+      hasAttachments: Boolean(row.has_attachments),
+      headers,
+      attachments: JSON.parse(row.attachments_json) as MessageDetail['attachments'],
+      sanitizerVersion: sanitized.version,
+      suspicious: assessment,
+      hasBlockedImages: sanitized.metadata.blockedImages > 0,
+      html: sanitized.html
+    }
+  }
+
+  private async fetchBody(runtime: Runtime, folderPath: string, uid: number): Promise<void> {
+    const accountId = runtime.account.id
+    const cached = this.deps.repo.getFolder(accountId, folderPath)
+    const remote = await runtime.provider.fetchMessage(folderPath, uid)
+    const ref = `${accountId}|${folderPath}|${uid}`
+    for (const attachment of remote.attachments) {
+      if (!attachment.contentId) continue
+      const cid = attachment.contentId.replace(/^<|>$/g, '')
+      this.deps.inlineCache.put(`${ref}|${cid}`, attachment.mimeType, attachment.content)
+    }
+    const sanitized = sanitizeForStorage(remote.html, remote.text, {
+      allowRemoteImages: false,
+      messageRef: ref
+    })
+    const assessment = assessSender({
+      headers: remote.headers,
+      from: remote.from,
+      linkMismatches: sanitized.metadata.linkMismatches
+    })
+    this.deps.repo.upsertMessageDetail(
+      accountId,
+      folderPath,
+      cached?.uidValidity ?? 0,
+      uid,
+      remote,
+      sanitized.html,
+      sanitized.version,
+      JSON.stringify(assessment)
+    )
+  }
+
+  async allowImages(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+    scope: 'message' | 'sender'
+  ): Promise<MessageDetail> {
+    const row = this.deps.repo.getMessageRow(accountId, folderPath, uid)
+    if (!row) throw new Error('Message not found')
+    const from = JSON.parse(row.from_json) as MailAddress[]
+    const value =
+      scope === 'message' ? `${accountId}|${folderPath}|${uid}` : (from[0]?.address ?? '').toLowerCase()
+    if (!value) throw new Error('Message has no sender')
+    this.deps.repo.addImageAllowance(accountId, scope, value, this.deps.clock.now())
+    return this.getMessage(accountId, folderPath, uid)
+  }
+
+  async getAttachment(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+    attachmentId: string
+  ): Promise<{ filename: string; mimeType: string; content: Uint8Array }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Not connected')
+    const remote = await runtime.provider.fetchMessage(folderPath, uid)
+    const index = Number(attachmentId.split('-').pop())
+    const attachment = remote.attachments.find((_a, i) => i === index)
+    if (!attachment) throw new Error('Attachment not found')
+    return { filename: attachment.filename, mimeType: attachment.mimeType, content: attachment.content }
+  }
+
+  // ------------------------------------------------------------------ actions
+
+  async action(
+    accountId: string,
+    folderPath: string,
+    uids: number[],
+    action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive'
+  ): Promise<void> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    const folders = this.deps.repo.listFolders(accountId)
+    if (action === 'delete') {
+      const trash = findSpecialUse(folders, 'trash')?.path ?? 'Trash'
+      await this.moveMessages(accountId, folderPath, trash, uids, { confirm: true })
+      return
+    }
+    if (action === 'archive') {
+      const archive = findSpecialUse(folders, 'archive')?.path
+      if (!archive) throw new Error('This account has no Archive folder')
+      await this.moveMessages(accountId, folderPath, archive, uids, { confirm: true })
+      return
+    }
+    const flags: Partial<MessageFlags> =
+      action === 'markRead'
+        ? { seen: true }
+        : action === 'markUnread'
+          ? { seen: false }
+          : action === 'star'
+            ? { flagged: true }
+            : { flagged: false }
+    this.deps.repo.setFlags(accountId, folderPath, uids, flags)
+    const connected = await this.ensureConnected(runtime)
+    if (connected) {
+      try {
+        await runtime.provider.setFlags(folderPath, uids, flags)
+      } catch {
+        this.deps.repo.addOutbox(accountId, 'flags', { folderPath, uids, flags }, this.deps.clock.now())
+        this.deps.emit('mail:queued', { accountId, count: this.deps.repo.pendingCount(accountId) })
+      }
+    } else {
+      this.deps.repo.addOutbox(accountId, 'flags', { folderPath, uids, flags }, this.deps.clock.now())
+      this.deps.emit('mail:queued', { accountId, count: this.deps.repo.pendingCount(accountId) })
+    }
+    this.deps.emit('mail:updated', { accountId })
+  }
+
+  async moveMessages(
+    accountId: string,
+    from: string,
+    to: string,
+    uids: number[],
+    opts: { confirm?: boolean } = {}
+  ): Promise<{ moveId: number; count: number; queued: boolean }> {
+    if (uids.length > 50 && !opts.confirm) {
+      throw new Error(`Moving ${uids.length} messages needs confirmation`)
+    }
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    const connected = await this.ensureConnected(runtime)
+    if (!connected) {
+      this.deps.repo.addOutbox(accountId, 'move', { from, to, uids }, this.deps.clock.now())
+      this.deps.emit('mail:queued', { accountId, count: this.deps.repo.pendingCount(accountId) })
+      return { moveId: 0, count: uids.length, queued: true }
+    }
+    const result = await this.executeMove(runtime, from, to, uids)
+    return { ...result, queued: false }
+  }
+
+  private async executeMove(
+    runtime: Runtime,
+    from: string,
+    to: string,
+    uids: number[],
+    learn = true
+  ): Promise<{ moveId: number; count: number }> {
+    const accountId = runtime.account.id
+    const caps = this.capabilities(runtime)
+    const commands = planMoveCommands(caps, uids.length)
+    const copyUidMap: Array<[number, number]> = []
+    let moved = 0
+    for (const chunk of chunkUids(uids, MOVE_CHUNK)) {
+      if (commands[0] === 'MOVE') {
+        const result = await runtime.provider.move(from, chunk, to)
+        if (result.copyUidMap) copyUidMap.push(...result.copyUidMap)
+        else {
+          // Fallback for servers that implement MOVE without COPYUID.
+          const movedHeaders = await runtime.provider.fetchHeaders(to, 1, 100000).catch(() => [])
+          for (const uid of chunk) {
+            const row = this.deps.repo.getMessageRow(accountId, from, uid)
+            if (!row) continue
+            const hit = movedHeaders.find((h) => h.messageId === row.message_id)
+            if (hit) copyUidMap.push([uid, hit.uid])
+          }
+        }
+      } else {
+        const copy = await runtime.provider.copy(from, chunk, to)
+        if (copy.copyUidMap) copyUidMap.push(...copy.copyUidMap)
+        await runtime.provider.setFlags(from, chunk, { deleted: true })
+        if (commands.includes('UID_EXPUNGE')) {
+          await runtime.provider.expungeUids(from, chunk)
+        }
+      }
+      moved += chunk.length
+      await yieldToLoop()
+    }
+    const messageIds: number[] = []
+    for (const uid of uids) {
+      const row = this.deps.repo.getMessageRow(accountId, from, uid)
+      if (!row) continue
+      if (learn) {
+        const fromAddresses = JSON.parse(row.from_json) as MailAddress[]
+        const keys: string[] = []
+        const addr = senderKey(fromAddresses)
+        if (addr) keys.push(`sender:${addr}`)
+        const listId = listIdValue(parseHeaders(row.headers_json))
+        if (listId) keys.push(`list:${listId}`)
+        for (const key of keys) {
+          this.deps.repo.recordSenderMove(accountId, key, to, this.deps.clock.now())
+        }
+      }
+      messageIds.push(row.id)
+    }
+    if (copyUidMap.length) {
+      this.deps.repo.moveCachedMapped(accountId, from, to, copyUidMap)
+    } else {
+      this.deps.repo.moveCached(accountId, from, to, uids)
+    }
+    const moveId = this.deps.repo.recordMove(
+      accountId,
+      from,
+      to,
+      messageIds,
+      copyUidMap.length ? copyUidMap : null,
+      this.deps.clock.now()
+    )
+    this.deps.emit('mail:updated', { accountId })
+    return { moveId, count: moved }
+  }
+
+  async undoMove(accountId: string, moveId: number): Promise<void> {
+    const move = this.deps.repo.getMove(moveId)
+    if (!move) throw new Error('Move not found')
+    if (move.undone) throw new Error('This move was already undone')
+    if (move.accountId !== accountId) throw new Error('Move belongs to another account')
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Reconnect to undo this move')
+    const pairs: Array<[number, number]> = []
+    if (move.copyUidMap?.length) {
+      for (const [sourceUid, destUid] of move.copyUidMap) pairs.push([destUid, sourceUid])
+    }
+    const destUids = move.copyUidMap?.map((p) => p[1]) ?? []
+    if (destUids.length) {
+      await runtime.provider.move(move.targetFolder, destUids, move.sourceFolder)
+      this.deps.repo.moveCachedMapped(accountId, move.targetFolder, move.sourceFolder, pairs)
+    }
+    this.deps.repo.markMoveUndone(moveId)
+    this.deps.emit('mail:updated', { accountId })
+  }
+
+  private async replayOutbox(accountId: string): Promise<void> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) return
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) return
+    const pending = this.deps.repo.listOutbox(accountId)
+    for (const item of pending) {
+      try {
+        const payload = item.payload as Record<string, unknown>
+        if (item.op === 'move') {
+          await this.executeMove(
+            runtime,
+            String(payload.from),
+            String(payload.to),
+            payload.uids as number[]
+          )
+        } else if (item.op === 'flags') {
+          await runtime.provider.setFlags(
+            String(payload.folderPath),
+            payload.uids as number[],
+            payload.flags as Partial<MessageFlags>
+          )
+        }
+        this.deps.repo.markOutbox(item.id, 'done', null, this.deps.clock.now())
+      } catch (err) {
+        this.deps.repo.markOutbox(
+          item.id,
+          'error',
+          err instanceof Error ? err.message : 'failed',
+          this.deps.clock.now()
+        )
+        this.deps.emit('mail:outbox-error', {
+          accountId,
+          error: err instanceof Error ? err.message : 'Action could not be replayed'
+        })
+        break
+      }
+    }
+    this.deps.emit('mail:queued', { accountId, count: this.deps.repo.pendingCount(accountId) })
+  }
+
+  // -------------------------------------------------------------------- send
+
+  async sendMessage(
+    accountId: string,
+    input: {
+      to: string[]
+      cc?: string[]
+      bcc?: string[]
+      subject: string
+      text: string
+      inReplyTo?: string
+      references?: string[]
+      attachmentPaths?: string[]
+    }
+  ): Promise<{ messageId: string }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    const to = input.to.map((a) => ({ address: a.trim() })).filter((a) => /^[^@\s]+@[^@\s]+$/.test(a.address))
+    if (!to.length) throw new Error('Add at least one valid recipient')
+    const attachments = []
+    for (const filePath of input.attachmentPaths ?? []) {
+      const { readFile } = await import('node:fs/promises')
+      const { basename } = await import('node:path')
+      const content = await readFile(filePath)
+      attachments.push({
+        filename: basename(filePath),
+        content: new Uint8Array(content),
+        contentType: 'application/octet-stream'
+      })
+    }
+    const message: OutgoingMessage = {
+      accountId,
+      from: { address: account.email, name: account.displayName },
+      to,
+      cc: input.cc?.map((a) => ({ address: a })),
+      bcc: input.bcc?.map((a) => ({ address: a })),
+      subject: input.subject,
+      text: input.text,
+      inReplyTo: input.inReplyTo,
+      references: input.references,
+      attachments
+    }
+    const auth: SmtpAuthProvider = {
+      getToken: () => runtime.manager.getAccessToken(),
+      refresh: () => runtime.manager.refreshNow()
+    }
+    const smtp = this.deps.createSmtp(account, auth)
+    let sent: { messageId: string; raw: Uint8Array }
+    try {
+      sent = await smtp.send(message, account.email)
+    } catch (err) {
+      if (err instanceof SmtpSendError && err.authFailure) {
+        runtime.needsReauth = true
+        this.deps.emit('auth:needs-reauth', { accountId, message: 'Sending failed: sign in again.' })
+      }
+      throw err
+    }
+    // Gmail and Microsoft save sent mail automatically; the demo server does not.
+    if (account.provider === 'demo' && (await this.ensureConnected(runtime))) {
+      try {
+        const sentFolder = findSpecialUse(this.deps.repo.listFolders(accountId), 'sent')?.path ?? 'Sent'
+        await runtime.provider.append(sentFolder, sent.raw, ['\\Seen'])
+      } catch {
+        /* the message was sent; failing to copy is not fatal */
+      }
+    }
+    this.deps.emit('mail:updated', { accountId })
+    return { messageId: sent.messageId }
+  }
+
+  // ------------------------------------------------------------------ search
+
+  search(accountId: string | undefined, rawQuery: string, limit = 100): ReturnType<Repository['search']> {
+    const query = parseSearchQuery(rawQuery)
+    const match = hasTextFilter(query) ? toFtsMatch(query) : ''
+    return this.deps.repo.search({
+      accountId,
+      match,
+      inFolder: query.inFolder,
+      unread: query.unread,
+      hasAttachment: query.hasAttachment,
+      before: query.before,
+      after: query.after,
+      isSubscription: query.isSubscription,
+      isPromo: query.isPromo,
+      list: query.list,
+      limit
+    })
+  }
+
+  // ----------------------------------------------------------- smart sorting
+
+  suggest(accountId: string, folderPath: string, uids: number[]): ReturnType<typeof suggestFolders> {
+    const history = this.deps.repo.loadHistory(accountId)
+    const folders = this.deps.repo.listFolders(accountId).map((f) => f.path)
+    const firstUid = uids[0]
+    if (!firstUid) return []
+    const row = this.deps.repo.getMessageRow(accountId, folderPath, firstUid)
+    if (!row) return []
+    const from = JSON.parse(row.from_json) as MailAddress[]
+    const headers = parseHeaders(row.headers_json)
+    const listId = listIdValue(headers)
+    const refs = new Set<string>()
+    for (const ref of (JSON.parse(row.refs || '[]') as string[]) ?? []) refs.add(ref)
+    if (row.in_reply_to) refs.add(row.in_reply_to)
+    if (row.message_id) refs.add(row.message_id)
+    const threadFolders = refs.size
+      ? this.deps.repo
+          .listMessages({ accountId, limit: 200 })
+          .filter((m) => refs.has(m.messageId))
+          .map((m) => m.folderPath)
+      : []
+    return suggestFolders({
+      from,
+      listId,
+      threadFolders,
+      history,
+      folders,
+      now: this.deps.clock.now()
+    })
+  }
+
+  async classifyInBackground(accountId: string): Promise<void> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) return
+    const runtime = await this.runtimeFor(account)
+    if (runtime.classifierRunning) return
+    runtime.classifierRunning = true
+    try {
+      for (;;) {
+        const rows = this.deps.repo.unclassifiedRows(accountId, CLASSIFIER_VERSION, 500)
+        if (!rows.length) break
+        for (const row of rows) {
+          const headers = parseHeaders(row.headers_json)
+          const result = classifyBulk({
+            headers,
+            subject: row.subject,
+            from: JSON.parse(row.from_json) as MailAddress[],
+            bodyText: row.snippet
+          })
+          this.deps.repo.setClassification(
+            accountId,
+            row.folder_path ?? '',
+            row.uid,
+            result.category,
+            result.confidence,
+            result.signals,
+            CLASSIFIER_VERSION
+          )
+        }
+        this.deps.emit('mail:classification-progress', { accountId, remaining: rows.length })
+        await yieldToLoop()
+        if (rows.length < 500) break
+      }
+      this.deps.emit('mail:updated', { accountId })
+    } finally {
+      runtime.classifierRunning = false
+    }
+  }
+
+  subscriptions(accountId: string): Array<{
+    name: string
+    address: string
+    count: number
+    lastDate: number
+    unread: number
+    unreadShare: number
+    approxPerMonth: number
+    unsubscribeAvailable: boolean
+    oneClick: boolean
+    hasMailto: boolean
+    hasHttps: boolean
+    folderPath: string
+    uid: number
+  }> {
+    const rows = this.deps.repo.subscriptionAggregates(accountId)
+    return rows.map((row) => {
+      const messageRow = this.deps.repo.getMessageRow(accountId, row.folderPath, row.uid)
+      const headers = parseHeaders(messageRow?.headers_json ?? null)
+      const info = parseListUnsubscribe(headers)
+      const ageDays = Math.max(1, (this.deps.clock.now() - (row.firstDate || row.lastDate)) / 86_400_000)
+      return {
+        name: row.name || row.address,
+        address: row.address,
+        count: row.count,
+        lastDate: row.lastDate,
+        unread: row.unread,
+        unreadShare: row.count ? row.unread / row.count : 0,
+        approxPerMonth: Math.round((row.count / ageDays) * 30 * 10) / 10,
+        unsubscribeAvailable: info.available,
+        oneClick: info.oneClick,
+        hasMailto: Boolean(info.mailto),
+        hasHttps: Boolean(info.https),
+        folderPath: row.folderPath,
+        uid: row.uid
+      }
+    })
+  }
+
+  async unsubscribe(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+    method: 'oneClick' | 'mailto' | 'browser'
+  ): Promise<{ ok: boolean; message: string }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const row = this.deps.repo.getMessageRow(accountId, folderPath, uid)
+    if (!row) throw new Error('Message not found')
+    const headers = parseHeaders(row.headers_json)
+    const folders = this.deps.repo.listFolders(accountId)
+    const junk = junkFolderName(folders)
+    if (junk && folderPath === junk) {
+      throw new Error('Unsubscribing from a message already in Junk confirms your address is live.')
+    }
+    const from = JSON.parse(row.from_json) as MailAddress[]
+    const assessment = assessSender({ headers, from })
+    if (assessment.severity === 'high') {
+      throw new Error('This message looks suspicious. Unsubscribing could confirm your address to an attacker.')
+    }
+    const info = parseListUnsubscribe(headers)
+    if (!info.available) throw new Error(info.reason ?? 'This sender offers no unsubscribe link')
+    const unsubscribeKey = `sender:${senderKey(from)}`
+    if (method === 'oneClick') {
+      if (!info.oneClick || !info.https) throw new Error('One-click unsubscribe is not offered by this sender')
+      const response = await this.deps.http.request({
+        url: info.https,
+        method: 'POST',
+        body: 'List-Unsubscribe=One-Click',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        timeoutMs: 10_000
+      })
+      if (response.status >= 400) throw new Error(`The sender rejected the request (${response.status})`)
+      this.deps.repo.recordUnsubscribe(accountId, unsubscribeKey, method, this.deps.clock.now())
+      return { ok: true, message: 'Unsubscribe request sent.' }
+    }
+    if (method === 'mailto') {
+      if (!info.mailto) throw new Error('This sender offers no mailto unsubscribe')
+      const parsed = parseMailtoUnsubscribe(info.mailto)
+      if (!parsed) throw new Error('The mailto unsubscribe link is malformed')
+      await this.sendMessage(accountId, {
+        to: parsed.to,
+        subject: parsed.subject ?? 'unsubscribe',
+        text: parsed.body ?? 'unsubscribe'
+      })
+      this.deps.repo.recordUnsubscribe(accountId, unsubscribeKey, method, this.deps.clock.now())
+      return { ok: true, message: 'Unsubscribe email sent.' }
+    }
+    if (!info.https) throw new Error('No unsubscribe link is available')
+    await this.deps.openExternal(info.https)
+    this.deps.repo.recordUnsubscribe(accountId, unsubscribeKey, method, this.deps.clock.now())
+    return { ok: true, message: 'Opened the sender’s unsubscribe page in your browser.' }
+  }
+
+  resetSortingData(accountId: string): void {
+    this.deps.repo.resetSortingData(accountId)
+    this.deps.emit('mail:updated', { accountId })
+  }
+
+  clearCache(): void {
+    this.deps.repo.clearCache()
+    this.deps.inlineCache.clear()
+    this.deps.emit('mail:updated', {})
+  }
+
+  // ------------------------------------------------------------------- rules
+
+  private async applyRules(accountId: string): Promise<void> {
+    const rules = this.deps.repo.listRules(accountId).filter((r) => r.enabled)
+    if (!rules.length) return
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) return
+    const runtime = await this.runtimeFor(account)
+    if (!runtime.connected) return
+    const folders = this.deps.repo.listFolders(accountId)
+    const inbox = findSpecialUse(folders, 'inbox')?.path ?? 'INBOX'
+    const messages = this.deps.repo.listMessages({ accountId, folderPath: inbox, limit: 200 })
+    for (const rule of rules) {
+      const matches = messages.filter((m) => {
+        if (rule.matchType === 'sender') return m.from.some((f) => f.address.toLowerCase() === rule.matchValue)
+        if (rule.matchType === 'domain') return m.from.some((f) => emailDomain(f.address) === rule.matchValue)
+        return false
+      })
+      if (!matches.length) continue
+      try {
+        await this.executeMove(
+          runtime,
+          inbox,
+          rule.targetFolder,
+          matches.map((m) => m.uid),
+          false
+        )
+      } catch (err) {
+        this.deps.logger.warn('rule could not be applied', {
+          ruleId: rule.id,
+          reason: err instanceof Error ? err.message : 'unknown'
+        })
+      }
+    }
+  }
+
+  // --------------------------------------------------------------- shutdown
+
+  async shutdown(): Promise<void> {
+    for (const runtime of this.runtimes.values()) {
+      await this.stopIdle(runtime)
+      await runtime.provider.close().catch(() => {})
+    }
+    this.runtimes.clear()
+  }
+}

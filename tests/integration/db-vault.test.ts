@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
+import { migrate, migrations, openDatabase } from '@main/db/database'
+import { Repository } from '@main/db/repository'
+import { VaultTokenStore, TokenVaultUnavailable } from '@main/auth/vault'
+import { ArchiveStore } from '@main/db/archive-store'
+import { fixedClock } from '@shared/runtime'
+import type { Account, TokenSet } from '@shared/types'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const account: Account = {
+  id: 'a1',
+  provider: 'google',
+  email: 'a@example.test',
+  displayName: 'A',
+  createdAt: 1
+}
+
+const tokens: TokenSet = {
+  accessToken: 'access',
+  refreshToken: 'refresh',
+  expiresAt: 123456,
+  tokenType: 'Bearer'
+}
+
+function fakeCrypto(available = true) {
+  return {
+    isEncryptionAvailable: () => available,
+    encryptString: (value: string) => Buffer.from(`enc:${value}`, 'utf8'),
+    decryptString: (buffer: Buffer) => buffer.toString('utf8').replace(/^enc:/, '')
+  }
+}
+
+describe('database and repository', () => {
+  it('runs all migrations and records the schema version', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(2)
+    db.close()
+  })
+
+  it('migrates a previous-version database without losing rows', () => {
+    const db = new Database(':memory:')
+    migrations[0].up(db)
+    db.pragma('user_version = 1')
+    db.prepare(
+      `INSERT INTO accounts (id, provider, email, display_name, created_at) VALUES ('old','google','old@x.test','Old',1)`
+    ).run()
+    db.prepare(
+      `INSERT INTO folders (account_id, path, name, delimiter, special_use) VALUES ('old','INBOX','INBOX','/','inbox')`
+    ).run()
+    db.prepare(
+      `INSERT INTO messages (account_id, folder_id, uid, uid_validity, message_id, subject, date, created_at)
+       VALUES ('old', 1, 1, 1, 'm1', 'Hello', 0, 0)`
+    ).run()
+    expect(migrate(db)).toBe(2)
+    const columns = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
+    expect(columns.some((c) => c.name === 'suspicious_json')).toBe(true)
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM accounts`).get()).toEqual({ n: 1 })
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM messages`).get()).toEqual({ n: 1 })
+    db.close()
+  })
+
+  it('stores folders and messages and supports full-text search', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', attributes: [] }
+    ])
+    repo.upsertHeaders(
+      'a1',
+      'INBOX',
+      1,
+      [
+        {
+          uid: 1,
+          messageId: 'm1',
+          subject: 'Quarterly invoice',
+          from: [{ name: 'Billing', address: 'billing@shop.test' }],
+          to: [{ address: 'a@example.test' }],
+          date: 100,
+          size: 10,
+          flags: { seen: false, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+          hasAttachments: false,
+          snippet: 'Please pay the attached invoice',
+          references: [],
+          headers: { 'list-id': ['Shop <shop.test>'] }
+        }
+      ],
+      1
+    )
+    expect(repo.listMessages({ accountId: 'a1', folderPath: 'INBOX' }).length).toBe(1)
+    expect(repo.search({ accountId: 'a1', match: '"invoice"' }).length).toBe(1)
+    expect(repo.search({ accountId: 'a1', match: 'from_text:"billing@shop.test"' }).length).toBe(1)
+    expect(repo.search({ accountId: 'a1', match: 'nothing' }).length).toBe(0)
+    repo.setFlags('a1', 'INBOX', [1], { seen: true })
+    expect(repo.listMessages({ accountId: 'a1', unreadOnly: true }).length).toBe(0)
+    expect(repo.countMessages({ accountId: 'a1', folderPath: 'INBOX' })).toBe(1)
+    db.close()
+  })
+
+  it('resets a folder cache when UIDVALIDITY changes', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', attributes: [] }
+    ])
+    repo.upsertHeaders('a1', 'INBOX', 1, [
+      {
+        uid: 1, messageId: 'm1', subject: 'Old', from: [], to: [], date: 1, size: 1,
+        flags: { seen: false, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: false, snippet: 'old', references: [], headers: {}
+      }
+    ], 1)
+    repo.resetFolder('a1', 'INBOX')
+    expect(repo.listMessages({ accountId: 'a1', folderPath: 'INBOX' })).toHaveLength(0)
+    expect(repo.search({ accountId: 'a1', match: '"old"' })).toHaveLength(0)
+    db.close()
+  })
+
+  it('removes an account and all of its local data', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', attributes: [] }
+    ])
+    repo.addOutbox('a1', 'flags', {}, 1)
+    repo.recordSenderMove('a1', 'sender:x@y.test', 'Archive', 1)
+    repo.removeAccount('a1')
+    expect(repo.listAccounts()).toHaveLength(0)
+    expect(repo.listFolders('a1')).toHaveLength(0)
+    expect(repo.pendingCount('a1')).toBe(0)
+    expect(repo.loadHistory('a1')).toHaveLength(0)
+    db.close()
+  })
+
+  it('aggregates subscriptions and records moves', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', attributes: [] }
+    ])
+    repo.upsertHeaders('a1', 'INBOX', 1, [
+      {
+        uid: 1, messageId: 'n1', subject: 'News', from: [{ name: 'News', address: 'news@list.test' }],
+        to: [], date: 1000, size: 1,
+        flags: { seen: false, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: false, snippet: 'news', references: [], headers: {}
+      }
+    ], 1)
+    repo.setClassification('a1', 'INBOX', 1, 'subscription', 0.9, ['list-id'], 1)
+    const rows = repo.subscriptionAggregates('a1')
+    expect(rows[0]).toMatchObject({ address: 'news@list.test', name: 'News', count: 1, unread: 1 })
+    repo.recordSenderMove('a1', 'sender:news@list.test', 'Newsletters', 5000)
+    expect(repo.loadHistory('a1')[0]).toMatchObject({ senderKey: 'sender:news@list.test', count: 1 })
+    db.close()
+  })
+})
+
+describe('token vault', () => {
+  it('round-trips encrypted tokens through the database', async () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    const vault = new VaultTokenStore({ repository: repo, clock: fixedClock(1), crypto: fakeCrypto(true) })
+    await vault.save('a1', tokens)
+    const row = repo.getTokenRow('a1')
+    expect(row?.accessCipher).not.toContain('access')
+    const loaded = await vault.load('a1')
+    expect(loaded).toMatchObject({ accessToken: 'access', refreshToken: 'refresh', expiresAt: 123456 })
+    await vault.clear('a1')
+    expect(repo.getTokenRow('a1')).toBeNull()
+    db.close()
+  })
+
+  it('refuses to persist plaintext when encryption is unavailable', async () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    const vault = new VaultTokenStore({ repository: repo, clock: fixedClock(1), crypto: fakeCrypto(false) })
+    await expect(vault.save('a1', tokens)).rejects.toBeInstanceOf(TokenVaultUnavailable)
+    expect(repo.getTokenRow('a1')).toBeNull()
+    // Session-only tokens are still usable.
+    expect(await vault.load('a1')).toMatchObject({ accessToken: 'access' })
+    db.close()
+  })
+})
+
+describe('archive store', () => {
+  it('deduplicates messages and keeps attachments addressable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplemail-archive-'))
+    const store = new ArchiveStore(join(dir, 'archive.db'))
+    store.addFolder({ path: 'Inbox', name: 'Inbox', depth: 0, messageCount: 1, mailCount: 1 })
+    const message = {
+      uid: 1,
+      subject: 'Legacy',
+      from: [{ address: 'a@b.test' }],
+      to: [{ address: 'c@d.test' }],
+      date: 1,
+      size: 10,
+      flags: { seen: true, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+      hasAttachments: true,
+      snippet: 'legacy',
+      messageClass: 'IPM.Note',
+      folderPath: 'Inbox',
+      messageId: 'm1',
+      html: '<p>Legacy</p>',
+      text: 'Legacy',
+      attachments: [],
+      headers: {}
+    }
+    expect(store.insertMessage(message, 'key-1', 1).inserted).toBe(true)
+    expect(store.insertMessage(message, 'key-1', 1).duplicate).toBe(true)
+    expect(store.listMessages('Inbox', 0, 10)).toHaveLength(1)
+    expect(store.search('"legacy"', 10)).toHaveLength(1)
+    expect(store.countMessages('Inbox')).toBe(1)
+    store.close()
+  })
+})

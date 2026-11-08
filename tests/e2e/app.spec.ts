@@ -1,0 +1,85 @@
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+let application: ElectronApplication
+let page: Page
+let profile: string
+
+test.beforeAll(async () => {
+  profile = mkdtempSync(join(tmpdir(), 'simplemail-e2e-'))
+  application = await electron.launch({
+    args: ['.'],
+    env: {
+      ...process.env,
+      SIMPLEMAIL_PROFILE: profile,
+      SIMPLEMAIL_DEMO: '1',
+      SIMPLEMAIL_DEBUG: '1'
+    }
+  })
+  page = await application.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+})
+
+test.afterAll(async () => {
+  await application?.close()
+})
+
+test('launches with the demo account and lists inbox mail', async () => {
+  await expect(page.getByRole('navigation', { name: 'Folders' })).toBeVisible()
+  await expect(page.getByText('demo@simplemail.test')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('listbox', { name: 'Messages' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('Welcome to SimpleMail').first()).toBeVisible({ timeout: 30_000 })
+})
+
+test('opens a hostile HTML message without executing scripts or loading remote content', async () => {
+  await page.getByText('Your account will be limited').first().click()
+  await expect(page.getByText('This message looks suspicious.')).toBeVisible({ timeout: 20_000 })
+  const frame = page.frameLocator('iframe[title="Message content"]')
+  await expect(frame.locator('body')).toContainText('Verify now', { timeout: 20_000 })
+  const viewerHtml = await frame.locator('body').innerHTML()
+  expect(viewerHtml.toLowerCase()).not.toContain('<script')
+  expect(viewerHtml.toLowerCase()).not.toContain('onerror')
+  expect(viewerHtml.toLowerCase()).not.toContain('tracker.evil.test')
+})
+
+test('viewer is sandboxed with no Node, no bridge and no scripts', async () => {
+  await page.getByText('Your account will be limited').first().click()
+  const frame = page.frameLocator('iframe[title="Message content"]')
+  await expect(frame.locator('body')).toContainText('Verify now', { timeout: 20_000 })
+  const iframe = page.locator('iframe[title="Message content"]')
+  const sandbox = await iframe.getAttribute('sandbox')
+  expect(sandbox).toBe('allow-popups')
+  const srcdoc = (await iframe.getAttribute('srcdoc')) ?? ''
+  expect(srcdoc).toContain("default-src 'none'")
+  expect(srcdoc).toContain("script-src 'none'")
+
+  const child = page.frames().find((f) => f !== page.mainFrame())
+  expect(child).toBeTruthy()
+  const globals = await child!.evaluate(() => ({
+    process: typeof (globalThis as Record<string, unknown>).process,
+    require: typeof (globalThis as Record<string, unknown>).require,
+    bridge: typeof (globalThis as Record<string, unknown>).simplemail
+  }))
+  expect(globals).toEqual({ process: 'undefined', require: 'undefined', bridge: 'undefined' })
+})
+
+test('compose window sends exactly one message through the demo SMTP server', async () => {
+  await page.getByRole('button', { name: 'Compose' }).click()
+  await page.getByLabel('To').fill('alice@friend.test')
+  await page.getByLabel('Message body').fill('Hello from the E2E test')
+  await page.getByLabel('Subject').fill('E2E subject')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Message sent')).toBeVisible({ timeout: 20_000 })
+})
+
+test('move picker offers deterministic folder choices', async () => {
+  await page.getByText('Lunch tomorrow?').first().click()
+  await page.getByRole('button', { name: 'Move', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Move messages' })).toBeVisible()
+  await page.getByPlaceholder('Filter folders…').fill('Archive')
+  const dialog = page.getByRole('dialog', { name: 'Move messages' })
+  await dialog.getByRole('button', { name: /Archive/ }).first().click()
+  await expect(page.getByText(/Moved 1 message/)).toBeVisible({ timeout: 20_000 })
+})

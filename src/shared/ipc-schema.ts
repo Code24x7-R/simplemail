@@ -1,0 +1,149 @@
+import { z } from 'zod'
+import { providerIdSchema } from './oauth/providers'
+
+/**
+ * IPC contract. Every payload is validated in the main process before use
+ * (SEC-02). Keep this file dependency-free apart from zod.
+ */
+
+const id = z.string().min(1).max(200)
+const uid = z.number().int().positive().max(2 ** 31 - 1)
+const folderPath = z.string().min(1).max(2000)
+const uids = z.array(uid).min(1).max(20_000)
+
+export const ipcRequest = {
+  'app:info': z.object({}),
+  'app:openInstallFolder': z.object({}),
+  'settings:get': z.object({}),
+  'settings:update': z.object({
+    patch: z.record(z.string(), z.unknown())
+  }),
+  'accounts:list': z.object({}),
+  'accounts:demo': z.object({}),
+  'accounts:startAuth': z.object({ provider: providerIdSchema }),
+  'accounts:remove': z.object({ accountId: id }),
+  'accounts:reauth': z.object({ accountId: id }),
+  'mail:folders': z.object({ accountId: id }),
+  'mail:sync': z.object({ accountId: id }),
+  'mail:list': z.object({
+    accountId: id.optional(),
+    folderPath: folderPath.optional(),
+    archiveId: id.optional(),
+    offset: z.number().int().min(0).max(1_000_000).default(0),
+    limit: z.number().int().min(1).max(500).default(100),
+    unreadOnly: z.boolean().optional(),
+    category: z.enum(['personal', 'transactional', 'subscription', 'promotion', 'notification']).optional()
+  }),
+  'mail:get': z.object({
+    accountId: id.optional(),
+    folderPath: folderPath.optional(),
+    archiveId: id.optional(),
+    uid: uid.optional(),
+    messageId: id.optional(),
+    /** For archive virtual ids of the form "<archiveId>:<uid>". */
+    key: z.string().max(300).optional()
+  }),
+  'mail:action': z.object({
+    accountId: id,
+    folderPath,
+    uids,
+    action: z.enum(['markRead', 'markUnread', 'star', 'unstar', 'delete', 'archive'])
+  }),
+  'mail:move': z.object({
+    accountId: id,
+    from: folderPath,
+    to: folderPath,
+    uids,
+    confirm: z.boolean().optional()
+  }),
+  'mail:undoMove': z.object({ accountId: id, moveId: z.number().int().positive() }),
+  'mail:send': z.object({
+    accountId: id,
+    to: z.array(z.string()).min(1).max(100),
+    cc: z.array(z.string()).max(100).optional(),
+    bcc: z.array(z.string()).max(100).optional(),
+    subject: z.string().max(1000),
+    text: z.string().max(500_000),
+    inReplyTo: z.string().max(1000).optional(),
+    references: z.array(z.string().max(1000)).max(50).optional(),
+    attachmentPaths: z.array(z.string().max(4000)).max(20).optional()
+  }),
+  'mail:search': z.object({
+    accountId: id.optional(),
+    query: z.string().max(1000),
+    scope: z.enum(['all', 'account', 'archive']).default('all'),
+    limit: z.number().int().min(1).max(500).default(100)
+  }),
+  'mail:attachment': z.object({
+    accountId: id.optional(),
+    archiveId: id.optional(),
+    folderPath: folderPath.optional(),
+    uid: uid.optional(),
+    attachmentId: z.string().min(1).max(500)
+  }),
+  'mail:saveAttachment': z.object({
+    accountId: id.optional(),
+    archiveId: id.optional(),
+    folderPath: folderPath.optional(),
+    uid: uid.optional(),
+    attachmentId: z.string().min(1).max(500)
+  }),
+  'mail:pickAttachments': z.object({}),
+  'mail:allowImages': z.object({
+    accountId: id,
+    folderPath,
+    uid,
+    scope: z.enum(['message', 'sender'])
+  }),
+  'sort:suggest': z.object({ accountId: id, folderPath, uids }),
+  'sort:classify': z.object({ accountId: id, force: z.boolean().optional() }),
+  'sort:subscriptions': z.object({ accountId: id }),
+  'sort:unsubscribe': z.object({
+    accountId: id,
+    folderPath,
+    uid,
+    method: z.enum(['oneClick', 'mailto', 'browser'])
+  }),
+  'sort:reset': z.object({ accountId: id.optional() }),
+  'pst:pick': z.object({}),
+  'pst:scan': z.object({ path: z.string().min(1).max(4000) }),
+  'pst:import': z.object({
+    path: z.string().min(1).max(4000),
+    folders: z.array(z.string().max(2000)).max(500).optional()
+  }),
+  'pst:attach': z.object({ path: z.string().min(1).max(4000) }),
+  'pst:cancel': z.object({ archiveId: id }),
+  'pst:remove': z.object({ archiveId: id, confirm: z.boolean() }),
+  'archives:list': z.object({}),
+  'archives:folders': z.object({ archiveId: id }),
+  'llm:run': z.object({
+    kind: z.enum(['summarize', 'suggestReply', 'classify', 'draft']),
+    accountId: id.optional(),
+    folderPath: folderPath.optional(),
+    archiveId: id.optional(),
+    uid: uid.optional(),
+    prompt: z.string().max(4000).optional()
+  }),
+  'updates:check': z.object({}),
+  'updates:download': z.object({}),
+  'updates:install': z.object({}),
+  'privacy:clearCache': z.object({}),
+  'viewer:openExternal': z.object({ url: z.string().max(4000) })
+} as const
+
+export type IpcRequestMap = { [K in keyof typeof ipcRequest]: z.infer<(typeof ipcRequest)[K]> }
+
+export type IpcChannel = keyof IpcRequestMap
+
+export function validateIpc<K extends IpcChannel>(
+  channel: K,
+  payload: unknown
+): IpcRequestMap[K] {
+  const schema = ipcRequest[channel]
+  if (!schema) throw new Error(`Unknown IPC channel: ${channel}`)
+  const result = schema.safeParse(payload ?? {})
+  if (!result.success) {
+    throw new Error(`Invalid IPC payload for ${channel}: ${result.error.issues[0]?.message ?? 'invalid'}`)
+  }
+  return result.data as IpcRequestMap[K]
+}

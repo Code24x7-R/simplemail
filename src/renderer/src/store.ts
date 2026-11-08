@@ -1,0 +1,878 @@
+import { create } from 'zustand'
+import type {
+  Account,
+  AppSettings,
+  Category,
+  Folder,
+  FolderSuggestion,
+  MessageDetail,
+  MessageSummary
+} from '@shared/types'
+import type { EventChannel } from '@shared/api'
+import { invoke, errorMessage } from './lib/api'
+import { mergeSettings } from '@shared/settings'
+
+export interface AppInfo {
+  version: string
+  edition: string
+  dataDir: string
+  vaultAvailable: boolean
+  demo: boolean
+  platform: string
+  blockedRequests: number
+  settings: AppSettings
+  llmKeySet: boolean
+  updateStatus: { state: string; version?: string; percent?: number; message?: string }
+}
+
+export interface ArchiveInfo {
+  id: string
+  name: string
+  sourcePath: string
+  mode: 'import' | 'attach'
+  pstFormat: string
+  totalMessages: number
+  mailMessages: number
+  skipped: Record<string, number>
+  createdAt: number
+  complete: boolean
+  available: boolean
+}
+
+export interface SubscriptionRow {
+  name: string
+  address: string
+  count: number
+  lastDate: number
+  unread: number
+  unreadShare: number
+  approxPerMonth: number
+  unsubscribeAvailable: boolean
+  oneClick: boolean
+  hasMailto?: boolean
+  hasHttps?: boolean
+  folderPath: string
+  uid: number
+}
+
+export type Target =
+  | { kind: 'mail'; accountId: string; folderPath: string; name: string }
+  | { kind: 'archive'; archiveId: string; folderPath: string; name: string }
+  | { kind: 'virtual'; view: 'subscriptions' | 'promotions' }
+
+export interface Toast {
+  id: number
+  kind: 'info' | 'error' | 'success'
+  message: string
+  actionLabel?: string
+  action?: () => void
+}
+
+export interface ComposeDraft {
+  mode: 'new' | 'reply' | 'forward'
+  to: string
+  cc: string
+  subject: string
+  text: string
+  inReplyTo?: string
+  references?: string[]
+  attachments: string[]
+  source?: MessageDetail
+}
+
+export interface ImportState {
+  path: string | null
+  scan: {
+    format: string
+    folders: Array<{ path: string; messageCount: number; mailCount: number }>
+    totalMessages: number
+    mailMessages: number
+    skippedClasses: Record<string, number>
+    totalBytes: number
+    estimatedSeconds: number
+  } | null
+  archiveId: string | null
+  progress: {
+    foldersDone: number
+    foldersTotal: number
+    messagesImported: number
+    messagesSkipped: number
+    duplicates: number
+    failed: number
+    bytes: number
+  } | null
+  error: string | null
+}
+
+interface State {
+  ready: boolean
+  info: AppInfo | null
+  settings: AppSettings
+  llmKeySet: boolean
+  accounts: Account[]
+  accountId: string | null
+  folders: Folder[]
+  archives: ArchiveInfo[]
+  target: Target | null
+  messages: MessageSummary[]
+  total: number
+  selectedUid: number | null
+  detail: MessageDetail | null
+  loadingMessages: boolean
+  loadingDetail: boolean
+  search: string
+  searching: boolean
+  view: 'mail' | 'subscriptions' | 'settings' | 'about'
+  subscriptions: SubscriptionRow[]
+  queueCount: number
+  syncProgress: { folder: string; done: number; total: number } | null
+  toasts: Toast[]
+  compose: ComposeDraft | null
+  move: { from: string; uids: number[]; suggestions: FolderSuggestion[] } | null
+  importState: ImportState
+  llmBusy: boolean
+  llmOutput: string
+  llmKind: string | null
+  needsReauth: Record<string, boolean>
+  lastMoveId: number | null
+
+  init(): Promise<void>
+  refreshAll(): Promise<void>
+  selectAccount(id: string): Promise<void>
+  selectTarget(target: Target): Promise<void>
+  openMessage(uid: number): Promise<void>
+  closeMessage(): void
+  reloadMessages(): Promise<void>
+  runSearch(query: string): Promise<void>
+  clearSearch(): Promise<void>
+  setView(view: State['view']): Promise<void>
+  setSettings(patch: Partial<AppSettings> & { llmApiKey?: string }): Promise<void>
+  syncNow(): Promise<void>
+  openCompose(draft?: Partial<ComposeDraft>): void
+  closeCompose(): void
+  updateCompose(patch: Partial<ComposeDraft>): void
+  sendCompose(): Promise<boolean>
+  action(action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive', uids?: number[]): Promise<void>
+  openMove(uids?: number[]): Promise<void>
+  closeMove(): void
+  performMove(to: string): Promise<void>
+  undoLastMove(): Promise<void>
+  allowImages(scope: 'message' | 'sender'): Promise<void>
+  runLlm(kind: 'summarize' | 'suggestReply' | 'classify'): Promise<void>
+  insertLlmReply(): void
+  clearLlm(): void
+  loadSubscriptions(): Promise<void>
+  unsubscribe(row: SubscriptionRow, method: 'oneClick' | 'mailto' | 'browser'): Promise<void>
+  pickPst(): Promise<void>
+  scanPst(path: string): Promise<void>
+  startImport(mode: 'import' | 'attach'): Promise<void>
+  cancelImport(): Promise<void>
+  removeArchive(archiveId: string): Promise<void>
+  clearCache(): Promise<void>
+  resetSortingData(): Promise<void>
+  reauth(accountId: string): Promise<void>
+  removeAccount(accountId: string): Promise<void>
+  toast(kind: Toast['kind'], message: string, actionLabel?: string, action?: () => void): void
+  dismissToast(id: number): void
+  handleEvent(channel: EventChannel, payload: any): void
+  checkForUpdates(): Promise<void>
+  downloadUpdate(): Promise<void>
+}
+
+const emptyImport: ImportState = { path: null, scan: null, archiveId: null, progress: null, error: null }
+let toastId = 1
+const DRAFT_KEY = 'simplemail:draft'
+
+function saveDraft(draft: ComposeDraft | null): void {
+  try {
+    if (draft) localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+    else localStorage.removeItem(DRAFT_KEY)
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
+function loadDraft(): ComposeDraft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as ComposeDraft
+    return parsed && typeof parsed.text === 'string' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export const useStore = create<State>((set, get) => ({
+  ready: false,
+  info: null,
+  settings: mergeSettings({}),
+  llmKeySet: false,
+  accounts: [],
+  accountId: null,
+  folders: [],
+  archives: [],
+  target: null,
+  messages: [],
+  total: 0,
+  selectedUid: null,
+  detail: null,
+  loadingMessages: false,
+  loadingDetail: false,
+  search: '',
+  searching: false,
+  view: 'mail',
+  subscriptions: [],
+  queueCount: 0,
+  syncProgress: null,
+  toasts: [],
+  compose: null,
+  move: null,
+  importState: { ...emptyImport },
+  llmBusy: false,
+  llmOutput: '',
+  llmKind: null,
+  needsReauth: {},
+  lastMoveId: null,
+
+  toast(kind, message, actionLabel, action) {
+    const id = toastId++
+    set((s) => ({ toasts: [...s.toasts, { id, kind, message, actionLabel, action }] }))
+    if (!action) {
+      setTimeout(() => get().dismissToast(id), kind === 'error' ? 9000 : 5000)
+    }
+  },
+
+  dismissToast(id) {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
+
+  async init() {
+    try {
+      const info = (await invoke('app:info', {})) as AppInfo
+      const accounts = ((await invoke('accounts:list', {})) as Account[]) ?? []
+      const archives = ((await invoke('archives:list', {})) as ArchiveInfo[]) ?? []
+      set({
+        info,
+        settings: mergeSettings(info.settings),
+        llmKeySet: info.llmKeySet,
+        accounts,
+        archives,
+        ready: true
+      })
+      if (accounts.length) {
+        await get().selectAccount(accounts[0].id)
+      }
+    } catch (err) {
+      set({ ready: true })
+      get().toast('error', `SimpleMail could not load: ${errorMessage(err)}`)
+    }
+  },
+
+  async refreshAll() {
+    const { accountId, target } = get()
+    const accounts = ((await invoke('accounts:list', {})) as Account[]) ?? []
+    const archives = ((await invoke('archives:list', {})) as ArchiveInfo[]) ?? []
+    set({ accounts, archives })
+    if (accountId) {
+      const folders = ((await invoke('mail:folders', { accountId })) as Folder[]) ?? []
+      set({ folders })
+    }
+    if (target) await get().reloadMessages()
+  },
+
+  async selectAccount(id) {
+    set({ accountId: id, target: null, messages: [], detail: null, selectedUid: null, view: 'mail' })
+    try {
+      const folders = ((await invoke('mail:folders', { accountId: id })) as Folder[]) ?? []
+      set({ folders })
+      const inbox = folders.find((f) => f.specialUse === 'inbox') ?? folders[0]
+      if (inbox) {
+        await get().selectTarget({ kind: 'mail', accountId: id, folderPath: inbox.path, name: inbox.name })
+      }
+      // Kick off a background sync; events refresh the list.
+      void invoke('mail:sync', { accountId: id }).catch((err) =>
+        get().toast('error', `Sync failed: ${errorMessage(err)}`)
+      )
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async selectTarget(target) {
+    set({ target, selectedUid: null, detail: null, search: '', searching: false, view: target.kind === 'virtual' ? 'subscriptions' : 'mail' })
+    if (target.kind === 'virtual') {
+      await get().loadSubscriptions()
+      return
+    }
+    await get().reloadMessages()
+  },
+
+  async reloadMessages() {
+    const { target, search } = get()
+    if (!target || target.kind === 'virtual') return
+    set({ loadingMessages: true })
+    try {
+      if (search.trim()) {
+        const params =
+          target.kind === 'mail'
+            ? { accountId: target.accountId, query: search, scope: 'all' as const, limit: 200 }
+            : { accountId: undefined, query: search, scope: 'all' as const, limit: 200 }
+        const result = (await invoke('mail:search', params)) as { messages: MessageSummary[] }
+        set({ messages: result.messages, total: result.messages.length, loadingMessages: false })
+        return
+      }
+      const payload =
+        target.kind === 'mail'
+          ? { accountId: target.accountId, folderPath: target.folderPath, offset: 0, limit: 300 }
+          : { archiveId: target.archiveId, folderPath: target.folderPath, offset: 0, limit: 300 }
+      const result = (await invoke('mail:list', payload)) as { messages: MessageSummary[]; total: number }
+      set({ messages: result.messages, total: result.total, loadingMessages: false })
+    } catch (err) {
+      set({ loadingMessages: false })
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async runSearch(query) {
+    set({ search: query })
+    if (!query.trim()) {
+      await get().reloadMessages()
+      return
+    }
+    const target = get().target
+    if (!target || target.kind === 'virtual') return
+    set({ searching: true, loadingMessages: true })
+    try {
+      const result = (await invoke('mail:search', {
+        accountId: target.kind === 'mail' ? target.accountId : undefined,
+        query,
+        scope: 'all' as const,
+        limit: 200
+      })) as { messages: MessageSummary[] }
+      set({ messages: result.messages, total: result.messages.length, searching: false, loadingMessages: false })
+    } catch (err) {
+      set({ searching: false, loadingMessages: false })
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async clearSearch() {
+    set({ search: '' })
+    await get().reloadMessages()
+  },
+
+  async openMessage(uid) {
+    const target = get().target
+    if (!target || target.kind === 'virtual') return
+    const summary = get().messages.find((m) => m.uid === uid)
+    set({ selectedUid: uid, loadingDetail: true, detail: null, llmOutput: '', llmKind: null })
+    try {
+      const payload = summary?.archiveId
+        ? { archiveId: summary.archiveId, folderPath: summary.folderPath, uid }
+        : target.kind === 'mail'
+          ? { accountId: target.accountId, folderPath: target.folderPath, uid }
+          : { archiveId: target.archiveId, folderPath: target.folderPath, uid }
+      const detail = (await invoke('mail:get', payload)) as MessageDetail
+      set({ detail, loadingDetail: false })
+      if (summary && !summary.flags.seen && target.kind === 'mail' && !summary.archiveId) {
+        void get().action('markRead', [uid])
+      }
+    } catch (err) {
+      set({ loadingDetail: false })
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  closeMessage() {
+    set({ selectedUid: null, detail: null })
+  },
+
+  async setView(view) {
+    set({ view })
+    if (view === 'subscriptions') {
+      set({ target: { kind: 'virtual', view: 'subscriptions' } })
+      await get().loadSubscriptions()
+    }
+  },
+
+  async setSettings(patch) {
+    try {
+      const result = (await invoke('settings:update', { patch: patch as Record<string, unknown> })) as {
+        settings: AppSettings
+        llmKeySet: boolean
+        vaultAvailable: boolean
+      }
+      set({ settings: mergeSettings(result.settings), llmKeySet: result.llmKeySet })
+      get().toast('success', 'Settings saved')
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async syncNow() {
+    const id = get().accountId
+    if (!id) return
+    try {
+      await invoke('mail:sync', { accountId: id })
+      await get().reloadMessages()
+    } catch (err) {
+      get().toast('error', `Sync failed: ${errorMessage(err)}`)
+    }
+  },
+
+  openCompose(draft) {
+    const target = get().target
+    const detail = get().detail
+    let base: ComposeDraft = {
+      mode: 'new',
+      to: '',
+      cc: '',
+      subject: '',
+      text: '',
+      attachments: []
+    }
+    if (draft?.mode === 'reply' && detail) {
+      const from = detail.from[0]?.address ?? ''
+      base = {
+        ...base,
+        mode: 'reply',
+        to: from,
+        subject: detail.subject.toLowerCase().startsWith('re:') ? detail.subject : `Re: ${detail.subject}`,
+        text: `\n\n---\nOn ${new Date(detail.date).toLocaleString()}, ${from} wrote:\n> ${(detail.text ?? detail.snippet).split('\n').join('\n> ')}`,
+        inReplyTo: detail.messageId,
+        references: [...(detail.headers['references']?.[0]?.split(/\s+/) ?? []), detail.messageId].filter(Boolean),
+        source: detail
+      }
+    } else if (draft?.mode === 'forward' && detail) {
+      base = {
+        ...base,
+        mode: 'forward',
+        subject: detail.subject.toLowerCase().startsWith('fwd:') ? detail.subject : `Fwd: ${detail.subject}`,
+        text: `\n\n--- Forwarded message ---\nFrom: ${detail.from.map((a) => a.address).join(', ')}\nSubject: ${detail.subject}\n\n${detail.text ?? detail.snippet}`,
+        source: detail
+      }
+    }
+    void target
+    if (!draft && base.mode === 'new') {
+      const saved = loadDraft()
+      if (saved && saved.text.trim()) {
+        set({ compose: saved })
+        return
+      }
+    }
+    const next = { ...base, ...draft }
+    set({ compose: next })
+    saveDraft(next)
+  },
+
+  closeCompose() {
+    const compose = get().compose
+    if (compose) saveDraft(compose)
+    set({ compose: null })
+  },
+
+  updateCompose(patch) {
+    const compose = get().compose
+    if (compose) {
+      const next = { ...compose, ...patch }
+      set({ compose: next })
+      saveDraft(next)
+    }
+  },
+
+  async sendCompose() {
+    const compose = get().compose
+    const accountId = get().accountId
+    if (!compose || !accountId) return false
+    try {
+      await invoke('mail:send', {
+        accountId,
+        to: compose.to.split(/[,;]/).map((s) => s.trim()).filter(Boolean),
+        cc: compose.cc ? compose.cc.split(/[,;]/).map((s) => s.trim()).filter(Boolean) : undefined,
+        subject: compose.subject,
+        text: compose.text,
+        inReplyTo: compose.inReplyTo,
+        references: compose.references,
+        attachmentPaths: compose.attachments
+      })
+      set({ compose: null })
+      saveDraft(null)
+      get().toast('success', 'Message sent')
+      void get().syncNow()
+      return true
+    } catch (err) {
+      get().toast('error', `Send failed: ${errorMessage(err)}`)
+      return false
+    }
+  },
+
+  async action(action, uids) {
+    const target = get().target
+    if (!target || target.kind !== 'mail') {
+      get().toast('info', 'This action is not available for imported archives')
+      return
+    }
+    const currentUid = get().selectedUid
+    const selected = uids ?? (currentUid != null ? [currentUid] : [])
+    if (!selected.length) return
+    try {
+      await invoke('mail:action', {
+        accountId: target.accountId,
+        folderPath: target.folderPath,
+        uids: selected,
+        action
+      })
+      await get().reloadMessages()
+      if (get().detail && selected.includes(get().detail!.uid)) {
+        void get().openMessage(get().detail!.uid)
+      }
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async openMove(uids) {
+    const target = get().target
+    if (!target || target.kind !== 'mail') {
+      get().toast('info', 'Archived mail stays in its archive')
+      return
+    }
+    const currentUid = get().selectedUid
+    const selected = uids ?? (currentUid != null ? [currentUid] : [])
+    if (!selected.length) return
+    try {
+      const suggestions = (await invoke('sort:suggest', {
+        accountId: target.accountId,
+        folderPath: target.folderPath,
+        uids: selected
+      })) as FolderSuggestion[]
+      set({ move: { from: target.folderPath, uids: selected, suggestions } })
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  closeMove() {
+    set({ move: null })
+  },
+
+  async performMove(to) {
+    const target = get().target
+    const move = get().move
+    if (!target || target.kind !== 'mail' || !move) return
+    try {
+      const result = (await invoke('mail:move', {
+        accountId: target.accountId,
+        from: move.from,
+        to,
+        uids: move.uids,
+        confirm: move.uids.length > 50
+      })) as { moveId: number; count: number; queued: boolean }
+      set({ move: null, lastMoveId: result.moveId || null })
+      if (result.queued) {
+        get().toast('info', `Offline: ${result.count} action(s) queued`)
+      } else {
+        get().toast('success', `Moved ${result.count} message(s)`, result.moveId ? 'Undo' : undefined, result.moveId
+          ? () => void get().undoLastMove()
+          : undefined)
+      }
+      await get().reloadMessages()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async undoLastMove() {
+    const id = get().lastMoveId
+    const accountId = get().accountId
+    if (!id || !accountId) return
+    try {
+      await invoke('mail:undoMove', { accountId, moveId: id })
+      set({ lastMoveId: null })
+      get().toast('success', 'Move undone')
+      await get().reloadMessages()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async allowImages(scope) {
+    const target = get().target
+    const detail = get().detail
+    if (!target || target.kind !== 'mail' || !detail) return
+    try {
+      const updated = (await invoke('mail:allowImages', {
+        accountId: target.accountId,
+        folderPath: detail.folderPath,
+        uid: detail.uid,
+        scope
+      })) as MessageDetail
+      set({ detail: updated })
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async runLlm(kind) {
+    const target = get().target
+    const detail = get().detail
+    if (!target || target.kind === 'virtual' || !detail) {
+      get().toast('info', 'Choose a message first')
+      return
+    }
+    set({ llmBusy: true, llmOutput: '', llmKind: kind })
+    try {
+      const result = (await invoke('llm:run', {
+        kind,
+        accountId: target.kind === 'mail' ? target.accountId : undefined,
+        archiveId: target.kind === 'archive' ? target.archiveId : undefined,
+        folderPath: detail.folderPath,
+        uid: detail.uid
+      })) as { kind: string; text?: string; category?: Category }
+      if (result.category) {
+        set({ llmOutput: `Suggested category: ${result.category}`, llmBusy: false })
+        get().toast('info', 'AI classification is a suggestion only; nothing was moved.')
+      } else {
+        set({ llmOutput: result.text ?? '', llmBusy: false })
+      }
+    } catch (err) {
+      set({ llmBusy: false })
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  insertLlmReply() {
+    const output = get().llmOutput
+    if (!output) return
+    const compose = get().compose
+    if (compose) {
+      get().updateCompose({ text: compose.text ? `${compose.text}\n\n${output}` : output })
+    } else {
+      get().openCompose({ text: output })
+    }
+    get().toast('success', 'Inserted into the editor for you to review')
+  },
+
+  clearLlm() {
+    set({ llmOutput: '', llmKind: null })
+  },
+
+  async loadSubscriptions() {
+    const accountId = get().accountId
+    if (!accountId) return
+    try {
+      const rows = (await invoke('sort:subscriptions', { accountId })) as SubscriptionRow[]
+      set({ subscriptions: rows, view: 'subscriptions' })
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async unsubscribe(row, method) {
+    const accountId = get().accountId
+    if (!accountId) return
+    try {
+      const result = (await invoke('sort:unsubscribe', {
+        accountId,
+        folderPath: row.folderPath,
+        uid: row.uid,
+        method
+      })) as { ok: boolean; message: string }
+      get().toast('success', result.message)
+      await get().loadSubscriptions()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async pickPst() {
+    try {
+      const result = (await invoke('pst:pick', {})) as { path: string | null }
+      if (!result.path) return
+      set({ importState: { ...emptyImport, path: result.path } })
+      await get().scanPst(result.path)
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async scanPst(path) {
+    set({ importState: { ...get().importState, path, error: null, scan: null } })
+    try {
+      const scan = (await invoke('pst:scan', { path })) as ImportState['scan']
+      set({ importState: { ...get().importState, path, scan } })
+    } catch (err) {
+      set({ importState: { ...get().importState, error: errorMessage(err) } })
+    }
+  },
+
+  async startImport(mode) {
+    const path = get().importState.path
+    if (!path) return
+    set({ importState: { ...get().importState, error: null, progress: null } })
+    try {
+      if (mode === 'attach') {
+        const result = (await invoke('pst:attach', { path })) as { archive: ArchiveInfo; scan: unknown }
+        get().toast('success', `Attached ${result.archive.name}`)
+        set({ importState: { ...emptyImport } })
+        await get().refreshAll()
+      } else {
+        const result = (await invoke('pst:import', { path })) as { archiveId: string; resume: boolean }
+        set({ importState: { ...get().importState, archiveId: result.archiveId } })
+        if (result.resume) get().toast('info', 'Resuming the previous import')
+      }
+    } catch (err) {
+      set({ importState: { ...get().importState, error: errorMessage(err) } })
+    }
+  },
+
+  async cancelImport() {
+    const archiveId = get().importState.archiveId
+    if (!archiveId) return
+    try {
+      await invoke('pst:cancel', { archiveId })
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async removeArchive(archiveId) {
+    try {
+      await invoke('pst:remove', { archiveId, confirm: true })
+      set({ importState: { ...emptyImport } })
+      get().toast('success', 'Archive removed')
+      await get().refreshAll()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async clearCache() {
+    try {
+      await invoke('privacy:clearCache', {})
+      get().toast('success', 'Local mail cache cleared. Imported archives were kept.')
+      await get().refreshAll()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async resetSortingData() {
+    const accountId = get().accountId
+    if (!accountId) return
+    try {
+      await invoke('sort:reset', { accountId })
+      get().toast('success', 'Sorting data reset')
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async reauth(accountId) {
+    try {
+      await invoke('accounts:reauth', { accountId })
+      set((s) => ({ needsReauth: { ...s.needsReauth, [accountId]: false } }))
+      get().toast('success', 'Signed in again')
+      await get().syncNow()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async removeAccount(accountId) {
+    try {
+      await invoke('accounts:remove', { accountId })
+      const accounts = get().accounts.filter((a) => a.id !== accountId)
+      set({ accounts, accountId: null, target: null, messages: [], detail: null, folders: [] })
+      if (accounts.length) await get().selectAccount(accounts[0].id)
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async checkForUpdates() {
+    try {
+      await invoke('updates:check', {})
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async downloadUpdate() {
+    try {
+      await invoke('updates:download', {})
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  handleEvent(channel, payload) {
+    const state = get()
+    switch (channel) {
+      case 'mail:updated':
+        void state.reloadMessages()
+        if (state.accountId) {
+          void invoke('mail:folders', { accountId: state.accountId }).then((folders) =>
+            set({ folders: folders as Folder[] })
+          )
+        }
+        break
+      case 'mail:sync-progress':
+        set({ syncProgress: payload })
+        break
+      case 'mail:queued':
+        set({ queueCount: payload?.count ?? 0 })
+        break
+      case 'mail:outbox-error':
+        state.toast('error', `Queued action failed: ${payload?.error ?? 'unknown error'}`)
+        break
+      case 'mail:classification-progress':
+        break
+      case 'auth:needs-reauth':
+        set((s) => ({ needsReauth: { ...s.needsReauth, [payload.accountId]: true } }))
+        state.toast('error', payload.message ?? 'Sign in again', 'Re-sign in', () => {
+          void get().reauth(payload.accountId)
+        })
+        break
+      case 'auth:vault-unavailable':
+        state.toast('error', payload?.message ?? 'Secure token storage is unavailable.')
+        break
+      case 'accounts:changed':
+        void invoke('accounts:list', {}).then((accounts) => set({ accounts: accounts as Account[] }))
+        break
+      case 'archives:changed':
+        void invoke('archives:list', {}).then((archives) => set({ archives: archives as ArchiveInfo[] }))
+        break
+      case 'pst:progress':
+        set((s) => ({
+          importState: { ...s.importState, archiveId: payload.archiveId, progress: payload.progress }
+        }))
+        break
+      case 'pst:done':
+        set((s) => ({ importState: { ...s.importState, progress: payload.progress } }))
+        state.toast('success', 'Import finished')
+        break
+      case 'pst:error':
+        set((s) => ({ importState: { ...s.importState, error: payload.message } }))
+        state.toast('error', payload.message)
+        break
+      case 'pst:cancelled':
+        state.toast('info', 'Import cancelled. It can be resumed later.')
+        break
+      case 'llm:chunk':
+        set((s) => ({ llmOutput: s.llmOutput + (payload?.text ?? '') }))
+        break
+      case 'update:status':
+        set((s) => ({ info: s.info ? { ...s.info, updateStatus: payload } : s.info }))
+        break
+      default:
+        break
+    }
+  }
+}))
+
+export function currentAccount(): Account | undefined {
+  const state = useStore.getState()
+  return state.accounts.find((a) => a.id === state.accountId)
+}

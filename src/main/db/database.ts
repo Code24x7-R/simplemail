@@ -1,0 +1,205 @@
+import Database from 'better-sqlite3'
+import type { Database as Db } from 'better-sqlite3'
+
+export type DbHandle = Db
+
+export interface Migration {
+  version: number
+  up: (db: Db) => void
+}
+
+/**
+ * Versioned schema migrations (STORE-01). Each version runs once inside a
+ * transaction; `PRAGMA user_version` is the source of truth.
+ */
+export const migrations: Migration[] = [
+  {
+    version: 1,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS accounts (
+          id TEXT PRIMARY KEY,
+          provider TEXT NOT NULL,
+          email TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS folders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          path TEXT NOT NULL,
+          name TEXT NOT NULL,
+          delimiter TEXT NOT NULL DEFAULT '/',
+          special_use TEXT NOT NULL DEFAULT 'none',
+          uid_validity INTEGER,
+          uid_next INTEGER,
+          highest_modseq INTEGER,
+          total INTEGER,
+          unread INTEGER,
+          last_synced_at INTEGER,
+          UNIQUE(account_id, path)
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          folder_id INTEGER NOT NULL,
+          uid INTEGER NOT NULL,
+          uid_validity INTEGER NOT NULL,
+          message_id TEXT NOT NULL,
+          in_reply_to TEXT,
+          refs TEXT NOT NULL DEFAULT '[]',
+          subject TEXT NOT NULL DEFAULT '',
+          from_json TEXT NOT NULL DEFAULT '[]',
+          to_json TEXT NOT NULL DEFAULT '[]',
+          cc_json TEXT NOT NULL DEFAULT '[]',
+          date INTEGER NOT NULL DEFAULT 0,
+          size INTEGER NOT NULL DEFAULT 0,
+          flags_json TEXT NOT NULL DEFAULT '{}',
+          snippet TEXT NOT NULL DEFAULT '',
+          has_attachments INTEGER NOT NULL DEFAULT 0,
+          headers_json TEXT NOT NULL DEFAULT '{}',
+          html TEXT,
+          text TEXT,
+          sanitized_html TEXT,
+          sanitizer_version INTEGER,
+          attachments_json TEXT NOT NULL DEFAULT '[]',
+          category TEXT,
+          category_confidence REAL,
+          category_signals TEXT,
+          classifier_version INTEGER,
+          body_fetched INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          UNIQUE(account_id, folder_id, uid, uid_validity)
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_folder ON messages(account_id, folder_id, date DESC);
+        CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(account_id, message_id);
+        CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+          subject, body_text, from_text, to_text, content='', contentless_delete=1
+        );
+        CREATE TABLE IF NOT EXISTS outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          op TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sender_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          sender_key TEXT NOT NULL,
+          folder TEXT NOT NULL,
+          count INTEGER NOT NULL DEFAULT 0,
+          last_at INTEGER NOT NULL,
+          UNIQUE(account_id, sender_key, folder)
+        );
+        CREATE TABLE IF NOT EXISTS tokens (
+          account_id TEXT PRIMARY KEY,
+          access_cipher TEXT NOT NULL,
+          refresh_cipher TEXT,
+          expires_at INTEGER NOT NULL,
+          scope TEXT,
+          token_type TEXT,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS archives (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          source_path TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          pst_format TEXT NOT NULL DEFAULT 'unknown',
+          total_messages INTEGER NOT NULL DEFAULT 0,
+          mail_messages INTEGER NOT NULL DEFAULT 0,
+          skipped_json TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS schema_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `)
+    }
+  },
+  {
+    version: 2,
+    up: (db) => {
+      const cols = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
+      if (!cols.some((c) => c.name === 'suspicious_json')) {
+        db.exec(`ALTER TABLE messages ADD COLUMN suspicious_json TEXT`)
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS moves (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          source_folder TEXT NOT NULL,
+          target_folder TEXT NOT NULL,
+          message_ids_json TEXT NOT NULL,
+          copy_uid_map_json TEXT,
+          undone INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS rules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          match_type TEXT NOT NULL,
+          match_value TEXT NOT NULL,
+          target_folder TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS unsubscribes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          sender_key TEXT NOT NULL,
+          requested_at INTEGER NOT NULL,
+          method TEXT NOT NULL,
+          UNIQUE(account_id, sender_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_outbox_account ON outbox(account_id, status, id);
+        CREATE INDEX IF NOT EXISTS idx_history_lookup ON sender_history(account_id, sender_key);
+        CREATE TABLE IF NOT EXISTS image_allowances (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          value TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE(account_id, scope, value)
+        );
+      `)
+    }
+  }
+]
+
+export function migrate(db: Db): number {
+  const current = Number((db.pragma('user_version', { simple: true }) as number) ?? 0)
+  let version = current
+  for (const migration of migrations) {
+    if (migration.version <= version) continue
+    const run = db.transaction(() => {
+      migration.up(db)
+      db.pragma(`user_version = ${migration.version}`)
+    })
+    run()
+    version = migration.version
+  }
+  return version
+}
+
+export interface OpenOptions {
+  /** Skip WAL for in-memory test databases. */
+  memory?: boolean
+}
+
+export function openDatabase(path: string, options: OpenOptions = {}): Db {
+  const db = new Database(path)
+  db.pragma('foreign_keys = ON')
+  db.pragma('busy_timeout = 5000')
+  if (!options.memory) db.pragma('journal_mode = WAL')
+  db.pragma('synchronous = NORMAL')
+  migrate(db)
+  return db
+}

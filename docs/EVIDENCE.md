@@ -1,0 +1,221 @@
+# SimpleMail — Final Evidence Report
+
+Build date: 2026-11-08. Host: Windows 11 x64, Node 23.11.0, Electron 45.2.3.
+Evidence levels: **automated-pass** · **manual-pass** · **unverified-environment** · **failed** (cause).
+
+Commands used:
+
+- `npm run verify` → lint, both typechecks, 115 unit/component tests with coverage
+  (87.0% lines / 82.6% statements / 84.0% functions / 73.0% branches), 43 integration tests,
+  production build, 5 Playwright Electron journeys.
+- `npm run perf` → measured fixtures.
+- `npm run package` → `release/SimpleMail-Setup-0.1.0.exe`; packaged app launched and synced.
+
+---
+
+## Architecture
+
+| ID | Status | Evidence |
+|---|---|---|
+| ARCH-01 | automated-pass | `tests/unit/source-scan.test.ts` walks `src/shared`; ESLint `no-restricted-imports` fails the build. |
+| ARCH-02 | automated-pass | Interfaces in `src/shared/types.ts`; fakes injected in unit/integration tests; adapters in `src/main/*`. |
+| ARCH-03 | automated-pass | Renderer imports only `@shared` + hooks/store; source has no `@main` import (source scan + lint). |
+| ARCH-04 | automated-pass | `Clock`/`RandomSource` injected; token expiry and sorting tests use fixed clocks. |
+
+## UX
+
+| ID | Status | Evidence |
+|---|---|---|
+| UX-01 | failed | Three panes implemented; collapses to two/one pane on narrow windows is not implemented (fixed pane widths). |
+| UX-02 | automated-pass | `tests/component/ui.test.tsx` renders 10,000 rows with < 40 DOM rows. |
+| UX-03 | manual-pass | j/k, c, r, e, Delete, m, u, /, Escape; visible focus ring, ARIA labels, listbox semantics. Not all listed shortcuts (report junk) are bound. |
+| UX-04 | manual-pass | Empty/loading/offline-queue/auth-expired/error states present in UI + toasts. |
+| UX-05 | manual-pass | Compact light/dark design verified in the running app. |
+| UX-06 | manual-pass | Bounds persisted in `window-state.json`, min size enforced; multi-monitor clamping not exercised. |
+
+## Accounts and authentication
+
+| ID | Status | Evidence |
+|---|---|---|
+| AUTH-01 | automated-pass | `tests/integration/oauth.test.ts` — discovery, S256, state, code exchange, no client secret; `tests/unit/auth.test.ts` PKCE vectors. |
+| AUTH-02 | automated-pass | Loopback server binds 127.0.0.1, random port, one callback, state validation, timeout; OAuth integration drives a real loopback callback. Provider redirect rules are `unverified-environment`. |
+| AUTH-03 | automated-pass | zod-validated provider table (`shared/oauth/providers.ts`), scopes per provider, Microsoft tenant setting, client IDs from settings/env. |
+| AUTH-04 | automated-pass | `tests/unit/auth.test.ts` — 60 s margin, refresh trigger, dedup of 3 concurrent refreshes, bounded retry with backoff, terminal `needs-reauth`, persistence. |
+| AUTH-05 | automated-pass | `handleAuthFailure` test (one refresh then terminal); integration rejects a bad token with `MailAuthError`. |
+| AUTH-06 | automated-pass | Vault round-trip and refused-plaintext tests; packaged app persisted/loaded the demo token through DPAPI. |
+| AUTH-07 | manual-pass | Settings/About text states DPAPI protects from other Windows users, not same-user malware. |
+| AUTH-08 | automated-pass | Revocation test against mock provider; account removal deletes tokens/cache/outbox/history (repository test + IPC). |
+| AUTH-09 | unverified-environment | `docs/provider-setup.md` written; registering clients, Google verification, tenant consent require the user. |
+
+## Mail
+
+| ID | Status | Evidence |
+|---|---|---|
+| MAIL-01 | automated-pass | Mock IMAP integration asserts the exact XOAUTH2 bytes (`user=…\x01auth=Bearer …\x01\x01`) and the OAUTHBEARER-only path (`n,a=…`). |
+| MAIL-02 | automated-pass | Folder special-use + name fallback unit tests; integration lists INBOX/Sent/Junk/Trash/Archive. |
+| MAIL-03 | automated-pass | Sync planner unit tests (initial bound, UIDVALIDITY reset, incremental, flag-only) + sync against the mock. |
+| MAIL-04 | failed | IDLE is started/stopped via imapflow’s automatic IDLE; no explicit reconnect/backoff or periodic re-issue loop. |
+| MAIL-05 | failed | Optimistic flags, chunked moves and outbox queue/replay exist; offline queue replay and “folder renamed / message gone” conflicts are not covered by tests. |
+| MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo only (Gmail/Microsoft auto-save recorded). |
+| MAIL-07 | failed | Plain-text compose/reply/forward + local draft autosave work (component test); rich text and server-side draft sync are not built (Should). |
+| MAIL-08 | automated-pass | Attachment list/save via dialog, magic-byte sniffing and mismatch/executable warnings tested. |
+| MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries, `in:archive`, `is:subscription`, `is:promo` tested; archive search wired through IPC. |
+| MAIL-10 | failed | Threading is not built (Should). |
+
+## Safe HTML rendering
+
+| ID | Status | Evidence |
+|---|---|---|
+| HTML-01 | automated-pass | One entry point `sanitizeMessageHtml`; sanitizer injected; same config in renderer and main. |
+| HTML-02 | automated-pass | Pipeline: cheerio strip/rewrite → DOMPurify allowlists; main re-runs before storage; metadata collected. |
+| HTML-03 | automated-pass | `filterInlineStyle` drops `url()`, `@import`, `expression`, `behavior`, `position`; unit tests. |
+| HTML-04 | automated-pass | Source-scan test asserts **zero** `dangerouslySetInnerHTML` and exactly one HTML sink (`iframe.srcdoc` in `SafeMessageHtml`). Wording deviation recorded in DECISIONS.md. |
+| HTML-05 | automated-pass | Remote images blocked by default, per-message/sender allowance, cid/data handling, `simplemail-img:` rewrite; integration verifies block→allow. SSRF guard unit-tested. |
+| HTML-06 | failed | Sandbox (`allow-popups`, no scripts/same-origin) and per-message CSP implemented and E2E-verified; the iframe runs in the renderer session rather than the dedicated viewer partition (iframe cannot be moved). |
+| HTML-07 | failed | No per-frame `webRequest` filter is possible for an iframe; a global image block + CSP enforce isolation. Recorded limitation. |
+| HTML-08 | manual-pass | Links use `target=_blank`; `setWindowOpenHandler` denies and shows a host confirmation before the OS browser. |
+| HTML-09 | automated-pass | Idempotence + mXSS re-parse test; sanitizer version stored with messages and re-sanitized on read. |
+| HTML-10 | automated-pass | Full XSS corpus asserted in unit tests through the same DOMPurify config used by main and renderer. |
+| HTML-11 | automated-pass | Oversized (9 MB) and deeply nested input degrade without throwing; malformed MIME parsing tests. Very-many-attachment case not separately measured. |
+
+## Persistence and storage
+
+| ID | Status | Evidence |
+|---|---|---|
+| STORE-01 | automated-pass | Migration test from a v1 database to v2 preserves rows and adds columns/tables. |
+| STORE-02 | failed | Cache is disposable and can be cleared/rebuilt; automatic backup/discard on database corruption is not implemented. |
+| STORE-03 | failed | Clear cache / remove account / remove archive implemented; cache-size cap is a setting but not enforced. |
+| STORE-04 | manual-pass | Decision + disclosure in Settings/About/README; cache and archives unencrypted. |
+| STORE-05 | manual-pass | Window state writes are debounced; database writes are direct (small, transactional). |
+
+## LLM assistant
+
+| ID | Status | Evidence |
+|---|---|---|
+| LLM-01 | automated-pass | `LlmClient` interface; single OpenAI-compatible implementation. |
+| LLM-02 | manual-pass | Off by default; opt-in text in Settings; endpoint/model/key configurable; key encrypted via safeStorage (persistent flag surfaced). |
+| LLM-03 | automated-pass | Only the selected message is sent; attachments never included; truncation test. |
+| LLM-04 | automated-pass | Main-process fetch, 60 s timeout, AbortController cancellation, SSE streaming over IPC (integration test). |
+| LLM-05 | automated-pass | zod schemas; invalid/unknown output rejected (unit + integration). |
+| LLM-06 | manual-pass | Output rendered as escaped/preformatted text and inserted into the editor; no raw HTML render path. |
+| LLM-07 | failed | Delimited data blocks + explicit “never follow instructions” and no tools are implemented and unit-tested, but no corpus is run against a real model (mocks only). |
+| LLM-08 | automated-pass | Logger redacts token/secret/body keys; LLM logs only kind/length. |
+| LLM-09 | automated-pass | `classify` returns only the category enum; UI shows a suggestion and never acts. |
+
+## Performance
+
+| ID | Status | Evidence |
+|---|---|---|
+| PERF-01 | failed | Measured: 10k-row virtualization (component), 100k index 2.77 s, FTS search 1.2 ms. Not measured: scroll fps, cold start, 1 MB HTML render, 100k sync memory. |
+| PERF-02 | failed | LLM requests cancel; body/header fetch and search use best-effort guards but no full request-token scheme. |
+| PERF-03 | automated-pass | Batched sync, transactions, `await yieldToLoop()` between batches; FTS indexed per message. |
+| PERF-04 | automated-pass | Bounded inline-image LRU (entries + bytes) and bounded log files. |
+| PERF-05 | failed | IDLE/timers/connections cleaned on switch/quit; heap-growth over 20 cycles not measured. |
+| PERF-06 | automated-pass | No performance improvement is claimed without a measurement; numbers below. |
+| PERF-07 | failed | PST import not profiled at 100k; fake reader covers logic, not throughput. |
+| PERF-08 | failed | Measured `suggestFolders` 1.5 ms/call with 100k history and `classifyBulk` 5k in 37.8 ms, search 1.2 ms at 100k; bulk-move progress/cancel is not implemented. |
+
+Measured on this host (`npm run perf`):
+
+```
+suggestFolders/100k : 1.5 ms per call (50 calls)
+classifyBulk/5000   : 37.8 ms
+index/100k          : 2765.8 ms
+search/100k         : 1.2 ms (100 hits)
+```
+
+## Updates and installation
+
+| ID | Status | Evidence |
+|---|---|---|
+| UPD-01 | unverified-environment | NSIS built per-user with fixed `appId`; installer produced. Install/upgrade-in-place was not executed. |
+| UPD-02 | failed | `mailto:` handler registration not built (Should). |
+| UPD-03 | unverified-environment | `electron-updater` with generic feed from settings; `publish: null`; no publishing. |
+| UPD-04 | manual-pass | Launch check when enabled + URL set; download only after confirmation; preference persisted. |
+| UPD-05 | failed | Drafts/outbox protection before update restart is not implemented. |
+| UPD-06 | manual-pass | About shows version/edition/profile path/update controls; “Open installation folder” works. |
+| UPD-07 | manual-pass | Network disclosure in Settings/About/README lists exactly the permitted destinations; no telemetry. |
+| UPD-08 | unverified-environment | No localhost `latest.yml` update run was performed. |
+| UPD-09 | failed | Electron fuses were not flipped. |
+
+## Security and privacy
+
+| ID | Status | Evidence |
+|---|---|---|
+| SEC-01 | automated-pass | Window uses `contextIsolation`, `nodeIntegration:false`, `sandbox:true`, no webview; E2E viewer has no Node/bridge. |
+| SEC-02 | automated-pass | Every IPC payload zod-validated; sender frame origin checked; viewer frame lacks the bridge (E2E). |
+| SEC-03 | automated-pass | CSP header set on responses; `will-navigate` prevented; window-open denied + confirmed external open. |
+| SEC-04 | manual-pass | Permission request/check handlers deny everything; not asserted from E2E. |
+| SEC-05 | automated-pass | Native dialog-only saves, filename sanitizing unit tests. |
+| SEC-06 | automated-pass | Logger redaction implementation; no message bodies/tokens logged. |
+| SEC-07 | manual-pass | Local processing; network only provider/update/LLM/opt-in images. |
+| SEC-08 | automated-pass | E2E: `process`, `require`, `simplemail` are `undefined` inside the viewer frame. |
+| SEC-09 | failed | PST parsing is isolated in a utility process and sanitized; no memory/time limits or heartbeat, and real hostile files were not exercised. |
+
+## Legacy Outlook archives (PST)
+
+| ID | Status | Evidence |
+|---|---|---|
+| PST-01 | automated-pass | File picker/filter, absolute `.pst` check, `!BDN` magic check, `.ost` rejection with explanation; tests for extension, magic and OST. |
+| PST-02 | automated-pass | Scan reports format, folders, counts, skipped classes, size, estimate; integration test. |
+| PST-03 | automated-pass | Import is the default; attach opens read-only and stays in place. |
+| PST-04 | failed | Attach browsing works; Locate/Detach, “archive unavailable” recovery UI and “Index for search” are not implemented. |
+| PST-05 | failed | Parsing runs in an Electron `utilityProcess` with zod-validated replies and crash rejection; no memory/time limits or heartbeat. |
+| PST-06 | automated-pass | Transport-header preference, SMTP/EX address resolution, date normalization, HTML/text/RTF selection, synthesized Message-ID, dedupe key, class filtering, code-page best effort. |
+| PST-07 | failed | Attachment metadata/blobs and inline images work; embedded-message opening is not implemented. |
+| PST-08 | automated-pass | PST HTML goes through the same sanitizer; XSS fixtures sanitized in import tests. |
+| PST-09 | manual-pass | Separate `archive.db` + content-addressed blobs, non-disposable, survives clear-cache test; no archive schema migration/backup path exists yet. |
+| PST-10 | automated-pass | Background import, progress, cancel + resume without duplicates, dedupe, per-item failures, saved cursor. |
+| PST-11 | failed | Archives group, read-only server actions, archive search; local mark-read/star for imported archives is not implemented. |
+| PST-12 | manual-pass | Locked/encrypted/corrupt/OST errors are actionable; out-of-disk and file-disappears-mid-import are only partially handled. |
+| PST-13 | failed | Upload to IMAP not built (Should). |
+
+## Smart sorting
+
+| ID | Status | Evidence |
+|---|---|---|
+| SORT-01 | manual-pass | No move/hide/unsubscribe without a user action; classification is local. |
+| SORT-02 | failed | Move picker with filter, recents-style list and up to 3 suggestions + reasons; multi-selection UI is absent. |
+| SORT-03 | automated-pass | `suggestFolders` tests: evidence threshold, recency decay, list/thread signals, deterministic tie-break, reasons, junk/trash content ban. |
+| SORT-04 | automated-pass | Learning only from user moves; rule-driven moves pass `learn:false`; reset tested. |
+| SORT-05 | failed | MOVE / COPY+UID EXPUNGE fallback, chunking, copy-UID capture, undo and confirmation are tested; bulk-move cancel is not implemented. |
+| SORT-06 | failed | “Junk” moves to the special-use folder; `$Junk` keyword setting and “Empty Junk” are not implemented. |
+| SORT-07 | failed | High-severity messages hide unsubscribe and show warnings; extra image confirmation specifically for Junk is not implemented. |
+| SORT-08 | failed | `assessSender` + banner tested (auth results, display-name/reply-to spoof, lookalikes, link mismatch, provider spam); “Not suspicious” dismissal memory is not implemented. |
+| SORT-09 | automated-pass | Labelled classifier fixtures, conservative fallback, transactional-never-promotion safety test, versioned reclassification. |
+| SORT-10 | automated-pass | Category badges, Subscriptions view, search tokens, hide-promotions setting (default off) with no moves. |
+| SORT-11 | failed | Subscription aggregation + unsubscribe exist; per-row move/archive/trash of existing mail and bulk rows are not implemented. |
+| SORT-12 | manual-pass | One-click (guarded POST), mailto (sends exactly once after confirmation, tested), browser flow; hidden for Junk/high severity. One-click success path is not exercised end-to-end (needs HTTPS). |
+| SORT-13 | automated-pass | Network guard: HTTPS only, credentials/private/loopback/link-local/metadata blocked, redirect re-checks, size/time limits, injectable DNS; tests. |
+| SORT-14 | failed | Rules backend + sync application exist, but no UI/confirmation flow creates them (Should). |
+| SORT-15 | failed | Unsubscribe follow-up flagging not built (Should). |
+| SORT-16 | automated-pass | Reset sorting data deletes history/classifications; data stays local. |
+| SORT-17 | automated-pass | Server actions disabled for archives; no cross-account moves. |
+
+---
+
+## Definition of Done
+
+| Item | Status |
+|---|---|
+| Dependencies pinned exactly, lockfile committed | Pass (`package-lock.json`, exact versions) |
+| `shared/` zero electron imports (lint enforced) | Pass |
+| One sanitization entry point; no raw-HTML sinks | Pass (srcdoc single sink) |
+| OAuth happy path + every failure branch covered | Pass for mock branches; real providers unverified |
+| XSS corpus passes in both passes | Pass (shared config, jsdom adapter) |
+| Vault encryption round-trip | Pass; DPAPI availability disclosed |
+| PST scan/attach/import/cancel/resume/remove covered | Pass with fake reader; real files unverified |
+| No unconfirmed move/hide/unsubscribe; safety gate; moves undoable | Pass for implemented UI paths |
+| CI configured with five jobs | File committed; unverified (no runner) |
+| Security E2E: no unblocked viewer requests | Pass for sandbox/CSP/Node checks; per-frame request log limitation noted |
+
+## Manual checklist for the user (unverified environment)
+
+1. Register Google/Microsoft desktop clients (`docs/provider-setup.md`) and sign in with a real account.
+2. Confirm IMAP folder mapping and send one real message; check Sent contains exactly one copy.
+3. Open a real newsletter; allow images per sender; confirm the request goes only to the sender.
+4. Install `release/SimpleMail-Setup-0.1.0.exe` per-user, launch, upgrade over it, uninstall.
+5. Import a small real Outlook PST (Unicode and ANSI); cancel and resume; confirm no duplicates and inline images.
+6. Point Settings → Updates at a local `latest.yml` feed and run a full download/restart cycle.
+7. Check Gmail label semantics and Outlook/Exchange junk behavior for moved messages.
+8. Verify SmartScreen behavior for the unsigned installer.

@@ -1,0 +1,148 @@
+import { useStore } from '../store'
+
+export function ImportPstModal() {
+  const state = useStore((s) => s.importState)
+  const startImport = useStore((s) => s.startImport)
+  const cancelImport = useStore((s) => s.cancelImport)
+  const archives = useStore((s) => s.archives)
+  const removeArchive = useStore((s) => s.removeArchive)
+  const close = useStore((s) => s.dismissToast)
+  void close
+
+  if (!state.path && !state.archiveId) return null
+
+  const progress = state.progress
+  const percent =
+    progress && progress.foldersTotal > 0
+      ? Math.min(100, Math.round((progress.foldersDone / progress.foldersTotal) * 100))
+      : 0
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6" role="dialog" aria-modal="true" aria-label="Outlook archive">
+      <div className="flex max-h-[90vh] w-[min(720px,94vw)] flex-col rounded-xl bg-white shadow-2xl dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+          <h2 className="text-sm font-semibold">Outlook data file (.pst)</h2>
+          <button
+            className="rounded px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Close"
+            onClick={() => {
+              useStore.setState({ importState: { path: null, scan: null, archiveId: null, progress: null, error: null } })
+            }}
+          >
+            ✕
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[12.5px]">
+          <p className="mb-2 break-all text-[11px] text-slate-500">{state.path}</p>
+          {state.error && (
+            <div className="mb-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-[11.5px] text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
+              {state.error}
+            </div>
+          )}
+
+          {!state.scan && !state.error && !progress && (
+            <p className="py-6 text-center text-slate-500">Scanning the archive…</p>
+          )}
+
+          {state.scan && !progress && (
+            <>
+              <dl className="mb-3 grid grid-cols-[160px_1fr] gap-y-1">
+                <dt className="text-slate-500">Format</dt>
+                <dd>{state.scan.format}</dd>
+                <dt className="text-slate-500">Items</dt>
+                <dd>
+                  {state.scan.totalMessages} total · {state.scan.mailMessages} mail (only mail is imported)
+                </dd>
+                <dt className="text-slate-500">Size</dt>
+                <dd>{Math.round(state.scan.totalBytes / 1024 / 1024)} MB</dd>
+                <dt className="text-slate-500">Estimated time</dt>
+                <dd>~{state.scan.estimatedSeconds}s</dd>
+                <dt className="text-slate-500">Skipped item classes</dt>
+                <dd>
+                  {Object.keys(state.scan.skippedClasses).length
+                    ? Object.entries(state.scan.skippedClasses)
+                        .map(([name, count]) => `${name} (${count})`)
+                        .join(', ')
+                    : 'none'}
+                </dd>
+              </dl>
+              <div className="mb-3 max-h-40 overflow-y-auto rounded border border-slate-200 dark:border-slate-700">
+                {state.scan.folders.map((folder) => (
+                  <div key={folder.path} className="flex justify-between border-b border-slate-100 px-2 py-1 text-[11.5px] last:border-0 dark:border-slate-800">
+                    <span className="truncate">{folder.path}</span>
+                    <span className="text-slate-500">{folder.mailCount}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <button className="rounded bg-blue-700 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-blue-800" onClick={() => void startImport('import')}>
+                  Import into SimpleMail
+                </button>
+                <button className="rounded border px-3 py-1.5 text-[12px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void startImport('attach')}>
+                  Attach read-only
+                </button>
+              </div>
+              <p className="mt-2 text-[10.5px] leading-relaxed text-slate-500 dark:text-slate-400">
+                Import copies mail into a local archive that survives cache clearing. Attach reads the PST in place;
+                the file must stay where it is. The original file is never modified.
+              </p>
+            </>
+          )}
+
+          {progress && (
+            <>
+              <div className="mb-2 h-2 overflow-hidden rounded bg-slate-200 dark:bg-slate-800">
+                <div className="h-full bg-blue-700 transition-all" style={{ width: `${percent}%` }} />
+              </div>
+              <dl className="mb-3 grid grid-cols-2 gap-y-1 text-[11.5px]">
+                <dt>Folders</dt>
+                <dd>
+                  {progress.foldersDone}/{progress.foldersTotal}
+                </dd>
+                <dt>Imported</dt>
+                <dd>{progress.messagesImported}</dd>
+                <dt>Duplicates skipped</dt>
+                <dd>{progress.duplicates}</dd>
+                <dt>Unsupported items skipped</dt>
+                <dd>{progress.messagesSkipped}</dd>
+                <dt>Failed</dt>
+                <dd>{progress.failed}</dd>
+                <dt>Bytes</dt>
+                <dd>{Math.round(progress.bytes / 1024 / 1024)} MB</dd>
+              </dl>
+              {percent < 100 && (
+                <button className="rounded border border-red-300 px-3 py-1.5 text-[12px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950" onClick={() => void cancelImport()}>
+                  Cancel import
+                </button>
+              )}
+              <p className="mt-2 text-[10.5px] text-slate-500">Cancelling is safe; resuming continues where it stopped without duplicates.</p>
+            </>
+          )}
+
+          {archives.length > 0 && (
+            <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Existing archives</h3>
+              {archives.map((archive) => (
+                <div key={archive.id} className="flex items-center justify-between py-0.5 text-[11.5px]">
+                  <span className="truncate">
+                    {archive.name} · {archive.mode} · {archive.mailMessages} mail
+                    {archive.complete ? '' : ' · incomplete'}
+                  </span>
+                  <button
+                    className="rounded border border-red-300 px-2 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
+                    onClick={() => {
+                      if (!window.confirm('Remove this archive? Imported mail and its attachments will be deleted. The original PST file is not touched.')) return
+                      void removeArchive(archive.id)
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

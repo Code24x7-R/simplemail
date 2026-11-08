@@ -1,0 +1,1031 @@
+import type { DbHandle } from './database'
+import type {
+  Account,
+  Category,
+  Folder,
+  MailAddress,
+  MessageDetail,
+  MessageFlags,
+  MessageSummary,
+  MoveHistoryEntry,
+  RemoteHeader,
+  RemoteMessage
+} from '@shared/types'
+import { addressesToText } from '@shared/mail/addresses'
+import type { HeaderMap } from '@shared/mail/headers'
+
+const EMPTY_FLAGS: MessageFlags = {
+  seen: false,
+  flagged: false,
+  answered: false,
+  deleted: false,
+  draft: false,
+  junk: false,
+  notJunk: false
+}
+
+export interface ListOptions {
+  accountId?: string
+  folderPath?: string
+  offset?: number
+  limit?: number
+  unreadOnly?: boolean
+  category?: Category
+  hidePromotions?: boolean
+}
+
+export interface SearchOptions {
+  accountId?: string
+  match: string
+  archiveOnly?: boolean
+  inFolder?: string
+  unread?: boolean
+  hasAttachment?: boolean
+  before?: number
+  after?: number
+  isSubscription?: boolean
+  isPromo?: boolean
+  list?: string
+  limit?: number
+}
+
+export interface MessageRow {
+  id: number
+  account_id: string
+  folder_id: number
+  uid: number
+  uid_validity: number
+  message_id: string
+  in_reply_to: string | null
+  refs: string
+  subject: string
+  from_json: string
+  to_json: string
+  cc_json: string
+  date: number
+  size: number
+  flags_json: string
+  snippet: string
+  has_attachments: number
+  headers_json: string
+  html: string | null
+  text: string | null
+  sanitized_html: string | null
+  sanitizer_version: number | null
+  attachments_json: string
+  category: string | null
+  category_confidence: number | null
+  category_signals: string | null
+  classifier_version: number | null
+  suspicious_json: string | null
+  body_fetched: number
+  created_at: number
+  folder_path?: string
+}
+
+function parseJson<T>(value: string | null | undefined, fallback: T): T {
+  if (!value) return fallback
+  try {
+    return JSON.parse(value) as T
+  } catch {
+    return fallback
+  }
+}
+
+function mapSummary(row: MessageRow): MessageSummary {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    folderPath: row.folder_path ?? '',
+    uid: row.uid,
+    messageId: row.message_id,
+    subject: row.subject,
+    from: parseJson<MailAddress[]>(row.from_json, []),
+    to: parseJson<MailAddress[]>(row.to_json, []),
+    date: row.date,
+    size: row.size,
+    flags: parseJson<MessageFlags>(row.flags_json, EMPTY_FLAGS),
+    snippet: row.snippet,
+    hasAttachments: Boolean(row.has_attachments),
+    category: (row.category as Category) ?? undefined,
+    categoryConfidence: row.category_confidence ?? undefined
+  }
+}
+
+export class Repository {
+  constructor(private readonly db: DbHandle) {}
+
+  // ---------------------------------------------------------------- accounts
+
+  listAccounts(): Account[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM accounts ORDER BY sort_order ASC, created_at ASC`)
+      .all() as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      id: String(r.id),
+      provider: r.provider as Account['provider'],
+      email: String(r.email),
+      displayName: String(r.display_name),
+      createdAt: Number(r.created_at)
+    }))
+  }
+
+  getAccount(id: string): Account | null {
+    const r = this.db.prepare(`SELECT * FROM accounts WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined
+    if (!r) return null
+    return {
+      id: String(r.id),
+      provider: r.provider as Account['provider'],
+      email: String(r.email),
+      displayName: String(r.display_name),
+      createdAt: Number(r.created_at)
+    }
+  }
+
+  upsertAccount(account: Account): void {
+    this.db
+      .prepare(
+        `INSERT INTO accounts (id, provider, email, display_name, created_at)
+         VALUES (@id, @provider, @email, @displayName, @createdAt)
+         ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, email=excluded.email, display_name=excluded.display_name`
+      )
+      .run(account)
+  }
+
+  removeAccount(id: string): void {
+    const ids = this.db.prepare(`SELECT id FROM messages WHERE account_id = ?`).all(id) as Array<{ id: number }>
+    const tx = this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM messages WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM folders WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM outbox WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM tokens WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM sender_history WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM rules WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM unsubscribes WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM accounts WHERE id = ?`).run(id)
+    })
+    tx()
+    for (const row of ids) {
+      try {
+        this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`).run(row.id)
+      } catch {
+        /* contentless index may not contain the row */
+      }
+    }
+  }
+
+  // ----------------------------------------------------------------- folders
+
+  upsertFolders(accountId: string, folders: Folder[]): void {
+    const stmt = this.db.prepare(
+      `INSERT INTO folders (account_id, path, name, delimiter, special_use, uid_validity, uid_next, highest_modseq, total, unread)
+       VALUES (@accountId, @path, @name, @delimiter, @specialUse, @uidValidity, @uidNext, @highestModSeq, @total, @unread)
+       ON CONFLICT(account_id, path) DO UPDATE SET
+         name=excluded.name, delimiter=excluded.delimiter, special_use=excluded.special_use,
+         uid_validity=COALESCE(excluded.uid_validity, folders.uid_validity),
+         uid_next=COALESCE(excluded.uid_next, folders.uid_next),
+         highest_modseq=COALESCE(excluded.highest_modseq, folders.highest_modseq),
+         total=COALESCE(excluded.total, folders.total),
+         unread=COALESCE(excluded.unread, folders.unread)`
+    )
+    const tx = this.db.transaction(() => {
+      for (const f of folders) {
+        stmt.run({
+          accountId,
+          path: f.path,
+          name: f.name,
+          delimiter: f.delimiter,
+          specialUse: f.specialUse,
+          uidValidity: f.uidValidity ?? null,
+          uidNext: f.uidNext ?? null,
+          highestModSeq: f.highestModSeq ?? null,
+          total: f.total ?? null,
+          unread: f.unread ?? null
+        })
+      }
+    })
+    tx()
+  }
+
+  listFolders(accountId: string): Folder[] {
+    const rows = this.db
+      .prepare(
+        `SELECT f.*, 
+          (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id) AS cached_count
+         FROM folders f WHERE f.account_id = ? ORDER BY f.name COLLATE NOCASE`
+      )
+      .all(accountId) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      accountId,
+      path: String(r.path),
+      name: String(r.name),
+      delimiter: String(r.delimiter),
+      specialUse: r.special_use as Folder['specialUse'],
+      attributes: [],
+      uidValidity: r.uid_validity == null ? undefined : Number(r.uid_validity),
+      uidNext: r.uid_next == null ? undefined : Number(r.uid_next),
+      highestModSeq: r.highest_modseq == null ? undefined : Number(r.highest_modseq),
+      total: r.total == null ? undefined : Number(r.total),
+      unread: r.unread == null ? undefined : Number(r.unread)
+    }))
+  }
+
+  getFolder(accountId: string, path: string): Folder | null {
+    return this.listFolders(accountId).find((f) => f.path === path) ?? null
+  }
+
+  updateFolderState(
+    accountId: string,
+    path: string,
+    state: { uidValidity?: number; uidNext?: number; highestModSeq?: number; total?: number; unread?: number }
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE folders SET
+          uid_validity = COALESCE(@uidValidity, uid_validity),
+          uid_next = COALESCE(@uidNext, uid_next),
+          highest_modseq = COALESCE(@highestModSeq, highest_modseq),
+          total = COALESCE(@total, total),
+          unread = COALESCE(@unread, unread),
+          last_synced_at = @now
+         WHERE account_id = @accountId AND path = @path`
+      )
+      .run({
+        accountId,
+        path,
+        uidValidity: state.uidValidity ?? null,
+        uidNext: state.uidNext ?? null,
+        highestModSeq: state.highestModSeq ?? null,
+        total: state.total ?? null,
+        unread: state.unread ?? null,
+        now: Date.now()
+      })
+  }
+
+  /** Drops cached mail for a folder (UIDVALIDITY change or reset). */
+  resetFolder(accountId: string, path: string): void {
+    const fid = this.folderId(accountId, path)
+    const rows = this.db.prepare(`SELECT id FROM messages WHERE folder_id = ?`).all(fid) as Array<{ id: number }>
+    this.db.prepare(`DELETE FROM messages WHERE folder_id = ?`).run(fid)
+    for (const row of rows) {
+      try {
+        this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`).run(row.id)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- messages
+
+  private folderId(accountId: string, path: string): number {
+    const row = this.db
+      .prepare(`SELECT id FROM folders WHERE account_id = ? AND path = ?`)
+      .get(accountId, path) as { id: number } | undefined
+    if (!row) throw new Error(`Unknown folder ${path}`)
+    return row.id
+  }
+
+  private reindex(rowid: number, subject: string, bodyText: string, fromText: string, toText: string): void {
+    try {
+      this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`).run(rowid)
+    } catch {
+      /* ignore missing rows */
+    }
+    this.db
+      .prepare(
+        `INSERT INTO messages_fts (rowid, subject, body_text, from_text, to_text) VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(rowid, subject, bodyText, fromText, toText)
+  }
+
+  upsertHeaders(
+    accountId: string,
+    folderPath: string,
+    uidValidity: number,
+    headers: RemoteHeader[],
+    createdAt: number
+  ): void {
+    const fid = this.folderId(accountId, folderPath)
+    const find = this.db.prepare(
+      `SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid = ? AND uid_validity = ?`
+    )
+    const insert = this.db.prepare(
+      `INSERT INTO messages (
+        account_id, folder_id, uid, uid_validity, message_id, in_reply_to, refs, subject,
+        from_json, to_json, cc_json, date, size, flags_json, snippet, has_attachments,
+        headers_json, created_at
+      ) VALUES (
+        @accountId, @folderId, @uid, @uidValidity, @messageId, @inReplyTo, @refs, @subject,
+        @fromJson, @toJson, @ccJson, @date, @size, @flagsJson, @snippet, @hasAttachments,
+        @headersJson, @createdAt
+      )`
+    )
+    const update = this.db.prepare(
+      `UPDATE messages SET message_id=@messageId, in_reply_to=@inReplyTo, refs=@refs,
+        subject=@subject, from_json=@fromJson, to_json=@toJson, cc_json=@ccJson, date=@date,
+        size=@size, flags_json=@flagsJson, snippet=@snippet, has_attachments=@hasAttachments,
+        headers_json=@headersJson
+       WHERE id = @id`
+    )
+    const tx = this.db.transaction(() => {
+      for (const h of headers) {
+        const params = {
+          accountId,
+          folderId: fid,
+          uid: h.uid,
+          uidValidity,
+          messageId: h.messageId,
+          inReplyTo: h.inReplyTo ?? null,
+          refs: JSON.stringify(h.references ?? []),
+          subject: h.subject,
+          fromJson: JSON.stringify(h.from),
+          toJson: JSON.stringify(h.to),
+          ccJson: JSON.stringify(h.cc ?? []),
+          date: h.date,
+          size: h.size,
+          flagsJson: JSON.stringify(h.flags),
+          snippet: h.snippet,
+          hasAttachments: h.hasAttachments ? 1 : 0,
+          headersJson: JSON.stringify(h.headers ?? {}),
+          createdAt
+        }
+        const existing = find.get(accountId, fid, h.uid, uidValidity) as { id: number } | undefined
+        let id: number
+        if (existing) {
+          update.run({ ...params, id: existing.id })
+          id = existing.id
+        } else {
+          const result = insert.run(params)
+          id = Number(result.lastInsertRowid)
+        }
+        this.reindex(
+          id,
+          h.subject,
+          h.snippet,
+          addressesToText(h.from),
+          addressesToText([...h.to, ...(h.cc ?? [])])
+        )
+      }
+    })
+    tx()
+  }
+
+  upsertMessageDetail(
+    accountId: string,
+    folderPath: string,
+    uidValidity: number,
+    uid: number,
+    detail: RemoteMessage,
+    sanitizedHtml: string | null,
+    sanitizerVersion: number,
+    suspiciousJson: string | null
+  ): void {
+    const fid = this.folderId(accountId, folderPath)
+    const attachments = detail.attachments.map((a, i) => ({
+      id: `${uid}-${i}`,
+      filename: a.filename,
+      mimeType: a.mimeType,
+      declaredMimeType: a.declaredMimeType,
+      size: a.size,
+      contentId: a.contentId,
+      embeddedMessage: a.embeddedMessage
+    }))
+    this.db
+      .prepare(
+        `UPDATE messages SET
+          html = @html, text = @text, sanitized_html = @sanitizedHtml,
+          sanitizer_version = @sanitizerVersion, attachments_json = @attachmentsJson,
+          headers_json = @headersJson, body_fetched = 1, suspicious_json = @suspiciousJson
+         WHERE account_id = @accountId AND folder_id = @folderId AND uid = @uid AND uid_validity = @uidValidity`
+      )
+      .run({
+        accountId,
+        folderId: fid,
+        uid,
+        uidValidity,
+        html: detail.html ?? null,
+        text: detail.text ?? null,
+        sanitizedHtml,
+        sanitizerVersion,
+        attachmentsJson: JSON.stringify(attachments),
+        headersJson: JSON.stringify(detail.headers ?? {}),
+        suspiciousJson
+      })
+    const row = this.db
+      .prepare(
+        `SELECT id, subject, from_json, to_json FROM messages
+         WHERE account_id = ? AND folder_id = ? AND uid = ? AND uid_validity = ?`
+      )
+      .get(accountId, fid, uid, uidValidity) as
+      | { id: number; subject: string; from_json: string; to_json: string }
+      | undefined
+    if (row) {
+      this.reindex(
+        row.id,
+        row.subject,
+        detail.text ?? sanitizedHtml ?? '',
+        addressesToText(parseJson<MailAddress[]>(row.from_json, [])),
+        addressesToText(parseJson<MailAddress[]>(row.to_json, []))
+      )
+    }
+  }
+
+  listMessages(options: ListOptions): MessageSummary[] {
+    const conditions: string[] = []
+    const params: Record<string, unknown> = {
+      limit: options.limit ?? 100,
+      offset: options.offset ?? 0
+    }
+    if (options.accountId) {
+      conditions.push('m.account_id = @accountId')
+      params.accountId = options.accountId
+    }
+    if (options.folderPath) {
+      conditions.push('f.path = @folderPath')
+      params.folderPath = options.folderPath
+    }
+    if (options.unreadOnly) conditions.push(`(m.flags_json NOT LIKE '%"seen":true%')`)
+    if (options.category) {
+      conditions.push('m.category = @category')
+      params.category = options.category
+    }
+    if (options.hidePromotions) conditions.push(`(m.category IS NULL OR m.category != 'promotion')`)
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, f.path AS folder_path FROM messages m
+         JOIN folders f ON f.id = m.folder_id
+         ${where}
+         ORDER BY m.date DESC, m.id DESC
+         LIMIT @limit OFFSET @offset`
+      )
+      .all(params) as MessageRow[]
+    return rows.map(mapSummary)
+  }
+
+  countMessages(options: ListOptions): number {
+    const conditions: string[] = []
+    const params: Record<string, unknown> = {}
+    if (options.accountId) {
+      conditions.push('m.account_id = @accountId')
+      params.accountId = options.accountId
+    }
+    if (options.folderPath) {
+      conditions.push('f.path = @folderPath')
+      params.folderPath = options.folderPath
+    }
+    if (options.unreadOnly) conditions.push(`(m.flags_json NOT LIKE '%"seen":true%')`)
+    if (options.category) {
+      conditions.push('m.category = @category')
+      params.category = options.category
+    }
+    if (options.hidePromotions) conditions.push(`(m.category IS NULL OR m.category != 'promotion')`)
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id ${where}`)
+      .get(params) as { n: number }
+    return row.n
+  }
+
+  getMessageRow(
+    accountId: string,
+    folderPath: string,
+    uid: number
+  ): (MessageRow & { folder_path: string }) | null {
+    const row = this.db
+      .prepare(
+        `SELECT m.*, f.path AS folder_path FROM messages m
+         JOIN folders f ON f.id = m.folder_id
+         WHERE m.account_id = ? AND f.path = ? AND m.uid = ?
+         ORDER BY m.uid_validity DESC LIMIT 1`
+      )
+      .get(accountId, folderPath, uid) as (MessageRow & { folder_path: string }) | undefined
+    return row ?? null
+  }
+
+  getMessage(accountId: string, folderPath: string, uid: number): MessageDetail | null {
+    const row = this.getMessageRow(accountId, folderPath, uid)
+    if (!row) return null
+    const summary = mapSummary(row)
+    return {
+      ...summary,
+      html: row.sanitized_html ?? row.html ?? undefined,
+      text: row.text ?? undefined,
+      headers: parseJson<HeaderMap>(row.headers_json, {}),
+      attachments: parseJson(row.attachments_json, []),
+      sanitizerVersion: row.sanitizer_version ?? 0,
+      suspicious: parseJson(row.suspicious_json, undefined)
+    }
+  }
+
+  setFlags(accountId: string, folderPath: string, uids: number[], flags: Partial<MessageFlags>): void {
+    const fid = this.folderId(accountId, folderPath)
+    const update = this.db.prepare(`UPDATE messages SET flags_json = ? WHERE id = ?`)
+    const tx = this.db.transaction(() => {
+      for (const uid of uids) {
+        const row = this.db
+          .prepare(`SELECT id, flags_json FROM messages WHERE folder_id = ? AND uid = ?`)
+          .get(fid, uid) as { id: number; flags_json: string } | undefined
+        if (!row) continue
+        const merged = { ...EMPTY_FLAGS, ...parseJson<MessageFlags>(row.flags_json, EMPTY_FLAGS), ...flags }
+        update.run(JSON.stringify(merged), row.id)
+      }
+    })
+    tx()
+  }
+
+  deleteMessages(accountId: string, folderPath: string, uids: number[]): void {
+    const fid = this.folderId(accountId, folderPath)
+    const tx = this.db.transaction(() => {
+      for (const uid of uids) {
+        const row = this.db
+          .prepare(`SELECT id FROM messages WHERE folder_id = ? AND uid = ?`)
+          .get(fid, uid) as { id: number } | undefined
+        if (!row) continue
+        this.db.prepare(`DELETE FROM messages WHERE id = ?`).run(row.id)
+        try {
+          this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`).run(row.id)
+        } catch {
+          /* ignore */
+        }
+      }
+    })
+    tx()
+  }
+
+  /**
+   * Moves cached rows between folders and returns the affected message ids
+   * (used for undo and optimistic UI).
+   */
+  moveCached(accountId: string, fromPath: string, toPath: string, uids: number[]): number[] {
+    const fromId = this.folderId(accountId, fromPath)
+    const toId = this.folderId(accountId, toPath)
+    const ids: number[] = []
+    const tx = this.db.transaction(() => {
+      for (const uid of uids) {
+        const row = this.db
+          .prepare(`SELECT id FROM messages WHERE folder_id = ? AND uid = ?`)
+          .get(fromId, uid) as { id: number } | undefined
+        if (!row) continue
+        this.db
+          .prepare(`UPDATE messages SET folder_id = ?, uid = ? WHERE id = ?`)
+          .run(toId, uid, row.id)
+        ids.push(row.id)
+      }
+    })
+    tx()
+    return ids
+  }
+
+  /** Moves cached rows using an explicit (sourceUid -> newUid) map (undo). */
+  moveCachedMapped(
+    accountId: string,
+    fromPath: string,
+    toPath: string,
+    pairs: Array<[number, number]>
+  ): void {
+    const fromId = this.folderId(accountId, fromPath)
+    const toId = this.folderId(accountId, toPath)
+    const tx = this.db.transaction(() => {
+      for (const [fromUid, toUid] of pairs) {
+        this.db
+          .prepare(`UPDATE messages SET folder_id = ?, uid = ? WHERE folder_id = ? AND uid = ?`)
+          .run(toId, toUid, fromId, fromUid)
+      }
+    })
+    tx()
+  }
+
+  subscriptionAggregates(accountId: string): Array<{
+    address: string
+    name: string
+    count: number
+    firstDate: number
+    lastDate: number
+    unread: number
+    folderPath: string
+    uid: number
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(m.from_json, '$[0].address') AS address,
+                json_extract(m.from_json, '$[0].name') AS name,
+                COUNT(*) AS n,
+                MIN(m.date) AS first_date,
+                MAX(m.date) AS last_date,
+                SUM(CASE WHEN m.flags_json LIKE '%"seen":true%' THEN 0 ELSE 1 END) AS unread,
+                (SELECT f2.path FROM messages m2 JOIN folders f2 ON f2.id = m2.folder_id
+                  WHERE m2.account_id = m.account_id AND json_extract(m2.from_json, '$[0].address') = json_extract(m.from_json, '$[0].address')
+                  ORDER BY m2.date DESC LIMIT 1) AS folder_path,
+                (SELECT m3.uid FROM messages m3
+                  WHERE m3.account_id = m.account_id AND json_extract(m3.from_json, '$[0].address') = json_extract(m.from_json, '$[0].address')
+                  ORDER BY m3.date DESC LIMIT 1) AS uid
+         FROM messages m
+         WHERE m.account_id = ? AND m.category IN ('subscription', 'promotion')
+         GROUP BY address
+         ORDER BY n DESC, last_date DESC
+         LIMIT 500`
+      )
+      .all(accountId) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      address: String(r.address ?? ''),
+      name: String(r.name ?? ''),
+      count: Number(r.n ?? 0),
+      firstDate: Number(r.first_date ?? 0),
+      lastDate: Number(r.last_date ?? 0),
+      unread: Number(r.unread ?? 0),
+      folderPath: String(r.folder_path ?? 'INBOX'),
+      uid: Number(r.uid ?? 0)
+    }))
+  }
+
+  setSuspicious(accountId: string, folderPath: string, uid: number, json: string | null): void {
+    const fid = this.folderId(accountId, folderPath)
+    this.db
+      .prepare(`UPDATE messages SET suspicious_json = ? WHERE folder_id = ? AND uid = ?`)
+      .run(json, fid, uid)
+  }
+
+  setClassification(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+    category: Category,
+    confidence: number,
+    signals: string[],
+    version: number
+  ): void {
+    const fid = this.folderId(accountId, folderPath)
+    this.db
+      .prepare(
+        `UPDATE messages SET category = ?, category_confidence = ?, category_signals = ?, classifier_version = ?
+         WHERE folder_id = ? AND uid = ?`
+      )
+      .run(category, confidence, JSON.stringify(signals), version, fid, uid)
+  }
+
+  clearClassifications(accountId: string): void {
+    this.db
+      .prepare(`UPDATE messages SET category = NULL, category_confidence = NULL, category_signals = NULL, classifier_version = NULL WHERE account_id = ?`)
+      .run(accountId)
+  }
+
+  unclassifiedRows(accountId: string, classifierVersion: number, limit: number): MessageRow[] {
+    return this.db
+      .prepare(
+        `SELECT m.*, f.path AS folder_path FROM messages m
+         JOIN folders f ON f.id = m.folder_id
+         WHERE m.account_id = ? AND (m.classifier_version IS NULL OR m.classifier_version != ?)
+         ORDER BY m.date DESC LIMIT ?`
+      )
+      .all(accountId, classifierVersion, limit) as MessageRow[]
+  }
+
+  messagesNeedingBody(accountId: string, folderPath: string, limit = 20): MessageRow[] {
+    const fid = this.folderId(accountId, folderPath)
+    return this.db
+      .prepare(
+        `SELECT m.*, f.path AS folder_path FROM messages m JOIN folders f ON f.id = m.folder_id
+         WHERE m.folder_id = ? AND m.body_fetched = 0 ORDER BY m.date DESC LIMIT ?`
+      )
+      .all(fid, limit) as MessageRow[]
+  }
+
+  search(options: SearchOptions): MessageSummary[] {
+    const conditions: string[] = []
+    const params: Record<string, unknown> = { limit: options.limit ?? 100 }
+    if (options.accountId) {
+      conditions.push('m.account_id = @accountId')
+      params.accountId = options.accountId
+    }
+    if (options.inFolder) {
+      conditions.push('f.path = @inFolder')
+      params.inFolder = options.inFolder
+    }
+    if (options.unread) conditions.push(`(m.flags_json NOT LIKE '%"seen":true%')`)
+    if (options.hasAttachment) conditions.push('m.has_attachments = 1')
+    if (options.before) {
+      conditions.push('m.date < @before')
+      params.before = options.before
+    }
+    if (options.after) {
+      conditions.push('m.date >= @after')
+      params.after = options.after
+    }
+    if (options.isSubscription) conditions.push(`m.category = 'subscription'`)
+    if (options.isPromo) conditions.push(`m.category = 'promotion'`)
+    if (options.list) {
+      conditions.push(`m.headers_json LIKE @listLike`)
+      params.listLike = `%${options.list}%`
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+    try {
+      if (options.match) {
+        params.match = options.match
+        const rows = this.db
+          .prepare(
+            `SELECT m.*, f.path AS folder_path FROM messages m
+             JOIN folders f ON f.id = m.folder_id
+             JOIN messages_fts ON messages_fts.rowid = m.id
+             WHERE messages_fts MATCH @match ${conditions.length ? 'AND ' + conditions.join(' AND ') : ''}
+             ORDER BY m.date DESC LIMIT @limit`
+          )
+          .all(params) as MessageRow[]
+        return rows.map(mapSummary)
+      }
+      const rows = this.db
+        .prepare(
+          `SELECT m.*, f.path AS folder_path FROM messages m
+           JOIN folders f ON f.id = m.folder_id
+           ${where} ORDER BY m.date DESC LIMIT @limit`
+        )
+        .all(params) as MessageRow[]
+      return rows.map(mapSummary)
+    } catch {
+      // Invalid FTS syntax never surfaces to the user (MAIL-09).
+      return []
+    }
+  }
+
+  // ------------------------------------------------------------------ outbox
+
+  addOutbox(accountId: string, op: string, payload: unknown, now: number): number {
+    const result = this.db
+      .prepare(
+        `INSERT INTO outbox (account_id, op, payload_json, status, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, 'pending', 0, ?, ?)`
+      )
+      .run(accountId, op, JSON.stringify(payload), now, now)
+    return Number(result.lastInsertRowid)
+  }
+
+  listOutbox(accountId: string, status = 'pending'): Array<{ id: number; accountId: string; op: string; payload: unknown; attempts: number }> {
+    const rows = this.db
+      .prepare(`SELECT * FROM outbox WHERE account_id = ? AND status = ? ORDER BY id ASC`)
+      .all(accountId, status) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      id: Number(r.id),
+      accountId: String(r.account_id),
+      op: String(r.op),
+      payload: parseJson(r.payload_json as string, {}),
+      attempts: Number(r.attempts)
+    }))
+  }
+
+  markOutbox(id: number, status: string, error: string | null, now: number): void {
+    this.db
+      .prepare(`UPDATE outbox SET status = ?, last_error = ?, attempts = attempts + 1, updated_at = ? WHERE id = ?`)
+      .run(status, error, now, id)
+  }
+
+  pendingCount(accountId: string): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM outbox WHERE account_id = ? AND status = 'pending'`)
+      .get(accountId) as { n: number }
+    return row.n
+  }
+
+  // ------------------------------------------------------------------- moves
+
+  recordMove(
+    accountId: string,
+    sourceFolder: string,
+    targetFolder: string,
+    messageIds: number[],
+    copyUidMap: Array<[number, number]> | null,
+    now: number
+  ): number {
+    const result = this.db
+      .prepare(
+        `INSERT INTO moves (account_id, source_folder, target_folder, message_ids_json, copy_uid_map_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        accountId,
+        sourceFolder,
+        targetFolder,
+        JSON.stringify(messageIds),
+        copyUidMap ? JSON.stringify(copyUidMap) : null,
+        now
+      )
+    return Number(result.lastInsertRowid)
+  }
+
+  getMove(id: number): {
+    id: number
+    accountId: string
+    sourceFolder: string
+    targetFolder: string
+    messageIds: number[]
+    copyUidMap: Array<[number, number]> | null
+    undone: boolean
+  } | null {
+    const row = this.db.prepare(`SELECT * FROM moves WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined
+    if (!row) return null
+    return {
+      id: Number(row.id),
+      accountId: String(row.account_id),
+      sourceFolder: String(row.source_folder),
+      targetFolder: String(row.target_folder),
+      messageIds: parseJson(row.message_ids_json as string, []),
+      copyUidMap: parseJson(row.copy_uid_map_json as string | null, null),
+      undone: Boolean(row.undone)
+    }
+  }
+
+  markMoveUndone(id: number): void {
+    this.db.prepare(`UPDATE moves SET undone = 1 WHERE id = ?`).run(id)
+  }
+
+  // ----------------------------------------------------------------- history
+
+  recordSenderMove(accountId: string, senderKey: string, folder: string, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO sender_history (account_id, sender_key, folder, count, last_at)
+         VALUES (?, ?, ?, 1, ?)
+         ON CONFLICT(account_id, sender_key, folder) DO UPDATE SET
+           count = MIN(500, sender_history.count + 1), last_at = excluded.last_at`
+      )
+      .run(accountId, senderKey, folder, now)
+  }
+
+  loadHistory(accountId: string): MoveHistoryEntry[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM sender_history WHERE account_id = ?`)
+      .all(accountId) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      accountId,
+      senderKey: String(r.sender_key),
+      folder: String(r.folder),
+      count: Number(r.count),
+      lastAt: Number(r.last_at)
+    }))
+  }
+
+  resetSortingData(accountId: string): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM sender_history WHERE account_id = ?`).run(accountId)
+      this.db
+        .prepare(`UPDATE messages SET category = NULL, category_confidence = NULL, category_signals = NULL, classifier_version = NULL WHERE account_id = ?`)
+        .run(accountId)
+    })
+    tx()
+  }
+
+  // ------------------------------------------------------------------- rules
+
+  listRules(accountId: string): Array<{ id: number; matchType: string; matchValue: string; targetFolder: string; enabled: boolean }> {
+    const rows = this.db
+      .prepare(`SELECT * FROM rules WHERE account_id = ? ORDER BY id`)
+      .all(accountId) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      id: Number(r.id),
+      matchType: String(r.match_type),
+      matchValue: String(r.match_value),
+      targetFolder: String(r.target_folder),
+      enabled: Boolean(r.enabled)
+    }))
+  }
+
+  addRule(accountId: string, matchType: string, matchValue: string, targetFolder: string, now: number): number {
+    const result = this.db
+      .prepare(
+        `INSERT INTO rules (account_id, match_type, match_value, target_folder, enabled, created_at)
+         VALUES (?, ?, ?, ?, 1, ?)`
+      )
+      .run(accountId, matchType, matchValue, targetFolder, now)
+    return Number(result.lastInsertRowid)
+  }
+
+  deleteRule(accountId: string, id: number): void {
+    this.db.prepare(`DELETE FROM rules WHERE account_id = ? AND id = ?`).run(accountId, id)
+  }
+
+  // ------------------------------------------------------------- unsubscribes
+
+  recordUnsubscribe(accountId: string, senderKey: string, method: string, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO unsubscribes (account_id, sender_key, requested_at, method)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(account_id, sender_key) DO UPDATE SET requested_at = excluded.requested_at, method = excluded.method`
+      )
+      .run(accountId, senderKey, now, method)
+  }
+
+  listUnsubscribes(accountId: string): Array<{ senderKey: string; requestedAt: number; method: string }> {
+    const rows = this.db
+      .prepare(`SELECT * FROM unsubscribes WHERE account_id = ?`)
+      .all(accountId) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      senderKey: String(r.sender_key),
+      requestedAt: Number(r.requested_at),
+      method: String(r.method)
+    }))
+  }
+
+  // -------------------------------------------------------- image allowances
+
+  hasImageAllowance(accountId: string, scope: 'message' | 'sender', value: string): boolean {
+    const row = this.db
+      .prepare(`SELECT 1 AS ok FROM image_allowances WHERE account_id = ? AND scope = ? AND value = ?`)
+      .get(accountId, scope, value) as { ok: number } | undefined
+    return Boolean(row)
+  }
+
+  addImageAllowance(accountId: string, scope: 'message' | 'sender', value: string, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO image_allowances (account_id, scope, value, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(account_id, scope, value) DO NOTHING`
+      )
+      .run(accountId, scope, value, now)
+  }
+
+  // ---------------------------------------------------------------- archives
+
+  listArchives(): Array<Record<string, unknown>> {
+    return this.db.prepare(`SELECT * FROM archives ORDER BY created_at DESC`).all() as Array<
+      Record<string, unknown>
+    >
+  }
+
+  addArchive(a: {
+    id: string
+    name: string
+    sourcePath: string
+    mode: string
+    pstFormat: string
+    totalMessages: number
+    mailMessages: number
+    skipped: Record<string, number>
+    createdAt: number
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO archives (id, name, source_path, mode, pst_format, total_messages, mail_messages, skipped_json, created_at)
+         VALUES (@id, @name, @sourcePath, @mode, @pstFormat, @totalMessages, @mailMessages, @skippedJson, @createdAt)
+         ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, source_path=excluded.source_path`
+      )
+      .run({ ...a, skippedJson: JSON.stringify(a.skipped) })
+  }
+
+  removeArchive(id: string): void {
+    this.db.prepare(`DELETE FROM archives WHERE id = ?`).run(id)
+  }
+
+  getArchive(id: string): Record<string, unknown> | null {
+    return (this.db.prepare(`SELECT * FROM archives WHERE id = ?`).get(id) as Record<string, unknown>) ?? null
+  }
+
+  // ------------------------------------------------------------------ tokens
+
+  getTokenRow(accountId: string): { accessCipher: string; refreshCipher: string | null; expiresAt: number; scope?: string; tokenType?: string } | null {
+    const row = this.db.prepare(`SELECT * FROM tokens WHERE account_id = ?`).get(accountId) as
+      | Record<string, unknown>
+      | undefined
+    if (!row) return null
+    return {
+      accessCipher: String(row.access_cipher),
+      refreshCipher: row.refresh_cipher == null ? null : String(row.refresh_cipher),
+      expiresAt: Number(row.expires_at),
+      scope: row.scope == null ? undefined : String(row.scope),
+      tokenType: row.token_type == null ? undefined : String(row.token_type)
+    }
+  }
+
+  saveTokenRow(accountId: string, row: { accessCipher: string; refreshCipher: string | null; expiresAt: number; scope?: string; tokenType?: string }, now: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO tokens (account_id, access_cipher, refresh_cipher, expires_at, scope, token_type, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(account_id) DO UPDATE SET access_cipher=excluded.access_cipher, refresh_cipher=excluded.refresh_cipher,
+           expires_at=excluded.expires_at, scope=excluded.scope, token_type=excluded.token_type, updated_at=excluded.updated_at`
+      )
+      .run(accountId, row.accessCipher, row.refreshCipher, row.expiresAt, row.scope ?? null, row.tokenType ?? null, now)
+  }
+
+  clearTokens(accountId: string): void {
+    this.db.prepare(`DELETE FROM tokens WHERE account_id = ?`).run(accountId)
+  }
+
+  clearCache(): void {
+    const tx = this.db.transaction(() => {
+      this.db.prepare(`DELETE FROM messages`).run()
+      this.db.prepare(`DELETE FROM outbox WHERE status = 'done'`).run()
+      this.db.prepare(`UPDATE folders SET total = NULL, unread = NULL, last_synced_at = NULL`).run()
+    })
+    tx()
+    try {
+      this.db.prepare(`INSERT INTO messages_fts(messages_fts) VALUES('rebuild')`).run()
+    } catch {
+      /* contentless tables cannot rebuild without content */
+    }
+  }
+}

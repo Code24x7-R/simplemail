@@ -1,0 +1,560 @@
+import { createHash } from 'node:crypto'
+import { mkdir, open, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type {
+  Clock,
+  HtmlSanitizer,
+  ImportCursor,
+  Logger,
+  MessageDetail,
+  MessageSummary,
+  PstFolderInfo,
+  PstReader,
+  PstScanResult
+} from '@shared/types'
+import { ArchiveStore } from '../db/archive-store'
+import type { Repository } from '../db/repository'
+import { sanitizeForStorage } from '../html/sanitizer'
+import { advanceProgress, emptyProgress, planImport } from '@shared/pst/import-planner'
+import { isMailMessageClass, stableHash } from '@shared/pst/map'
+import { inlineCidImages } from '@shared/pst/inline'
+
+export interface PstServiceDeps {
+  repo: Repository
+  archivesDir: string
+  clock: Clock
+  logger: Logger
+  emit: (channel: string, payload: unknown) => void
+  createReader: (path: string) => Promise<PstReader>
+  createArchivePath: (archiveId: string) => string
+  pickFile: () => Promise<string | null>
+  sanitizer: HtmlSanitizer
+}
+
+export interface ArchiveInfo {
+  id: string
+  name: string
+  sourcePath: string
+  mode: 'import' | 'attach'
+  pstFormat: string
+  totalMessages: number
+  mailMessages: number
+  skipped: Record<string, number>
+  createdAt: number
+  complete: boolean
+  available: boolean
+}
+
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+const PST_MAGIC = Buffer.from('!BDN', 'ascii')
+
+/**
+ * PST attach/import lifecycle (PST-01..PST-12). Imported archives live in a
+ * separate archive.db and are never touched by "Clear local cache".
+ */
+export class PstService {
+  private readonly attached = new Map<string, PstReader>()
+  private readonly stores = new Map<string, ArchiveStore>()
+  private readonly cancelled = new Set<string>()
+  private readonly running = new Set<string>()
+
+  constructor(private readonly deps: PstServiceDeps) {}
+
+  private async validatePath(path: string): Promise<void> {
+    if (!path || !path.toLowerCase().endsWith('.pst')) {
+      if (path.toLowerCase().endsWith('.ost')) {
+        throw new Error(
+          'Outlook OST files are tied to an Exchange profile and cannot be read. Connect the account with OAuth, or export a PST from Outlook.'
+        )
+      }
+      throw new Error('Choose an Outlook data file with the .pst extension.')
+    }
+    let info
+    try {
+      info = await stat(path)
+    } catch {
+      throw new Error('The file could not be found. It may have been moved or deleted.')
+    }
+    if (!info.isFile()) throw new Error('The selected path is not a file.')
+    const handle = await open(path, 'r').catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'EPERM' || err.code === 'EBUSY') {
+        throw new Error('The file is locked, probably because Outlook has it open. Close Outlook and try again.')
+      }
+      throw new Error('The file could not be opened.')
+    })
+    try {
+      const header = Buffer.alloc(4)
+      await handle.read(header, 0, 4, 0)
+      if (!header.equals(PST_MAGIC)) {
+        throw new Error('This file is not a valid Outlook PST file (the header is missing).')
+      }
+    } finally {
+      await handle.close()
+    }
+  }
+
+  async pickFile(): Promise<string | null> {
+    return this.deps.pickFile()
+  }
+
+  async scan(path: string): Promise<PstScanResult> {
+    await this.validatePath(path)
+    let reader: PstReader | null = null
+    try {
+      reader = await this.deps.createReader(path)
+      return await reader.open(path)
+    } catch (err) {
+      throw new Error(this.describeReaderError(err))
+    } finally {
+      await reader?.close().catch(() => {})
+    }
+  }
+
+  private describeReaderError(err: unknown): string {
+    const message = err instanceof Error ? err.message : 'The PST file could not be read.'
+    if (/password|encrypt|crypt/i.test(message)) {
+      return 'This PST file is password-protected or encrypted, which SimpleMail cannot read. Export an unencrypted copy from Outlook.'
+    }
+    if (/truncat|corrupt|invalid|out of range/i.test(message)) {
+      return `The PST file appears to be damaged (${message}). SimpleMail can only import the parts that are readable.`
+    }
+    return message
+  }
+
+  listArchives(): ArchiveInfo[] {
+    return this.deps.repo.listArchives().map((row) => this.archiveInfo(row))
+  }
+
+  private archiveInfo(row: Record<string, unknown>): ArchiveInfo {
+    const id = String(row.id)
+    const mode = String(row.mode) === 'attach' ? 'attach' : 'import'
+    const store = mode === 'import' ? this.store(id) : null
+    return {
+      id,
+      name: String(row.name),
+      sourcePath: String(row.source_path),
+      mode,
+      pstFormat: String(row.pst_format ?? 'unknown'),
+      totalMessages: Number(row.total_messages ?? 0),
+      mailMessages: Number(row.mail_messages ?? 0),
+      skipped: JSON.parse(String(row.skipped_json ?? '{}')) as Record<string, number>,
+      createdAt: Number(row.created_at ?? 0),
+      complete: store ? store.getMeta('complete') === '1' : true,
+      available: mode === 'import' ? true : this.attached.has(id)
+    }
+  }
+
+  private store(archiveId: string): ArchiveStore {
+    let store = this.stores.get(archiveId)
+    if (!store) {
+      store = new ArchiveStore(this.deps.createArchivePath(archiveId))
+      this.stores.set(archiveId, store)
+    }
+    return store
+  }
+
+  async attach(path: string): Promise<{ archive: ArchiveInfo; scan: PstScanResult }> {
+    await this.validatePath(path)
+    const reader = await this.deps.createReader(path)
+    let scan: PstScanResult
+    try {
+      scan = await reader.open(path)
+    } catch (err) {
+      await reader.close().catch(() => {})
+      throw new Error(this.describeReaderError(err))
+    }
+    const archiveId = stableHash(`attach:${path}:${scan.totalMessages}`)
+    this.attached.set(archiveId, reader)
+    this.deps.repo.addArchive({
+      id: archiveId,
+      name: path.split(/[\\/]/).pop() ?? 'Outlook archive',
+      sourcePath: path,
+      mode: 'attach',
+      pstFormat: scan.format,
+      totalMessages: scan.totalMessages,
+      mailMessages: scan.mailMessages,
+      skipped: scan.skippedClasses,
+      createdAt: this.deps.clock.now()
+    })
+    this.deps.emit('archives:changed', {})
+    return { archive: this.archiveInfo(this.deps.repo.getArchive(archiveId) ?? {}), scan }
+  }
+
+  async import(path: string, folderSubset?: string[]): Promise<{ archiveId: string; resume: boolean }> {
+    await this.validatePath(path)
+    const existing = this.deps.repo
+      .listArchives()
+      .find(
+        (row) =>
+          String(row.source_path) === path &&
+          String(row.mode) === 'import' &&
+          this.store(String(row.id)).getMeta('complete') !== '1'
+      )
+    const archiveId = existing ? String(existing.id) : stableHash(`import:${path}:${this.deps.clock.now()}`)
+    if (this.running.has(archiveId)) throw new Error('This archive is already being imported')
+    this.running.add(archiveId)
+    this.cancelled.delete(archiveId)
+    const store = this.store(archiveId)
+    const reader = await this.deps.createReader(path)
+    void this.runImport(archiveId, path, reader, store, folderSubset).finally(() => {
+      this.running.delete(archiveId)
+    })
+    return { archiveId, resume: Boolean(existing) }
+  }
+
+  private async runImport(
+    archiveId: string,
+    sourcePath: string,
+    reader: PstReader,
+    store: ArchiveStore,
+    folderSubset?: string[]
+  ): Promise<void> {
+    const now = this.deps.clock.now()
+    try {
+      const scan = await reader.open(sourcePath)
+      this.deps.repo.addArchive({
+        id: archiveId,
+        name: sourcePath.split(/[\\/]/).pop() ?? 'Outlook archive',
+        sourcePath,
+        mode: 'import',
+        pstFormat: scan.format,
+        totalMessages: scan.totalMessages,
+        mailMessages: scan.mailMessages,
+        skipped: scan.skippedClasses,
+        createdAt: now
+      })
+      store.setMeta('source', sourcePath)
+      store.setMeta('complete', '0')
+      const folders = (await reader.folders()).filter(
+        (f) => !folderSubset?.length || folderSubset.includes(f.path)
+      )
+      for (const folder of folders) store.addFolder(folder)
+      const cursors: ImportCursor[] = folders.map((f) => ({
+        folderPath: f.path,
+        lastIndex: Number(store.getMeta(`cursor:${f.path}`) ?? -1)
+      }))
+      const plan = planImport(
+        folders.map((f) => ({ folderPath: f.path, total: f.messageCount })),
+        cursors
+      )
+      let progress = emptyProgress(folders.length)
+      let foldersDone = 0
+      const blobDir = join(this.deps.archivesDir, archiveId, 'blobs')
+      await mkdir(blobDir, { recursive: true })
+
+      for (const item of plan.items) {
+        if (this.cancelled.has(archiveId)) {
+          this.deps.emit('pst:cancelled', { archiveId, progress })
+          await reader.close().catch(() => {})
+          return
+        }
+        let index = item.startIndex
+        while (index < item.total) {
+          if (this.cancelled.has(archiveId)) {
+            this.deps.emit('pst:cancelled', { archiveId, progress })
+            await reader.close().catch(() => {})
+            return
+          }
+          let page: import('@shared/types').PstItemSummary[]
+          try {
+            page = await reader.listMessages(item.folderPath, index, 50)
+          } catch (err) {
+            this.deps.logger.warn('PST folder page failed', {
+              folder: item.folderPath,
+              reason: err instanceof Error ? err.message : 'unknown'
+            })
+            break
+          }
+          if (!page.length) break
+          for (let j = 0; j < page.length; j++) {
+            const itemIndex = index + j
+            const summary = page[j]
+            try {
+              const summaryClass = (summary as { messageClass?: string }).messageClass
+              if (!summaryClass || !isMailMessageClass(summaryClass)) {
+                progress = advanceProgress(progress, { messagesSkipped: 1 })
+              } else {
+                const message = await reader.message(summary.uid)
+                const html = message.html ? inlineCidImages(message.html, message.attachments) : message.html
+                const sanitized = sanitizeForStorage(html, message.text, {
+                  allowRemoteImages: false,
+                  messageRef: `archive|${archiveId}|${message.uid}`
+                })
+                const stored = { ...message, html: sanitized.html }
+                const result = store.insertMessage(
+                  stored,
+                  stableHash(`${message.messageId}|${message.date}|${message.size}`),
+                  this.deps.clock.now()
+                )
+                if (result.duplicate) {
+                  progress = advanceProgress(progress, { duplicates: 1 })
+                } else {
+                  progress = advanceProgress(
+                    progress,
+                    { messagesImported: 1, bytes: message.size },
+                    item.folderPath
+                  )
+                  for (const attachment of message.attachments) {
+                    if (attachment.size > MAX_ATTACHMENT_BYTES || !attachment.content.length) continue
+                    const hash = createHash('sha256').update(attachment.content).digest('hex')
+                    const blobPath = join(blobDir, hash)
+                    try {
+                      await writeFile(blobPath, attachment.content, { flag: 'wx' })
+                    } catch {
+                      /* content-addressed file already exists */
+                    }
+                    store.addAttachment({
+                      messageUid: message.uid,
+                      folderPath: item.folderPath,
+                      filename: attachment.filename,
+                      mimeType: attachment.mimeType,
+                      size: attachment.size,
+                      blobPath
+                    })
+                  }
+                }
+              }
+            } catch (err) {
+              progress = advanceProgress(progress, { failed: 1 })
+              this.deps.logger.warn('PST item failed', {
+                folder: item.folderPath,
+                reason: err instanceof Error ? err.message : 'unknown'
+              })
+            }
+            store.setMeta(`cursor:${item.folderPath}`, String(itemIndex))
+          }
+          index += page.length
+          this.deps.emit('pst:progress', { archiveId, progress })
+          if (page.length < 50) break
+        }
+        foldersDone += 1
+        progress = { ...progress, foldersDone }
+        this.deps.emit('pst:progress', { archiveId, progress })
+      }
+      store.setMeta('complete', '1')
+      this.deps.emit('pst:done', { archiveId, progress })
+    } catch (err) {
+      this.deps.logger.warn('PST import failed', {
+        archiveId,
+        reason: err instanceof Error ? err.message : 'unknown'
+      })
+      this.deps.emit('pst:error', {
+        archiveId,
+        message: this.describeReaderError(err)
+      })
+    } finally {
+      await reader.close().catch(() => {})
+    }
+  }
+
+  async cancel(archiveId: string): Promise<void> {
+    this.cancelled.add(archiveId)
+  }
+
+  async remove(archiveId: string, confirm: boolean): Promise<void> {
+    if (!confirm) throw new Error('Removing an archive needs confirmation')
+    const reader = this.attached.get(archiveId)
+    if (reader) {
+      await reader.close().catch(() => {})
+      this.attached.delete(archiveId)
+    }
+    const store = this.stores.get(archiveId)
+    if (store) {
+      store.close()
+      this.stores.delete(archiveId)
+    }
+    this.deps.repo.removeArchive(archiveId)
+    try {
+      await unlink(this.deps.createArchivePath(archiveId))
+    } catch {
+      /* may not exist */
+    }
+    for (const suffix of ['-wal', '-shm']) {
+      try {
+        await unlink(`${this.deps.createArchivePath(archiveId)}${suffix}`)
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      await rm(join(this.deps.archivesDir, archiveId), { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+    this.deps.emit('archives:changed', {})
+  }
+
+  private async readerFor(archiveId: string): Promise<PstReader> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'attach') {
+      let reader = this.attached.get(archiveId)
+      if (!reader) {
+        try {
+          reader = await this.deps.createReader(String(row.source_path))
+          await reader.open(String(row.source_path))
+          this.attached.set(archiveId, reader)
+        } catch {
+          throw new Error('Archive unavailable. Locate the PST file or detach this archive.')
+        }
+      }
+      return reader
+    }
+    throw new Error('Imported archives are read from local storage')
+  }
+
+  async archiveFolders(archiveId: string): Promise<PstFolderInfo[]> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'import') return this.store(archiveId).listFolders()
+    const reader = await this.readerFor(archiveId)
+    return reader.folders()
+  }
+
+  async archiveCount(archiveId: string, folderPath: string): Promise<number> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'import') return this.store(archiveId).countMessages(folderPath)
+    const reader = await this.readerFor(archiveId)
+    const folders = await reader.folders()
+    return folders.find((f) => f.path === folderPath)?.messageCount ?? 0
+  }
+
+  async archiveMessages(
+    archiveId: string,
+    folderPath: string,
+    offset: number,
+    limit: number
+  ): Promise<MessageSummary[]> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'import') {
+      return this.store(archiveId).listMessages(folderPath, offset, limit)
+    }
+    const reader = await this.readerFor(archiveId)
+    const items = await reader.listMessages(folderPath, offset, limit * 2)
+    return items
+      .filter((item) => isMailMessageClass(item.messageClass))
+      .slice(0, limit)
+      .map((item) => ({
+        id: item.uid,
+        accountId: 'archive',
+        folderPath: item.folderPath,
+        uid: item.uid,
+        messageId: item.messageId,
+        subject: item.subject,
+        from: item.from,
+        to: item.to,
+        date: item.date,
+        size: item.size,
+        flags: item.flags,
+        snippet: item.snippet,
+        hasAttachments: item.hasAttachments,
+        archiveId
+      }))
+  }
+
+  /** Full-text search across imported archives (attached archives are not indexed). */
+  searchArchives(match: string, limit: number): MessageSummary[] {
+    if (!match) return []
+    const results: MessageSummary[] = []
+    for (const row of this.deps.repo.listArchives()) {
+      if (String(row.mode) !== 'import') continue
+      const archiveId = String(row.id)
+      const hits = this.store(archiveId).search(match, limit)
+      for (const hit of hits) results.push({ ...hit, archiveId })
+      if (results.length >= limit) break
+    }
+    return results.slice(0, limit)
+  }
+
+  async archiveMessage(archiveId: string, uid: number, folderPath?: string): Promise<MessageDetail> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'import') {
+      const stored = this.store(archiveId).getMessage(uid, folderPath)
+      if (!stored) throw new Error('Archived message not found')
+      const sanitized = sanitizeForStorage(stored.html, stored.text, {
+        allowRemoteImages: false,
+        messageRef: `archive|${archiveId}|${uid}`
+      })
+      return {
+        ...stored,
+        html: sanitized.html,
+        archiveId,
+        sanitizerVersion: sanitized.version
+      }
+    }
+    const reader = await this.readerFor(archiveId)
+    const message = await reader.message(uid)
+    const html = message.html ? inlineCidImages(message.html, message.attachments) : message.html
+    const sanitized = sanitizeForStorage(html, message.text, {
+      allowRemoteImages: false,
+      messageRef: `archive|${archiveId}|${uid}`
+    })
+    return {
+      id: message.uid,
+      accountId: 'archive',
+      folderPath: message.folderPath,
+      uid: message.uid,
+      messageId: message.messageId,
+      subject: message.subject,
+      from: message.from,
+      to: message.to,
+      date: message.date,
+      size: message.size,
+      flags: message.flags,
+      snippet: message.snippet,
+      hasAttachments: message.hasAttachments,
+      headers: message.headers,
+      attachments: message.attachments.map((a, i) => ({
+        id: `${message.uid}-${i}`,
+        filename: a.filename,
+        mimeType: a.mimeType,
+        declaredMimeType: a.declaredMimeType,
+        size: a.size,
+        contentId: a.contentId,
+        embeddedMessage: a.embeddedMessage
+      })),
+      archiveId,
+      sanitizerVersion: sanitized.version,
+      html: sanitized.html
+    }
+  }
+
+  async archiveAttachment(
+    archiveId: string,
+    uid: number,
+    attachmentId: string
+  ): Promise<{ filename: string; mimeType: string; content: Uint8Array }> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'import') {
+      const attachment = this.store(archiveId).getAttachmentBlob(uid, attachmentId)
+      if (!attachment) throw new Error('Attachment not found')
+      const content = await readFile(attachment.blobPath)
+      return {
+        filename: attachment.filename,
+        mimeType: attachment.mimeType,
+        content: new Uint8Array(content)
+      }
+    }
+    const reader = await this.readerFor(archiveId)
+    const message = await reader.message(uid)
+    const index = Number(attachmentId.split('-').pop())
+    const attachment = message.attachments[index]
+    if (!attachment) throw new Error('Attachment not found')
+    return {
+      filename: attachment.filename,
+      mimeType: attachment.mimeType,
+      content: attachment.content
+    }
+  }
+
+  async close(): Promise<void> {
+    for (const reader of this.attached.values()) await reader.close().catch(() => {})
+    this.attached.clear()
+    for (const store of this.stores.values()) store.close()
+    this.stores.clear()
+  }
+}

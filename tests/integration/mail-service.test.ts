@@ -1,0 +1,229 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openDatabase } from '@main/db/database'
+import { Repository } from '@main/db/repository'
+import { VaultTokenStore } from '@main/auth/vault'
+import { MailService } from '@main/sync/mail-service'
+import { MockImapServer } from '@main/demo/mock-imap'
+import { MockSmtpServer } from '@main/demo/mock-smtp'
+import { seedMockMailboxes } from '@main/demo/fixtures'
+import { ImapProvider } from '@main/mail/imap-provider'
+import { SmtpClient } from '@main/mail/smtp'
+import { GuardedHttpClient } from '@main/net/http-client'
+import { InlineImageCache } from '@main/images/inline-cache'
+import { mainSanitizer } from '@main/html/sanitizer'
+import type { SettingsStore } from '@main/settings-store'
+import { defaultSettings } from '@shared/settings'
+import { fixedClock, webRandom } from '@shared/runtime'
+import type { Account } from '@shared/types'
+
+const TOKEN = 'demo-token'
+const EMAIL = 'demo@simplemail.test'
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+const events: Array<{ channel: string; payload: unknown }> = []
+
+let db: ReturnType<typeof openDatabase>
+let repo: Repository
+let imap: MockImapServer
+let smtp: MockSmtpServer
+let mail: MailService
+let account: Account
+let imapPort = 0
+let smtpPort = 0
+
+function fakeCrypto() {
+  return {
+    isEncryptionAvailable: () => true,
+    encryptString: (value: string) => Buffer.from(`enc:${value}`, 'utf8'),
+    decryptString: (buffer: Buffer) => buffer.toString('utf8').replace(/^enc:/, '')
+  }
+}
+
+const settings = {
+  get: () => ({ ...defaultSettings, hidePromotions: false, llmEnabled: false }),
+  update: vi.fn(),
+  resetToDefaults: vi.fn()
+} as unknown as SettingsStore
+
+beforeAll(async () => {
+  imap = new MockImapServer({ user: EMAIL, token: TOKEN })
+  await seedMockMailboxes(imap)
+  const imapStarted = await imap.start()
+  imapPort = imapStarted.port
+  smtp = new MockSmtpServer(EMAIL)
+  smtp.setToken(TOKEN)
+  const smtpStarted = await smtp.start()
+  smtpPort = smtpStarted.port
+
+  const dir = mkdtempSync(join(tmpdir(), 'simplemail-mail-'))
+  db = openDatabase(join(dir, 'test.db'))
+  repo = new Repository(db)
+  const vault = new VaultTokenStore({ repository: repo, clock: fixedClock(1000), crypto: fakeCrypto() })
+  const inlineCache = new InlineImageCache()
+
+  mail = new MailService({
+    repo,
+    settings,
+    vault,
+    oauth: null,
+    logger,
+    clock: fixedClock(Date.UTC(2024, 5, 1)),
+    random: webRandom,
+    emit: (channel, payload) => events.push({ channel, payload }),
+    createProvider: () => new ImapProvider({ host: '127.0.0.1', port: imapPort, secure: false }),
+    createSmtp: (_account, auth) =>
+      new SmtpClient({ host: '127.0.0.1', port: smtpPort, secure: false, requireTls: false }, auth),
+    sanitizer: mainSanitizer,
+    http: new GuardedHttpClient(),
+    openExternal: async () => {},
+    inlineCache,
+    demoToken: TOKEN
+  })
+  account = await mail.ensureDemoAccount(EMAIL, TOKEN)
+  const result = await mail.syncAccount(account.id)
+  expect(result.ok).toBe(true)
+})
+
+afterAll(async () => {
+  await mail.shutdown()
+  await imap.stop()
+  await smtp.stop()
+  db.close()
+})
+
+describe('mail sync and reading', () => {
+  it('syncs folders and messages from the mock server', async () => {
+    const folders = await mail.folders(account.id)
+    expect(folders.map((f) => f.path)).toEqual(expect.arrayContaining(['INBOX', 'Sent', 'Junk', 'Trash', 'Archive']))
+    const inbox = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })
+    expect(inbox).toHaveLength(7)
+    expect(inbox.find((m) => m.uid === 1)?.subject).toBe('Welcome to SimpleMail')
+    expect(inbox.find((m) => m.uid === 1)?.flags.seen).toBe(true)
+  })
+
+  it('sanitizes and assesses a hostile message before returning it', async () => {
+    const detail = await mail.getMessage(account.id, 'INBOX', 6)
+    expect(detail.subject).toBe('Your account will be limited')
+    expect(detail.html?.toLowerCase()).not.toContain('<script')
+    expect(detail.html?.toLowerCase()).not.toContain('onerror')
+    expect(detail.html).not.toContain('tracker.evil.test')
+    expect(detail.suspicious?.severity).toBe('high')
+    expect(detail.suspicious?.reasons.map((r) => r.code)).toContain('dmarc_fail')
+    expect(detail.suspicious?.reasons.map((r) => r.code)).toContain('link_mismatch')
+    expect(detail.hasBlockedImages).toBe(true)
+  })
+
+  it('resolves cid images through the app protocol and lists attachments', async () => {
+    const welcome = await mail.getMessage(account.id, 'INBOX', 1)
+    expect(welcome.html).toContain('simplemail-img://cid/')
+    expect(welcome.html).not.toContain('cid:logo')
+    const attachment = await mail.getMessage(account.id, 'INBOX', 7)
+    expect(attachment.attachments).toHaveLength(1)
+    expect(attachment.attachments[0].filename).toBe('report.pdf')
+    const bytes = await mail.getAttachment(account.id, 'INBOX', 7, attachment.attachments[0].id)
+    expect(bytes.filename).toBe('report.pdf')
+    expect(bytes.content.length).toBeGreaterThan(10)
+  })
+
+  it('blocks images until the user allows them for the message', async () => {
+    const blocked = await mail.getMessage(account.id, 'INBOX', 5)
+    expect(blocked.html).not.toContain('simplemail-img://remote/')
+    const allowed = await mail.allowImages(account.id, 'INBOX', 5, 'message')
+    expect(allowed.html).toContain('simplemail-img://remote/')
+  })
+})
+
+describe('actions and moves', () => {
+  it('moves messages and undoes the move with COPYUID', async () => {
+    const result = await mail.moveMessages(account.id, 'INBOX', 'Archive', [2], { confirm: true })
+    expect(result.queued).toBe(false)
+    expect(result.count).toBe(1)
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'Archive' }).some((m) => m.subject === 'Lunch tomorrow?')).toBe(true)
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'INBOX' }).some((m) => m.uid === 2)).toBe(false)
+
+    await mail.undoMove(account.id, result.moveId)
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'INBOX' }).some((m) => m.subject === 'Lunch tomorrow?')).toBe(true)
+  })
+
+  it('requires confirmation for bulk moves and records sender history', async () => {
+    await expect(
+      mail.moveMessages(account.id, 'INBOX', 'Archive', Array.from({ length: 51 }, (_, i) => i + 1))
+    ).rejects.toThrow(/confirmation/)
+    const recent = Date.UTC(2024, 4, 30)
+    repo.recordSenderMove(account.id, 'sender:alice@friend.test', 'Newsletters', recent)
+    repo.recordSenderMove(account.id, 'sender:alice@friend.test', 'Newsletters', recent + 1000)
+    const suggestions = mail.suggest(account.id, 'INBOX', [2])
+    const news = suggestions.find((s) => s.folder === 'Newsletters')
+    expect(news).toBeTruthy()
+    expect(news?.reason).toMatch(/moved 2 messages/)
+  })
+
+  it('marks flags and reports unread counts', async () => {
+    await mail.action(account.id, 'INBOX', [3], 'markUnread')
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'INBOX', unreadOnly: true }).some((m) => m.uid === 3)).toBe(true)
+    await mail.action(account.id, 'INBOX', [3], 'markRead')
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'INBOX', unreadOnly: true }).some((m) => m.uid === 3)).toBe(false)
+  })
+})
+
+describe('classification and subscriptions', () => {
+  it('classifies cached mail locally and conservatively', async () => {
+    await mail.classifyInBackground(account.id)
+    const inbox = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })
+    expect(inbox.find((m) => m.uid === 3)?.category).toBe('transactional')
+    expect(inbox.find((m) => m.uid === 4)?.category).toBe('subscription')
+    expect(inbox.find((m) => m.uid === 5)?.category).toBe('promotion')
+  })
+
+  it('builds a subscriptions view and unsubscribes by email exactly once', async () => {
+    const rows = mail.subscriptions(account.id)
+    const news = rows.find((r) => r.address === 'news@list.test')
+    expect(news).toBeTruthy()
+    expect(news?.hasMailto).toBe(true)
+    const before = smtp.messages.length
+    const result = await mail.unsubscribe(account.id, 'INBOX', 4, 'mailto')
+    expect(result.ok).toBe(true)
+    expect(smtp.messages.length).toBe(before + 1)
+    expect(smtp.messages.at(-1)?.to).toContain('unsub@list.test')
+  })
+
+  it('refuses to unsubscribe from a suspicious message', async () => {
+    await expect(mail.unsubscribe(account.id, 'INBOX', 6, 'browser')).rejects.toThrow(/suspicious/i)
+  })
+})
+
+describe('sending', () => {
+  it('sends exactly one SMTP message and copies it to Sent for the demo provider', async () => {
+    const before = smtp.messages.length
+    const sentFolderBefore = imap.mailboxes.get('Sent')!.messages.length
+    const result = await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'Integration test',
+      text: 'Hello from integration'
+    })
+    expect(result.messageId).toBeTruthy()
+    expect(smtp.messages.length).toBe(before + 1)
+    expect(smtp.messages.at(-1)?.subject).toBe('Integration test')
+    expect(imap.mailboxes.get('Sent')!.messages.length).toBe(sentFolderBefore + 1)
+  })
+
+  it('rejects invalid recipients before touching the network', async () => {
+    const before = smtp.messages.length
+    await expect(
+      mail.sendMessage(account.id, { to: ['not-an-address'], subject: 'x', text: 'y' })
+    ).rejects.toThrow(/valid recipient/i)
+    expect(smtp.messages.length).toBe(before)
+  })
+})
+
+describe('search', () => {
+  it('searches cached mail with the query grammar', () => {
+    expect(mail.search(account.id, 'receipt').some((m) => m.subject.includes('receipt'))).toBe(true)
+    expect(mail.search(account.id, 'from:alice@friend.test').length).toBeGreaterThan(0)
+    expect(mail.search(account.id, 'is:subscription').length).toBeGreaterThan(0)
+    expect(mail.search(account.id, 'has:attachment').length).toBe(1)
+    expect(() => mail.search(account.id, '((((')).not.toThrow()
+  })
+})

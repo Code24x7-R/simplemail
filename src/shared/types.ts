@@ -1,0 +1,389 @@
+/**
+ * Domain types shared by main, renderer and tests.
+ * This module must stay free of electron / fs / window (ARCH-01).
+ */
+
+export type ProviderId = 'google' | 'microsoft' | 'demo'
+
+export type SpecialUse = 'inbox' | 'sent' | 'drafts' | 'trash' | 'archive' | 'junk' | 'none'
+
+export interface MailAddress {
+  name?: string
+  address: string
+}
+
+export interface Account {
+  id: string
+  provider: ProviderId
+  email: string
+  displayName: string
+  createdAt: number
+}
+
+export interface RemoteFolder {
+  path: string
+  name: string
+  delimiter: string
+  specialUse: SpecialUse
+  attributes: string[]
+}
+
+export interface Folder extends RemoteFolder {
+  accountId: string
+  uidValidity?: number
+  uidNext?: number
+  highestModSeq?: number
+  total?: number
+  unread?: number
+}
+
+export interface MessageFlags {
+  seen: boolean
+  flagged: boolean
+  answered: boolean
+  deleted: boolean
+  draft: boolean
+  junk: boolean
+  notJunk: boolean
+}
+
+export type Category = 'personal' | 'transactional' | 'subscription' | 'promotion' | 'notification'
+
+export interface MessageSummary {
+  id: number
+  accountId: string
+  folderPath: string
+  uid: number
+  messageId: string
+  subject: string
+  from: MailAddress[]
+  to: MailAddress[]
+  date: number
+  size: number
+  flags: MessageFlags
+  snippet: string
+  hasAttachments: boolean
+  category?: Category
+  categoryConfidence?: number
+  archiveId?: string
+}
+
+export interface AttachmentMeta {
+  id: string
+  filename: string
+  mimeType: string
+  declaredMimeType?: string
+  size: number
+  contentId?: string
+  embeddedMessage?: boolean
+  warning?: string
+}
+
+export interface MessageDetail extends MessageSummary {
+  html?: string
+  text?: string
+  headers: Record<string, string[]>
+  attachments: AttachmentMeta[]
+  sanitizerVersion: number
+  suspicious?: SenderAssessment
+  hasBlockedImages?: boolean
+}
+
+export interface MailboxState {
+  path: string
+  uidValidity: number
+  uidNext: number
+  highestModSeq?: number
+  exists: number
+}
+
+export interface RemoteHeader {
+  uid: number
+  messageId: string
+  subject: string
+  from: MailAddress[]
+  to: MailAddress[]
+  cc?: MailAddress[]
+  date: number
+  size: number
+  flags: MessageFlags
+  hasAttachments: boolean
+  snippet: string
+  inReplyTo?: string
+  references: string[]
+  headers: Record<string, string[]>
+}
+
+export interface RemoteAttachment {
+  filename: string
+  mimeType: string
+  size: number
+  contentId?: string
+  content: Uint8Array
+  embeddedMessage?: boolean
+  declaredMimeType?: string
+  warning?: string
+}
+
+export interface RemoteMessage extends RemoteHeader {
+  html?: string
+  text?: string
+  attachments: RemoteAttachment[]
+}
+
+export interface Capabilities {
+  move: boolean
+  uidplus: boolean
+  condstore: boolean
+  idle: boolean
+  keywords: boolean
+  authMechanisms: string[]
+}
+
+export interface TokenSet {
+  accessToken: string
+  refreshToken?: string
+  /** epoch millis */
+  expiresAt: number
+  scope?: string
+  tokenType?: string
+  idToken?: string
+}
+
+export interface MailAuth {
+  accountId: string
+  email: string
+  accessToken: string
+}
+
+/** Injected time source so expiry/backoff logic is deterministic (ARCH-04). */
+export interface Clock {
+  now(): number
+}
+
+export const systemClock: Clock = { now: () => Date.now() }
+
+/** Injected randomness for deterministic tests. */
+export interface RandomSource {
+  /** URL-safe random string of the given byte length, base64url encoded. */
+  bytes(length: number): string
+  uuid(): string
+}
+
+export interface TokenStore {
+  load(accountId: string): Promise<TokenSet | null>
+  save(accountId: string, tokens: TokenSet): Promise<void>
+  clear(accountId: string): Promise<void>
+}
+
+export interface MailProvider {
+  connect(auth: MailAuth): Promise<Capabilities>
+  listFolders(): Promise<RemoteFolder[]>
+  mailboxState(path: string): Promise<MailboxState>
+  /** Fetch headers for an inclusive UID range. */
+  fetchHeaders(path: string, fromUid: number, toUid: number): Promise<RemoteHeader[]>
+  fetchMessage(path: string, uid: number): Promise<RemoteMessage>
+  setFlags(path: string, uids: number[], flags: Partial<MessageFlags>): Promise<void>
+  addKeywords(path: string, uids: number[], keywords: string[]): Promise<void>
+  removeKeywords(path: string, uids: number[], keywords: string[]): Promise<void>
+  move(path: string, uids: number[], target: string): Promise<{ copyUidMap?: Array<[number, number]> }>
+  copy(path: string, uids: number[], target: string): Promise<{ copyUidMap?: Array<[number, number]> }>
+  expungeUids(path: string, uids: number[]): Promise<void>
+  append(path: string, raw: Uint8Array, flags?: string[]): Promise<void>
+  idle(path: string, onEvent: () => void): Promise<{ stop(): Promise<void> }>
+  close(): Promise<void>
+}
+
+export interface SmtpSender {
+  send(message: OutgoingMessage): Promise<{ messageId: string }>
+}
+
+export interface OutgoingMessage {
+  accountId: string
+  from: MailAddress
+  to: MailAddress[]
+  cc?: MailAddress[]
+  bcc?: MailAddress[]
+  subject: string
+  text: string
+  html?: string
+  inReplyTo?: string
+  references?: string[]
+  attachments?: Array<{ filename: string; content: Uint8Array; contentType: string }>
+}
+
+export interface LlmClient {
+  summarize(message: LlmMessageInput, signal?: AbortSignal): Promise<string>
+  suggestReply(message: LlmMessageInput, ctx?: string, signal?: AbortSignal): Promise<string>
+  classify(message: LlmMessageInput, signal?: AbortSignal): Promise<Category>
+  draftFromPrompt(prompt: string, signal?: AbortSignal): Promise<string>
+}
+
+export interface LlmMessageInput {
+  subject: string
+  from: string
+  text: string
+  date: number
+}
+
+export interface HtmlSanitizer {
+  /** Sanitizes an HTML string with the policy's allowlists. */
+  sanitize(html: string, config: SanitizerConfig): string
+}
+
+export interface SanitizerConfig {
+  allowedTags: string[]
+  allowedAttributes: Record<string, string[]>
+  forbiddenTags: string[]
+  forbiddenAttributes: string[]
+  allowDataAttributes: boolean
+}
+
+export interface SanitizeMetadata {
+  linkMismatches: Array<{ text: string; href: string }>
+  blockedImages: number
+  rewrittenImages: number
+  blockedLinks: number
+  removedTags: string[]
+}
+
+export interface SanitizeResult {
+  html: string
+  metadata: SanitizeMetadata
+  version: number
+}
+
+export interface HttpClient {
+  request(req: {
+    url: string
+    method?: string
+    headers?: Record<string, string>
+    body?: string
+    timeoutMs?: number
+    maxRedirects?: number
+    maxBytes?: number
+  }): Promise<{ status: number; headers: Record<string, string>; body: string }>
+}
+
+export interface Logger {
+  debug(msg: string, meta?: Record<string, unknown>): void
+  info(msg: string, meta?: Record<string, unknown>): void
+  warn(msg: string, meta?: Record<string, unknown>): void
+  error(msg: string, meta?: Record<string, unknown>): void
+}
+
+export interface SenderAssessment {
+  severity: 'info' | 'warn' | 'high'
+  reasons: Array<{ code: string; severity: 'info' | 'warn' | 'high'; message: string }>
+  dismissed?: boolean
+}
+
+export interface FolderSuggestion {
+  folder: string
+  confidence: number
+  reason: string
+}
+
+export interface MoveHistoryEntry {
+  accountId: string
+  senderKey: string
+  folder: string
+  count: number
+  lastAt: number
+}
+
+export interface ClassificationResult {
+  category: Category
+  confidence: number
+  signals: string[]
+}
+
+export interface UnsubscribeInfo {
+  available: boolean
+  https?: string
+  mailto?: string
+  oneClick: boolean
+  reason?: string
+}
+
+export interface AppSettings {
+  theme: 'light' | 'dark' | 'system'
+  remoteImages: 'block' | 'ask' | 'allow'
+  hidePromotions: boolean
+  updateCheck: boolean
+  updateUrl: string
+  llmEnabled: boolean
+  llmEndpoint: string
+  llmModel: string
+  cacheCapMb: number
+  llmMaxChars: number
+  oauthClientIds: Partial<Record<ProviderId, string>>
+  oauthTenant: string
+  downloadFolder: string
+  unsubFollowUpDays: number
+}
+
+export interface PstItemSummary {
+  uid: number
+  subject: string
+  from: MailAddress[]
+  to: MailAddress[]
+  date: number
+  size: number
+  flags: MessageFlags
+  hasAttachments: boolean
+  snippet: string
+  messageClass: string
+  folderPath: string
+  messageId: string
+}
+
+export interface PstFolderInfo {
+  path: string
+  name: string
+  depth: number
+  messageCount: number
+  mailCount: number
+}
+
+export interface PstScanResult {
+  format: 'ansi' | 'unicode' | 'unknown'
+  folders: PstFolderInfo[]
+  totalMessages: number
+  mailMessages: number
+  skippedClasses: Record<string, number>
+  totalBytes: number
+  estimatedSeconds: number
+}
+
+export interface PstMessage extends PstItemSummary {
+  html?: string
+  text?: string
+  attachments: RemoteAttachment[]
+  headers: Record<string, string[]>
+}
+
+export interface PstReader {
+  open(path: string): Promise<PstScanResult>
+  folders(): Promise<PstFolderInfo[]>
+  listMessages(folderPath: string, offset: number, limit: number): Promise<PstItemSummary[]>
+  message(uid: number): Promise<PstMessage>
+  close(): Promise<void>
+}
+
+export interface ImportCursor {
+  folderPath: string
+  /** last successfully imported source item index (inclusive) */
+  lastIndex: number
+}
+
+export interface ImportProgress {
+  foldersDone: number
+  foldersTotal: number
+  messagesImported: number
+  messagesSkipped: number
+  duplicates: number
+  failed: number
+  bytes: number
+  currentFolder?: string
+}

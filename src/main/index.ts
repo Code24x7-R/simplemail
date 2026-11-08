@@ -1,0 +1,217 @@
+import { app, dialog, protocol, shell, BrowserWindow } from 'electron'
+import { fileURLToPath } from 'node:url'
+import { mkdir } from 'node:fs/promises'
+import { openDatabase } from './db/database'
+import { Repository } from './db/repository'
+import { SettingsStore } from './settings-store'
+import { createLogger } from './logging'
+import { applyProfileOverride, archivesDir, dataDir, dbPath } from './paths'
+import { VaultTokenStore } from './auth/vault'
+import { SecretStore } from './auth/secrets'
+import { OAuthService } from './auth/oauth'
+import { ImapProvider } from './mail/imap-provider'
+import { SmtpClient } from './mail/smtp'
+import { endpointsFor } from './mail/endpoints'
+import { MailService } from './sync/mail-service'
+import { PstService } from './pst/pst-service'
+import { WorkerPstReader } from './pst/worker-client'
+import { GuardedHttpClient } from './net/http-client'
+import { InlineImageCache } from './images/inline-cache'
+import { registerImageProtocol } from './images/protocol'
+import { configureDefaultSession } from './security'
+import { createMainWindow } from './window'
+import { OpenAiCompatibleClient } from './llm/openai-client'
+import { UpdateService } from './updates/update-service'
+import { registerIpc } from './ipc'
+import { DemoRuntime } from './demo/demo-service'
+import { systemClock } from '@shared/types'
+import { webRandom } from '@shared/runtime'
+import { mainSanitizer } from './html/sanitizer'
+import { archiveDbPath } from './paths'
+
+// A single instance keeps the SQLite cache consistent (and avoids two updaters).
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+}
+
+applyProfileOverride()
+app.setAppUserModelId('com.simplemail.desktop')
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'simplemail-img',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
+    }
+  }
+])
+
+let mainWindow: BrowserWindow | null = null
+
+async function bootstrap(): Promise<void> {
+  const logger = createLogger('main')
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  await mkdir(dataDir(), { recursive: true })
+  await mkdir(archivesDir(), { recursive: true })
+
+  const db = openDatabase(dbPath())
+  const repo = new Repository(db)
+  const settings = new SettingsStore(logger)
+  const vault = new VaultTokenStore({ repository: repo, clock: systemClock, logger })
+  const secrets = new SecretStore()
+  const inlineCache = new InlineImageCache()
+  const http = new GuardedHttpClient()
+
+  const demo = process.env.SIMPLEMAIL_DEMO === '1' ? new DemoRuntime() : null
+  if (demo) await demo.start()
+
+  const oauth = new OAuthService({
+    settings,
+    clock: systemClock,
+    random: webRandom,
+    logger,
+    openBrowser: async (url) => {
+      await shell.openExternal(url)
+    }
+  })
+
+  const createProvider = (account: Parameters<typeof endpointsFor>[0]): ImapProvider =>
+    new ImapProvider(endpointsFor(account, demo?.endpoints ?? undefined).imap, logger)
+
+  const mail = new MailService({
+    repo,
+    settings,
+    vault,
+    oauth,
+    logger,
+    clock: systemClock,
+    random: webRandom,
+    emit: (channel, payload) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('simplemail:event', { channel, payload })
+      }
+    },
+    createProvider,
+    createSmtp: (account, auth) =>
+      new SmtpClient(endpointsFor(account, demo?.endpoints ?? undefined).smtp, auth, logger),
+    sanitizer: mainSanitizer,
+    http,
+    openExternal: (url) => shell.openExternal(url),
+    inlineCache,
+    demoToken: demo?.token
+  })
+
+  const pst = new PstService({
+    repo,
+    archivesDir: archivesDir(),
+    clock: systemClock,
+    logger,
+    emit: (channel, payload) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('simplemail:event', { channel, payload })
+      }
+    },
+    createReader: (path) => WorkerPstReader.create(path, logger),
+    createArchivePath: (archiveId) => archiveDbPath(archiveId),
+    pickFile: async () => {
+      const result = await dialog.showOpenDialog({
+        title: 'Import or attach Outlook data file',
+        properties: ['openFile'],
+        filters: [{ name: 'Outlook data files', extensions: ['pst', 'ost'] }]
+      })
+      return result.canceled ? null : (result.filePaths[0] ?? null)
+    },
+    sanitizer: mainSanitizer
+  })
+
+  const llm = new OpenAiCompatibleClient(settings, secrets, systemClock, logger)
+  const updates = new UpdateService(settings, (channel, payload) => {
+    if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('simplemail:event', { channel, payload })
+    }
+  }, logger)
+
+  const security = configureDefaultSession(logger, devUrl)
+  registerImageProtocol(inlineCache, http, logger)
+
+  const isTrustedFrame = (url: string): boolean => {
+    if (url.startsWith('file://')) return true
+    return Boolean(devUrl && url.startsWith(devUrl))
+  }
+
+  const preload = fileURLToPath(new URL('../preload/index.cjs', import.meta.url))
+  mainWindow = createMainWindow({ preload, devUrl, logger })
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    logger.error('renderer process gone', { reason: details.reason })
+  })
+
+  registerIpc({
+    mail,
+    pst,
+    settings,
+    secrets,
+    llm,
+    updates,
+    logger,
+    getWindow: () => mainWindow,
+    getAppInfo: () => ({
+      version: app.getVersion(),
+      edition: app.isPackaged ? 'installed' : 'development',
+      dataDir: dataDir(),
+      vaultAvailable: vault.persistent,
+      demo: Boolean(demo),
+      platform: process.platform,
+      blockedRequests: security.state.blockedRequests.length
+    }),
+    isTrustedFrame,
+    demoAvailable: Boolean(demo)
+  })
+
+  if (demo) {
+    try {
+      const account = await mail.ensureDemoAccount(demo.email, demo.token)
+      await mail.syncAccount(account.id)
+    } catch (err) {
+      logger.error('demo bootstrap failed', { reason: err instanceof Error ? err.message : 'unknown' })
+    }
+  }
+
+  const settingsNow = settings.get()
+  if (settingsNow.updateCheck && settingsNow.updateUrl) {
+    void updates.check()
+  }
+
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+
+  app.on('before-quit', () => {
+    void mail.shutdown()
+    void pst.close()
+    vault.clearMemory()
+  })
+}
+
+app.whenReady().then(bootstrap).catch((err) => {
+  console.error(err)
+  dialog.showErrorBox('SimpleMail could not start', err instanceof Error ? err.message : String(err))
+  app.quit()
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    // On Windows this is a no-op unless the window was closed while the app stayed alive.
+    app.emit('second-instance')
+  }
+})

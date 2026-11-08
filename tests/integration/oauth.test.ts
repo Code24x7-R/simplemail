@@ -1,0 +1,114 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { OAuthService } from '@main/auth/oauth'
+import { MockOAuthServer } from '@main/demo/mock-oauth'
+import { TokenError } from '@shared/oauth/token-manager'
+import { defaultSettings } from '@shared/settings'
+import type { SettingsStore } from '@main/settings-store'
+import { fixedClock } from '@shared/runtime'
+import { webRandom } from '@shared/runtime'
+
+const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+
+function settingsWith(clientId: string): SettingsStore {
+  return {
+    get: () => ({ ...defaultSettings, oauthClientIds: { google: clientId } }),
+    update: vi.fn(),
+    resetToDefaults: vi.fn()
+  } as unknown as SettingsStore
+}
+
+describe('OAuth2 + PKCE against the mock provider', () => {
+  let server: MockOAuthServer
+  let issuer = ''
+
+  beforeAll(async () => {
+    server = new MockOAuthServer({ email: 'demo@simplemail.test', clientId: 'test-client' })
+    const started = await server.start()
+    issuer = started.issuer
+    process.env.SIMPLEMAIL_ISSUER_GOOGLE = issuer
+    process.env.SIMPLEMAIL_CLIENT_GOOGLE = 'test-client'
+    // The mock provider does not mint ID tokens; email+profile exercises the
+    // same code path without requiring JWT verification.
+    process.env.SIMPLEMAIL_SCOPES_GOOGLE = 'email profile'
+  })
+
+  afterAll(async () => {
+    delete process.env.SIMPLEMAIL_ISSUER_GOOGLE
+    delete process.env.SIMPLEMAIL_CLIENT_GOOGLE
+    delete process.env.SIMPLEMAIL_SCOPES_GOOGLE
+    await server.stop()
+  })
+
+  function service(): OAuthService {
+    return new OAuthService({
+      settings: settingsWith('test-client'),
+      clock: fixedClock(1_000_000),
+      random: webRandom,
+      logger,
+      openBrowser: async (url) => {
+        const authorization = await fetch(url, { redirect: 'manual' })
+        expect(authorization.status).toBe(302)
+        const location = authorization.headers.get('location')
+        expect(location).toBeTruthy()
+        const callback = await fetch(location as string, { redirect: 'manual' })
+        expect(callback.status).toBe(200)
+      },
+      timeoutMs: 15_000
+    })
+  }
+
+  it('completes discovery, authorization code exchange and PKCE', async () => {
+    const result = await service().startAuth('google')
+    expect(result.account.email).toBe('demo@simplemail.test')
+    expect(result.account.provider).toBe('google')
+    expect(result.tokens.accessToken).toMatch(/^at-/)
+    expect(result.tokens.refreshToken).toMatch(/^rt-/)
+    expect(result.tokens.expiresAt).toBeGreaterThan(Date.now() + 30 * 60_000)
+    const tokenRequest = server.tokenRequests.at(-1)!
+    expect(tokenRequest.grant_type).toBe('authorization_code')
+    expect(tokenRequest.code_verifier).toBeTruthy()
+    expect(tokenRequest.client_secret).toBeUndefined()
+  })
+
+  it('refreshes tokens and surfaces a revoked refresh token as invalid_grant', async () => {
+    const oauth = service()
+    const auth = await oauth.startAuth('google')
+    const refresh = oauth.createRefreshFn('google')
+    const refreshed = await refresh({ accountId: auth.account.id, refreshToken: auth.tokens.refreshToken! })
+    expect(refreshed.accessToken).not.toBe(auth.tokens.accessToken)
+    expect(refreshed.refreshToken).toBeTruthy()
+
+    server.revokeAllRefreshTokens()
+    await expect(
+      refresh({ accountId: auth.account.id, refreshToken: refreshed.refreshToken! })
+    ).rejects.toBeInstanceOf(TokenError)
+    await expect(
+      refresh({ accountId: auth.account.id, refreshToken: refreshed.refreshToken! })
+    ).rejects.toMatchObject({ kind: 'invalid_grant' })
+  })
+
+  it('revokes a refresh token when the provider supports revocation', async () => {
+    const oauth = service()
+    const auth = await oauth.startAuth('google')
+    const revoked = await oauth.revoke('google', auth.tokens.refreshToken!)
+    expect(revoked).toBe(true)
+    expect(server.revoked).toContain(auth.tokens.refreshToken)
+  })
+
+  it('rejects clients with no configured client id', async () => {
+    const oauth = new OAuthService({
+      settings: settingsWith(''),
+      clock: fixedClock(1),
+      random: webRandom,
+      logger,
+      openBrowser: async () => {}
+    })
+    delete process.env.SIMPLEMAIL_CLIENT_GOOGLE
+    delete process.env.SIMPLEMAIL_SCOPES_GOOGLE
+    await expect(oauth.startAuth('google')).rejects.toThrow(/client ID/i)
+    process.env.SIMPLEMAIL_CLIENT_GOOGLE = 'test-client'
+    // The mock provider does not mint ID tokens; email+profile exercises the
+    // same code path without requiring JWT verification.
+    process.env.SIMPLEMAIL_SCOPES_GOOGLE = 'email profile'
+  })
+})

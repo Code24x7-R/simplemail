@@ -1,0 +1,187 @@
+import { useEffect, useRef, useState } from 'react'
+import type { MessageSummary } from '@shared/types'
+import { useStore } from '../store'
+
+const ROW_HEIGHT = 72
+
+function formatDate(ts: number): string {
+  if (!ts) return ''
+  const date = new Date(ts)
+  const now = new Date()
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  }
+  return date.toLocaleDateString([], { year: '2-digit', month: 'numeric', day: 'numeric' })
+}
+
+const CATEGORY_LABEL: Record<string, string> = {
+  transactional: 'Receipt',
+  subscription: 'List',
+  promotion: 'Promo',
+  notification: 'Alert',
+  personal: ''
+}
+
+function Row({
+  message,
+  selected,
+  onOpen
+}: {
+  message: MessageSummary
+  selected: boolean
+  onOpen: () => void
+}) {
+  const sender = message.from[0]
+  const name = sender?.name || sender?.address || '(unknown sender)'
+  const unread = !message.flags.seen
+  return (
+    <button
+      onClick={onOpen}
+      aria-selected={selected}
+      role="option"
+      className={`absolute left-0 right-0 flex h-[72px] items-start gap-3 border-b px-3 py-2 text-left ${
+        selected
+          ? 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/40'
+          : 'border-slate-100 hover:bg-slate-50 dark:border-slate-800/70 dark:hover:bg-slate-800/40'
+      }`}
+      style={{ top: 0 }}
+    >
+      <span
+        className={`mt-1 h-2 w-2 shrink-0 rounded-full ${unread ? 'bg-blue-600' : 'bg-transparent'}`}
+        aria-label={unread ? 'Unread' : ''}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className={`truncate text-[13px] ${unread ? 'font-semibold' : 'font-normal'}`}>{name}</span>
+          <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">{formatDate(message.date)}</span>
+        </span>
+        <span className={`mt-0.5 block truncate text-[13px] ${unread ? 'font-medium' : 'text-slate-700 dark:text-slate-300'}`}>
+          {message.flags.flagged ? <span className="mr-1 text-amber-500">★</span> : null}
+          {message.hasAttachments ? <span className="mr-1 text-slate-400">📎</span> : null}
+          {message.subject || '(no subject)'}
+        </span>
+        <span className="mt-0.5 flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-slate-500 dark:text-slate-400">
+            {message.snippet}
+          </span>
+          {message.category && CATEGORY_LABEL[message.category] ? (
+            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              {CATEGORY_LABEL[message.category]}
+            </span>
+          ) : null}
+        </span>
+      </span>
+    </button>
+  )
+}
+
+export function MessageList() {
+  const messages = useStore((s) => s.messages)
+  const total = useStore((s) => s.total)
+  const loading = useStore((s) => s.loadingMessages)
+  const selectedUid = useStore((s) => s.selectedUid)
+  const openMessage = useStore((s) => s.openMessage)
+  const target = useStore((s) => s.target)
+  const search = useStore((s) => s.search)
+  const runSearch = useStore((s) => s.runSearch)
+  const clearSearch = useStore((s) => s.clearSearch)
+  const [query, setQuery] = useState(search)
+  const [scrollTop, setScrollTop] = useState(0)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const [viewportHeight, setViewportHeight] = useState(600)
+
+  useEffect(() => {
+    setQuery(search)
+  }, [search])
+
+  useEffect(() => {
+    const element = viewportRef.current
+    if (!element) return
+    const observer = new ResizeObserver(() => setViewportHeight(element.clientHeight))
+    observer.observe(element)
+    setViewportHeight(element.clientHeight)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    viewportRef.current?.scrollTo?.({ top: 0 })
+    setScrollTop(0)
+  }, [target, search])
+
+  const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 5)
+  const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + 10
+  const visible = messages.slice(start, start + visibleCount)
+
+  const title = target?.kind === 'virtual' ? 'Subscriptions' : (target?.name ?? 'Mail')
+
+  return (
+    <section className="flex h-full w-[380px] shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <div className="border-b border-slate-200 px-3 py-2 dark:border-slate-800">
+        <div className="mb-1 flex items-center justify-between">
+          <h2 className="truncate text-sm font-semibold">{title}</h2>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {loading ? 'Loading…' : `${total} messages`}
+          </span>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void runSearch(query)
+          }}
+          className="flex gap-1"
+        >
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search: invoice from:bob has:attachment"
+            aria-label="Search mail"
+            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[12px] placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950"
+          />
+          {search ? (
+            <button
+              type="button"
+              className="rounded px-2 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={() => {
+                setQuery('')
+                void clearSearch()
+              }}
+            >
+              Clear
+            </button>
+          ) : (
+            <button type="submit" className="rounded px-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800">
+              Find
+            </button>
+          )}
+        </form>
+      </div>
+      <div
+        ref={viewportRef}
+        className="relative min-h-0 flex-1 overflow-y-auto"
+        role="listbox"
+        aria-label="Messages"
+        onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
+      >
+        {!loading && messages.length === 0 && (
+          <div className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+            {search ? 'No messages match this search.' : 'This folder is empty.'}
+          </div>
+        )}
+        <div style={{ height: messages.length * ROW_HEIGHT, position: 'relative' }}>
+          {visible.map((message, i) => (
+            <div key={message.id} style={{ position: 'absolute', top: (start + i) * ROW_HEIGHT, left: 0, right: 0 }}>
+              <Row
+                message={message}
+                selected={message.uid === selectedUid}
+                onOpen={() => void openMessage(message.uid)}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}

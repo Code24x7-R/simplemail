@@ -1,0 +1,285 @@
+import { parseListUnsubscribe } from '@shared/mail/headers'
+import { addressesToText } from '@shared/mail/addresses'
+import { useStore } from '../store'
+import { SafeMessageHtml } from './SafeMessageHtml'
+import { invoke, errorMessage } from '../lib/api'
+
+function formatFull(ts: number): string {
+  return ts ? new Date(ts).toLocaleString() : ''
+}
+
+export function ReadingPane({ dark }: { dark: boolean }) {
+  const detail = useStore((s) => s.detail)
+  const loading = useStore((s) => s.loadingDetail)
+  const target = useStore((s) => s.target)
+  const folders = useStore((s) => s.folders)
+  const settings = useStore((s) => s.settings)
+  const action = useStore((s) => s.action)
+  const openCompose = useStore((s) => s.openCompose)
+  const openMove = useStore((s) => s.openMove)
+  const allowImages = useStore((s) => s.allowImages)
+  const runLlm = useStore((s) => s.runLlm)
+  const insertLlmReply = useStore((s) => s.insertLlmReply)
+  const clearLlm = useStore((s) => s.clearLlm)
+  const llmOutput = useStore((s) => s.llmOutput)
+  const llmBusy = useStore((s) => s.llmBusy)
+  const toast = useStore((s) => s.toast)
+  const unsubscribe = useStore((s) => s.unsubscribe)
+
+  if (loading) {
+    return <div className="flex flex-1 items-center justify-center text-sm text-slate-500">Loading message…</div>
+  }
+  if (!detail) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-slate-500 dark:text-slate-400">
+        <div className="text-3xl">✉</div>
+        <p>Select a message to read it.</p>
+        <p className="max-w-sm text-xs">
+          Remote content is blocked by default. Nothing is sent anywhere until you ask for it.
+        </p>
+      </div>
+    )
+  }
+
+  const isArchive = Boolean(detail.archiveId) || target?.kind === 'archive'
+  const info = parseListUnsubscribe(detail.headers)
+  const junk = folders.find((f) => f.specialUse === 'junk')
+  const from = detail.from[0]
+  const senderDomain = from?.address.split('@')[1] ?? ''
+
+  async function reportJunk() {
+    if (!target || target.kind !== 'mail' || !junk) return
+    try {
+      await invoke('mail:move', {
+        accountId: target.accountId,
+        from: detail!.folderPath,
+        to: junk.path,
+        uids: [detail!.uid],
+        confirm: true
+      })
+      toast('success', 'Moved to Junk')
+      await useStore.getState().reloadMessages()
+    } catch (err) {
+      toast('error', errorMessage(err))
+    }
+  }
+
+  async function saveAttachment(attachmentId: string) {
+    if (!target) return
+    try {
+      const result = (await invoke('mail:saveAttachment', {
+        accountId: target.kind === 'mail' ? target.accountId : undefined,
+        archiveId: target.kind === 'archive' ? target.archiveId : undefined,
+        folderPath: detail!.folderPath,
+        uid: detail!.uid,
+        attachmentId
+      })) as { saved: boolean; path?: string }
+      if (result.saved) toast('success', `Saved to ${result.path}`)
+    } catch (err) {
+      toast('error', errorMessage(err))
+    }
+  }
+
+  function confirmUnsubscribe(method: 'oneClick' | 'mailto' | 'browser') {
+    const label =
+      method === 'oneClick'
+        ? `Send a one-click unsubscribe request to ${senderDomain}?`
+        : method === 'mailto'
+          ? `Send an unsubscribe email to ${senderDomain}?`
+          : `Open the unsubscribe page for ${senderDomain} in your browser?`
+    if (!window.confirm(label)) return
+    if (!target || target.kind !== 'mail') return
+    void unsubscribe(
+      {
+        name: from?.name ?? '',
+        address: from?.address ?? '',
+        count: 0,
+        lastDate: detail!.date,
+        unread: 0,
+        unreadShare: 0,
+        approxPerMonth: 0,
+        unsubscribeAvailable: info.available,
+        oneClick: info.oneClick,
+        folderPath: detail!.folderPath,
+        uid: detail!.uid
+      },
+      method
+    )
+  }
+
+  return (
+    <section className="flex min-w-0 flex-1 flex-col bg-white dark:bg-slate-900">
+      <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold">{detail.subject || '(no subject)'}</h2>
+            <p className="mt-0.5 truncate text-[12px] text-slate-600 dark:text-slate-300">
+              {from?.name ? `${from.name} <${from.address}>` : (from?.address ?? 'Unknown sender')}
+            </p>
+            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+              To: {addressesToText(detail.to) || '—'} · {formatFull(detail.date)}
+              {detail.category ? ` · ${detail.category}` : ''}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap justify-end gap-1">
+            <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => openCompose({ mode: 'reply' })}>
+              Reply
+            </button>
+            <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => openCompose({ mode: 'forward' })}>
+              Forward
+            </button>
+            {!isArchive && (
+              <>
+                <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void openMove()}>
+                  Move
+                </button>
+                <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void action('archive')}>
+                  Archive
+                </button>
+                <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void reportJunk()} disabled={!junk}>
+                  Junk
+                </button>
+                <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void action('delete')}>
+                  Delete
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {detail.suspicious && detail.suspicious.severity !== 'info' && detail.suspicious.reasons.length > 0 && (
+          <div
+            className={`mt-2 rounded-md border px-3 py-2 text-[11.5px] ${
+              detail.suspicious.severity === 'high'
+                ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100'
+                : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100'
+            }`}
+            role="alert"
+          >
+            <strong>{detail.suspicious.severity === 'high' ? 'This message looks suspicious.' : 'Check this message carefully.'}</strong>
+            <ul className="mt-1 list-disc pl-4">
+              {detail.suspicious.reasons.map((reason, index) => (
+                <li key={`${reason.code}-${index}`}>{reason.message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {detail.hasBlockedImages && (
+            <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => void allowImages('message')}>
+              Show images for this message
+            </button>
+          )}
+          {detail.hasBlockedImages && from && (
+            <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => void allowImages('sender')}>
+              Always show images from {senderDomain}
+            </button>
+          )}
+          {!isArchive && info.available && detail.suspicious?.severity !== 'high' && (
+            <>
+              {info.oneClick && (
+                <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => confirmUnsubscribe('oneClick')}>
+                  Unsubscribe
+                </button>
+              )}
+              {!info.oneClick && info.https && (
+                <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => confirmUnsubscribe('browser')}>
+                  Unsubscribe in browser
+                </button>
+              )}
+              {info.mailto && (
+                <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => confirmUnsubscribe('mailto')}>
+                  Unsubscribe by email
+                </button>
+              )}
+            </>
+          )}
+          {isArchive && (
+            <span className="rounded bg-slate-100 px-2 py-1 text-[10.5px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              Read-only archive · server actions disabled
+            </span>
+          )}
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 dark:border-slate-800">
+          <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Assistant</span>
+          <button
+            className="rounded border px-2 py-0.5 text-[11px] hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
+            disabled={llmBusy || !settings.llmEnabled}
+            title={settings.llmEnabled ? 'Send this message’s text to your configured endpoint' : 'Enable the assistant in Settings first'}
+            onClick={() => void runLlm('summarize')}
+          >
+            Summarize
+          </button>
+          <button
+            className="rounded border px-2 py-0.5 text-[11px] hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
+            disabled={llmBusy || !settings.llmEnabled}
+            onClick={() => void runLlm('suggestReply')}
+          >
+            Suggest reply
+          </button>
+          <button
+            className="rounded border px-2 py-0.5 text-[11px] hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
+            disabled={llmBusy || !settings.llmEnabled}
+            onClick={() => void runLlm('classify')}
+          >
+            Classify
+          </button>
+          {!settings.llmEnabled && (
+            <span className="text-[10.5px] text-slate-500 dark:text-slate-400">Off by default</span>
+          )}
+        </div>
+      </div>
+
+      {llmOutput && (
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="mb-1 flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Assistant draft (review before use)</span>
+            <div className="flex gap-1">
+              <button className="rounded px-2 py-0.5 text-[11px] hover:bg-slate-200 dark:hover:bg-slate-800" onClick={insertLlmReply}>
+                Insert
+              </button>
+              <button className="rounded px-2 py-0.5 text-[11px] hover:bg-slate-200 dark:hover:bg-slate-800" onClick={clearLlm}>
+                Close
+              </button>
+            </div>
+          </div>
+          <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-sans text-[12px] leading-relaxed">{llmOutput}</pre>
+        </div>
+      )}
+
+      {detail.attachments.length > 0 && (
+        <div className="border-b border-slate-200 px-4 py-2 dark:border-slate-800">
+          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            {detail.attachments.length} attachment{detail.attachments.length === 1 ? '' : 's'}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {detail.attachments.map((attachment) => (
+              <div key={attachment.id} className="flex items-center gap-2 rounded border border-slate-200 px-2 py-1 text-[11.5px] dark:border-slate-700">
+                <span className="max-w-[220px] truncate" title={attachment.filename}>
+                  {attachment.filename}
+                </span>
+                <span className="text-[10px] text-slate-500">{Math.max(1, Math.round(attachment.size / 1024))} KB</span>
+                {attachment.warning && <span className="text-[10px] text-amber-700 dark:text-amber-400" title={attachment.warning}>⚠</span>}
+                <button className="rounded px-1.5 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => void saveAttachment(attachment.id)}>
+                  Save
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 bg-white dark:bg-slate-900">
+        {detail.html ? (
+          <SafeMessageHtml html={detail.html} dark={dark} />
+        ) : (
+          <pre className="h-full overflow-auto whitespace-pre-wrap p-4 text-[13px] leading-relaxed">
+            {detail.text ?? detail.snippet}
+          </pre>
+        )}
+      </div>
+    </section>
+  )
+}

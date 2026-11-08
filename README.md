@@ -1,0 +1,78 @@
+# SimpleMail
+
+A calm, local-first Windows desktop email client for Google and Microsoft accounts.
+Built with Electron, React, TypeScript and SQLite. Mail is read over IMAP, sent over SMTP,
+and rendered in a hardened, script-free viewer.
+
+The full product/build specification is in [`docs/SimpleMail-build-spec.md`](docs/SimpleMail-build-spec.md).
+Decisions and known limitations are recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md).
+Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
+
+## What works
+
+- Google / Microsoft OAuth2 (PKCE, loopback redirect) with encrypted token storage (`safeStorage`/DPAPI).
+- IMAP sync (UIDVALIDITY, UIDNEXT, CONDSTORE-aware planning), folder special-use mapping, IDLE refresh.
+- Reading pane with a sandboxed, CSP-locked iframe, blocked remote images, suspicious-sender checks.
+- Local FTS5 search with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:subscription`,
+  `is:promo`, `before:`, `after:`, `in:archive`, `list:`.
+- Compose / reply / forward, attachments, local draft autosave, SMTP OAuth2 sending.
+- Smart move picker with local suggestions and reasons, undoable moves.
+- Local classification (receipts, lists, promotions, alerts), subscriptions view, unsubscribe.
+- Read-only Outlook PST attach and import (own `archive.db`, resumable, cancellable, deduplicated).
+- Optional OpenAI-compatible assistant (summarize, suggest reply, classify, draft), off by default.
+
+## Quick start (development)
+
+```powershell
+npm ci
+npm run dev
+```
+
+The app ships with **no OAuth client IDs**. Configure them in Settings → Accounts
+(see [`docs/provider-setup.md`](docs/provider-setup.md)). To exercise the whole UI without
+credentials, launch demo mode:
+
+```powershell
+$env:SIMPLEMAIL_DEMO='1'; npm run dev
+```
+
+Demo mode starts local mock IMAP/SMTP servers in-process with seeded fixtures. It never
+contacts the network.
+
+## Scripts
+
+| Script | Purpose |
+|---|---|
+| `npm run dev` | Electron + Vite dev server |
+| `npm run build` | Build main, preload and renderer into `out/` |
+| `npm run verify` | lint → typecheck → unit+coverage → integration → build → E2E |
+| `npm run test:unit` | Vitest unit and component tests |
+| `npm run test:coverage` | Unit tests with coverage gates |
+| `npm run test:integration` | Protocol-level integration tests (mock IMAP/SMTP/OAuth/LLM) |
+| `npm run test:e2e` | Playwright Electron journeys (demo account) |
+| `npm run perf` | Measured performance fixtures |
+| `npm run package` | NSIS installer into `release/` |
+
+## Test profile
+
+Every test run uses an isolated profile via `SIMPLEMAIL_PROFILE`. The E2E suite and demo mode
+use only generated fixtures — never real accounts, real mail, real PST files, or real LLM calls.
+
+## Security posture
+
+- `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, narrow contextBridge API.
+- Every IPC payload is zod-validated and the sender frame must be the app origin.
+- Message HTML goes through one pipeline (`cheerio` allowlists → DOMPurify) and is injected into
+  a sandboxed iframe (`sandbox="allow-popups"`, no scripts, no same-origin) with a strict CSP.
+- Remote images are blocked by default and fetched only through `simplemail-img:` with the
+  SSRF guard (HTTPS, public addresses only, no cookies/referrer, size and time limits).
+- Tokens use Windows DPAPI via Electron `safeStorage`; if unavailable, tokens stay in memory.
+- The message cache and imported archives are **not encrypted at rest** — disclosed in the UI.
+
+## Known gaps
+
+See `docs/EVIDENCE.md` for every requirement ID. Notable *Should*-level or partial items:
+rich-text compose, server-side draft sync, threading, PST detach/index/upload, confirmed sender
+rules, unsubscribe follow-up, mailto: handler registration, Electron fuses, and a local updater
+end-to-end test. Real-provider, real-PST, and CI-runner behavior is marked
+`unverified-environment`.

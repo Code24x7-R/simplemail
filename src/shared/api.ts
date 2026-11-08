@@ -1,0 +1,42 @@
+import type { IpcChannel, IpcRequestMap } from './ipc-schema'
+
+export type EventChannel =
+  | 'mail:updated'
+  | 'mail:sync-progress'
+  | 'mail:queued'
+  | 'mail:outbox-error'
+  | 'mail:classification-progress'
+  | 'auth:needs-reauth'
+  | 'auth:vault-unavailable'
+  | 'accounts:changed'
+  | 'archives:changed'
+  | 'pst:progress'
+  | 'pst:done'
+  | 'pst:error'
+  | 'pst:cancelled'
+  | 'llm:chunk'
+  | 'update:status'
+
+export interface SimpleMailApi {
+  invoke<K extends IpcChannel>(channel: K, payload: IpcRequestMap[K]): Promise<unknown>
+  on(channel: EventChannel, listener: (payload: unknown) => void): () => void
+  platform: string
+}
+
+export const EVENT_CHANNELS: EventChannel[] = [
+  'mail:updated',
+  'mail:sync-progress',
+  'mail:queued',
+  'mail:outbox-error',
+  'mail:classification-progress',
+  'auth:needs-reauth',
+  'auth:vault-unavailable',
+  'accounts:changed',
+  'archives:changed',
+  'pst:progress',
+  'pst:done',
+  'pst:error',
+  'pst:cancelled',
+  'llm:chunk',
+  'update:status'
+]

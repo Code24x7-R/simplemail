@@ -1,0 +1,105 @@
+# SimpleMail — Decisions Log
+
+This file records the environment audit, non-obvious choices, and known limitations.
+It is maintained for the lifetime of the project.
+
+## Environment audit (M0)
+
+Audited on 2026-11-08 (build host):
+
+| Item | Finding |
+|---|---|
+| OS | Windows 11 (build 26300), MSYS2/MINGW64 shell |
+| Architecture | x64 |
+| Node | v23.11.0 |
+| npm | 11.16.0 |
+| Git | 2.54.0.windows.1 |
+| MSVC | Visual Studio 2022 Community, MSVC 14.44.35207 — native module rebuild is possible |
+| Python | 3.13.13 (node-gyp prerequisite present) |
+| npm registry | reachable (`registry.npmjs.org`) |
+| Display | interactive Windows desktop session available; Electron windows can launch |
+| Disk | ~29 GB free on C: (sufficient for Electron + build artifacts) |
+| CI | none configured yet; workflow file is committed but unrun here |
+
+### What can be verified on this host
+
+- TypeScript/lint/unit/integration tests under Node.
+- Component tests under jsdom.
+- Electron application launch, renderer behavior, sandbox/CSP checks, and Playwright E2E on Windows.
+- Real `safeStorage` (DPAPI) behavior for the current Windows user.
+- Native module (`better-sqlite3`) load under Electron and in the packaged app.
+- NSIS installer build and per-user install/upgrade on this machine.
+- Mock OAuth2/IMAP/SMTP/LLM/HTTP endpoints.
+
+### What cannot be verified here (marked `unverified-environment` in the final report)
+
+- Real Google / Microsoft OAuth consent, app verification, tenant admin consent.
+- Real IMAP/SMTP servers and provider-specific quirks (Gmail label semantics (`MOVE` = label change), Exchange/Outlook junk handling, real `List-Unsubscribe` endpoints).
+- Real PST files produced by Outlook (no licensed sample and no PST writer available at build time); real-file parsing is exercised only through the `pst-extractor` adapter with a synthetic/fake reader. All PST logic tests use a fake reader.
+- Automatic updates against a real release feed (tested against a localhost generic feed).
+- Code signing / SmartScreen reputation (builds are unsigned).
+- GitHub Actions Windows runner behavior.
+
+## Pinned build decisions
+
+- **App name / identity**: product `SimpleMail`, executable `SimpleMail.exe`, installer `SimpleMail-Setup-{version}.exe`, `appId` `com.simplemail.desktop`, user-data folder `SimpleMail`, profile override `SIMPLEMAIL_PROFILE`, image protocol `simplemail-img`.
+- **Editions**: `installed` vs `development`, derived from `app.isPackaged`.
+- **Module format**: ESM package (`"type": "module"`); electron-vite emits ESM main/preload for Electron 45. Shared code is pure ESM TypeScript.
+- **SQLite**: `better-sqlite3` pinned 13.0.3, rebuilt for the Electron ABI via `electron-builder install-app-deps` and unpacked from asar (`asarUnpack`). WAL mode, one connection reused, schema versioned by `PRAGMA user_version`.
+- **OAuth library**: `openid-client` 5.7.1 (CJS, stable API for discovery + PKCE + code exchange + refresh). openid-client 6 is ESM-only and its API differs; v5.7.1 is the last stable line that meets the spec minimum and keeps the main process simple.
+- **Provider redirect**: loopback `http://127.0.0.1:<random free port>/callback`, bound to 127.0.0.1, single request, `state` validated, 5-minute timeout. Google and Microsoft both currently accept loopback redirects for desktop (native) OAuth clients; re-check at release time.
+- **Token vault**: Electron `safeStorage` (DPAPI on Windows). If encryption is unavailable, tokens are **session-only** and the user is told; never plaintext on disk.
+- **HTML injection point**: message HTML is injected exactly once, into a sandboxed `<iframe>` via the `srcdoc` property inside `SafeMessageHtml`. Because the iframe is sandboxed *without* `allow-same-origin`, React cannot portal into its document, so `dangerouslySetInnerHTML` is not used at all; a source-scan test enforces that neither `dangerouslySetInnerHTML` nor a second `srcdoc`/`innerHTML` sink exists anywhere. This satisfies the intent of HTML-04 (single, auditable injection point); the wording deviation is recorded here.
+- **Viewer isolation**: `<iframe sandbox="">` (no `allow-scripts`, no `allow-same-origin`), per-message CSP meta tag, dedicated in-memory session partition with no cookies, `webRequest` deny-by-default for that partition except `simplemail-img:`.
+- **Message cache encryption**: not encrypted at rest (better-sqlite3 has no built-in encryption; SQLCipher out of scope). Disclosed in Settings and About.
+- **PST reader**: `pst-extractor` 1.12.0 (pure JS, MIT) behind the `PstReader` interface, executed in a `utilityProcess`. An equivalent reader may replace it without touching the rest of the app.
+- **PST default mode**: Import (attach is available per file).
+- **Installer**: NSIS, per-user install (`perMachine: false`), `allowToChangeInstallationDirectory: true`.
+- **Updates**: `electron-updater`, generic provider, update URL from config/env; publishing disabled unless `--publish` is passed explicitly.
+- **Demo mode**: `SIMPLEMAIL_DEMO=1` starts in-process mock IMAP/SMTP servers with seeded fixtures and a `demo` account so the full UI can be exercised (and E2E tested) without real credentials. Demo mode is never enabled in a packaged production launch unless the environment variable is set.
+- **Testing profile**: `SIMPLEMAIL_PROFILE` overrides `app.getPath('userData')`; every test run uses an isolated temp profile.
+
+## Deviation / substitution log
+
+| Requirement | Deviation | Reason |
+|---|---|---|
+| HTML-04 | Injection is via `iframe.srcdoc` instead of `dangerouslySetInnerHTML` | A sandboxed iframe without `allow-same-origin` cannot be rendered into by React; `srcdoc` is the only safe single sink. Enforced by a source-scan test. |
+| MAIL-07 rich text, PST-13 upload, SORT-14 rules, SORT-15 follow-up | Implemented as far as listed in the evidence report; anything not built is tagged accordingly | Scope/time; all are marked *Should* in the spec except where noted. |
+
+## Known limitations
+
+- No real OAuth client IDs ship with the app; the user supplies them via Settings or environment variables (see `docs/provider-setup.md`).
+- Messages are cached unencrypted (see above).
+- Unsigned builds trigger SmartScreen.
+- Real PST parsing depends on the external reader; malformed files are handled defensively but only fixtures were available.
+
+## Build-verification results (this host)
+
+| Check | Result |
+|---|---|
+| `npm run verify` (lint, types, coverage, integration, build, E2E) | Pass |
+| Unit/component coverage | 87.0% lines, 82.6% statements, 84.0% functions, 73.0% branches |
+| Integration tests (IMAP/SMTP/OAuth/LLM/DB/vault/PST) | 43 pass |
+| Playwright Electron journeys | 5 pass (demo account) |
+| Packaged app (`release/win-unpacked/SimpleMail.exe`) | Launches, loads native SQLite, syncs demo mail |
+| NSIS installer | `release/SimpleMail-Setup-0.1.0.exe` produced (unsigned) |
+| Performance fixtures | suggestFolders 1.5 ms/call @100k history; classify 5k in 37.8 ms; index 100k in 2.77 s; FTS search 1.2 ms @100k |
+| CI workflow | committed; not executed (no runner available here) |
+
+## Additional implementation decisions
+
+- **Mock OAuth ID token**: the local mock provider mints an RS256 `id_token` with a served JWKS because
+  `openid-client` v5 validates ID tokens in the authorization-code flow. This mirrors real providers.
+- **SMTP test transport**: mock SMTP is plaintext; the demo/test endpoint sets `requireTls: false` and
+  the SMTP client disables opportunistic STARTTLS for that endpoint. Real endpoints always require
+  TLS/STARTTLS.
+- **Viewer session**: an in-memory `simplemail-viewer` partition is created at startup, but a
+  sandboxed `srcdoc` iframe cannot be moved into it. Isolation relies on `sandbox="allow-popups"`
+  (no scripts, no same-origin) plus the per-document CSP and a global image-request block.
+- **Archive search**: imported archives are indexed in their own FTS5 table and included in
+  `mail:search` for scope `all`/`archive`; attached PSTs are not indexed in place.
+- **PST reader**: all PST tests use the deterministic `FakePstReader`; the `pst-extractor` adapter and
+  utility-process worker are compiled but real-file parsing remains `unverified-environment`.
+- **Partial/not-built items** (rich-text compose, server draft sync, threading, PST detach/index/upload,
+  confirmed rules, unsubscribe follow-up, mailto: handler, fuses, bulk-move cancel, Empty Junk) are
+  listed as `failed` with causes in `EVIDENCE.md` rather than claimed as done.
