@@ -146,7 +146,10 @@ async function bootstrap(): Promise<void> {
   }
 
   const preload = fileURLToPath(new URL('../preload/index.cjs', import.meta.url))
-  mainWindow = createMainWindow({ preload, devUrl, logger })
+  const devIcon = app.isPackaged
+    ? undefined
+    : fileURLToPath(new URL('../../public/android-chrome-512x512.png', import.meta.url))
+  mainWindow = createMainWindow({ preload, devUrl, logger, icon: devIcon })
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     logger.error('renderer process gone', { reason: details.reason })
   })

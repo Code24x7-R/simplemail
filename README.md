@@ -53,6 +53,7 @@ contacts the network.
 | `npm run perf` | Measured performance fixtures |
 | `npm run check:package` | Assert every runtime dependency is inside the built asar |
 | `npm run package` | NSIS installer into `release/` |
+| `npm run electron:build` | Alias for `package`; uses `build/icon.ico` |
 
 ## Test profile
 

@@ -37,7 +37,7 @@ async function confirmAndOpen(url: string, parent: BrowserWindow): Promise<void>
  * Main window (SEC-01/03, UX-06). External links are denied inside Electron
  * and only opened through the OS browser after a host confirmation.
  */
-export function createMainWindow(options: { preload: string; devUrl?: string; logger: Logger }): BrowserWindow {
+export function createMainWindow(options: { preload: string; devUrl?: string; logger: Logger; icon?: string }): BrowserWindow {
   const state = loadWindowState()
   const window = new BrowserWindow({
     width: state.width,
@@ -49,6 +49,7 @@ export function createMainWindow(options: { preload: string; devUrl?: string; lo
     show: false,
     backgroundColor: '#f6f7f8',
     title: 'SimpleMail',
+    icon: options.icon,
     webPreferences: {
       preload: options.preload,
       contextIsolation: true,

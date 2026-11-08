@@ -30,6 +30,7 @@ export default defineConfig({
     }
   },
   renderer: {
+    publicDir: resolve('public'),
     plugins: [react(), tailwindcss()],
     resolve: { alias: { ...sharedAlias, '@renderer': resolve('src/renderer/src') } }
   }
