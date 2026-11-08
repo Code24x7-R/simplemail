@@ -70,8 +70,11 @@ export const ipcRequest = {
   }),
   'mail:search': z.object({
     accountId: id.optional(),
+    archiveId: id.optional(),
     query: z.string().max(1000),
-    scope: z.enum(['all', 'account', 'archive']).default('all'),
+    scope: z
+      .enum(['this-account', 'this-archive', 'all-archives', 'everything'])
+      .default('everything'),
     limit: z.number().int().min(1).max(500).default(100)
   }),
   'mail:attachment': z.object({

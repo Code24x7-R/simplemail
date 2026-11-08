@@ -285,3 +285,23 @@ native confirm. Added a direct flow from the sidebar archive group:
   deletes the archive DB + blobs for imports, collapses/expands to the next archive, and returns
   the reading pane to mail if the removed archive was open.
 - The Import dialog’s archive list uses the same modal instead of `window.confirm`.
+
+## Feature: search scope selector (this account / this archive / all archives / everything)
+
+Search previously ran against the current account (or all accounts when no account was
+selected) **and** every imported archive at once. There was no way to say “search only this
+archive”.
+
+- New `SearchScope`: `this-account`, `this-archive`, `all-archives`, `everything`.
+- The message list shows a **Search in** selector under the search box:
+  - inside an imported archive: **This archive** (default), All archives, Everything;
+  - inside an attached/linked PST: This archive is disabled (“linked, not indexed”), default
+    Everything;
+  - inside a mail folder: This account (default), All archives, Everything.
+- Changing scope re-runs the active query; the header shows `N results · <scope>`.
+- IPC `mail:search` now takes `scope` + optional `archiveId`: `this-account` searches only that
+  account’s cache, `this-archive` only that archive’s FTS index, `all-archives` every imported
+  archive, `everything` every cached account plus every imported archive.
+- `PstService.searchArchive()` scopes to one archive; `searchArchives()` builds on it.
+- Results keep their real `archiveId`, so opening a result from “All archives”/“Everything”
+  still resolves the correct archive.

@@ -59,7 +59,7 @@ Commands used:
 | MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo only (Gmail/Microsoft auto-save recorded). |
 | MAIL-07 | failed | Plain-text compose/reply/forward + local draft autosave work (component test); rich text and server-side draft sync are not built (Should). |
 | MAIL-08 | automated-pass | Attachment list/save via dialog, magic-byte sniffing and mismatch/executable warnings tested. |
-| MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries, `in:archive`, `is:subscription`, `is:promo` tested; archive search wired through IPC. |
+| MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries and tokens tested; scope selector: This account / This archive / All archives / Everything, with per-archive FTS and results that open correctly. |
 | MAIL-10 | failed | Threading is not built (Should). |
 
 ## Safe HTML rendering
@@ -166,7 +166,7 @@ search/100k         : 1.2 ms (100 hits)
 | PST-08 | automated-pass | PST HTML goes through the same sanitizer; XSS fixtures sanitized in import tests. |
 | PST-09 | manual-pass | Separate `archive.db` + content-addressed blobs, non-disposable, survives clear-cache test; message summaries carry the archive row ID (multi-archive verified); explicit remove/detach flow with consequence dialog from the archive group (E2E on a profile copy deletes only local storage). No archive schema migration/backup path exists yet. |
 | PST-10 | automated-pass | Background import, progress (messages + folders), cancel + resume without duplicates, dedupe, per-item failures, saved cursor. Measured on a real 5,772-message PST: 4 m 48 s, 5,755 imported + 17 duplicates, 0 failed; first progress at 11 s and cancel verified on the final build. |
-| PST-11 | failed | Archives group appears immediately after import (`archives:changed` + auto-expand), message opening and archive search work for multiple archives, read-only server actions; local mark-read/star for imported archives is not implemented. |
+| PST-11 | failed | Archives group appears immediately after import (`archives:changed` + auto-expand), message opening works, per-archive search scope verified on a real archive, read-only server actions; local mark-read/star for imported archives is not implemented. |
 | PST-12 | automated-pass | Locked/encrypted/corrupt/OST errors are actionable; inconsistent-index (`findBtreeItem`) errors map to ScanPST guidance and partial traversal keeps readable folders/items. Outlook search/config folders are skipped without false damage warnings. Unit + integration tests and a real-file read-only scan. Out-of-disk/missing-mid-import remain `unverified-environment`. |
 | PST-13 | failed | Upload to IMAP not built (Should). |
 

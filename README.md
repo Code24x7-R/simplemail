@@ -14,7 +14,8 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - IMAP sync (UIDVALIDITY, UIDNEXT, CONDSTORE-aware planning), folder special-use mapping, IDLE refresh.
 - Reading pane with a sandboxed, CSP-locked iframe, blocked remote images, suspicious-sender checks.
 - Local FTS5 search with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:subscription`,
-  `is:promo`, `before:`, `after:`, `in:archive`, `list:`.
+  `is:promo`, `before:`, `after:`, `in:archive`, `list:`; scope selector for this account,
+  this archive, all archives, or everything.
 - Compose / reply / forward, attachments, local draft autosave, SMTP OAuth2 sending.
 - Smart move picker with local suggestions and reasons, undoable moves.
 - Local classification (receipts, lists, promotions, alerts), subscriptions view, unsubscribe.

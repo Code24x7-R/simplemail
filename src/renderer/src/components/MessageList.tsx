@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MessageSummary } from '@shared/types'
-import { useStore } from '../store'
+import { useStore, type SearchScope } from '../store'
 
 const ROW_HEIGHT = 72
 
@@ -86,6 +86,9 @@ export function MessageList() {
   const openMessage = useStore((s) => s.openMessage)
   const target = useStore((s) => s.target)
   const search = useStore((s) => s.search)
+  const searchScope = useStore((s) => s.searchScope)
+  const setSearchScope = useStore((s) => s.setSearchScope)
+  const archives = useStore((s) => s.archives)
   const runSearch = useStore((s) => s.runSearch)
   const clearSearch = useStore((s) => s.clearSearch)
   const [query, setQuery] = useState(search)
@@ -116,6 +119,17 @@ export function MessageList() {
   const visible = messages.slice(start, start + visibleCount)
 
   const title = target?.kind === 'virtual' ? 'Subscriptions' : (target?.name ?? 'Mail')
+  const inArchive = target?.kind === 'archive'
+  const currentArchive = inArchive ? archives.find((a) => a.id === target.archiveId) : undefined
+  const archiveLinked = currentArchive?.mode === 'attach'
+  const scopeLabel =
+    searchScope === 'this-account'
+      ? 'this account'
+      : searchScope === 'this-archive'
+        ? 'this archive'
+        : searchScope === 'all-archives'
+          ? 'all archives'
+          : 'everything'
 
   return (
     <section className="flex h-full w-[380px] shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -123,7 +137,9 @@ export function MessageList() {
         <div className="mb-1 flex items-center justify-between">
           <h2 className="truncate text-sm font-semibold">{title}</h2>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            {loading ? 'Loading…' : `${total} messages`}
+            {loading
+              ? 'Loading…'
+              : `${total} ${search ? 'results' : 'messages'}${search ? ` · ${scopeLabel}` : ''}`}
           </span>
         </div>
         <form
@@ -136,7 +152,7 @@ export function MessageList() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search: invoice from:bob has:attachment"
+            placeholder={`Search ${scopeLabel}: invoice from:bob`}
             aria-label="Search mail"
             className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[12px] placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950"
           />
@@ -157,6 +173,26 @@ export function MessageList() {
             </button>
           )}
         </form>
+        <div className="mt-1 flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+          <label htmlFor="search-scope">Search in</label>
+          <select
+            id="search-scope"
+            aria-label="Search scope"
+            value={searchScope}
+            onChange={(event) => void setSearchScope(event.target.value as SearchScope)}
+            className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[10.5px] dark:border-slate-700 dark:bg-slate-950"
+          >
+            {inArchive ? (
+              <option value="this-archive" disabled={archiveLinked}>
+                {archiveLinked ? 'This archive (linked, not indexed)' : 'This archive'}
+              </option>
+            ) : (
+              <option value="this-account">This account</option>
+            )}
+            <option value="all-archives">All archives</option>
+            <option value="everything">Everything</option>
+          </select>
+        </div>
       </div>
       <div
         ref={viewportRef}

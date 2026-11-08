@@ -194,10 +194,21 @@ export function registerIpc(deps: IpcDeps): void {
         const params = data as IpcRequestMap['mail:search']
         const query = parseSearchQuery(params.query)
         const match = hasTextFilter(query) ? toFtsMatch(query) : ''
-        const serverMessages =
-          params.scope === 'archive' ? [] : deps.mail.search(params.accountId, params.query, params.limit)
-        const archiveMessages =
-          params.scope === 'account' || !match ? [] : deps.pst.searchArchives(match, params.limit)
+        const serverMessages: ReturnType<MailService['search']> = []
+        if (params.scope === 'this-account') {
+          if (!params.accountId) throw new Error('Choose an account before searching it')
+          serverMessages.push(...deps.mail.search(params.accountId, params.query, params.limit))
+        } else if (params.scope === 'everything') {
+          // "Everything" searches every cached account plus imported archives.
+          serverMessages.push(...deps.mail.search(undefined, params.query, params.limit))
+        }
+        let archiveMessages: ReturnType<MailService['search']> = []
+        if (params.scope === 'this-archive') {
+          if (!params.archiveId) throw new Error('Choose an archive before searching it')
+          archiveMessages = deps.pst.searchArchive(params.archiveId, match, params.limit)
+        } else if (params.scope === 'all-archives' || params.scope === 'everything') {
+          archiveMessages = deps.pst.searchArchives(match, params.limit)
+        }
         const messages = [...archiveMessages, ...serverMessages]
           .sort((a, b) => b.date - a.date)
           .slice(0, params.limit)

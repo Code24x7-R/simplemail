@@ -121,6 +121,83 @@ describe('archive import completion', () => {
   })
 })
 
+describe('archive search scope', () => {
+  const imported = {
+    id: 'arc-1',
+    name: 'archive.pst',
+    sourcePath: 'C:/mail/archive.pst',
+    mode: 'import' as const,
+    pstFormat: 'unicode',
+    totalMessages: 20,
+    mailMessages: 18,
+    skipped: {},
+    createdAt: 1,
+    complete: true,
+    available: true
+  }
+
+  it('defaults to "this archive" and searches only that archive', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    useStore.setState({
+      archives: [imported],
+      target: { kind: 'archive', archiveId: 'arc-1', folderPath: 'Inbox', name: 'Inbox' },
+      searchScope: 'this-archive'
+    })
+    render(<MessageList />)
+    const scope = screen.getByLabelText('Search scope') as HTMLSelectElement
+    expect(scope.value).toBe('this-archive')
+    expect(screen.getByLabelText('Search mail')).toHaveAttribute(
+      'placeholder',
+      'Search this archive: invoice from:bob'
+    )
+
+    fireEvent.change(screen.getByLabelText('Search mail'), { target: { value: 'legacy' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+    await new Promise((r) => setTimeout(r, 30))
+    let call = invoke.mock.calls.filter((c) => c[0] === 'mail:search').at(-1)
+    expect(call?.[1]).toMatchObject({ scope: 'this-archive', archiveId: 'arc-1', query: 'legacy' })
+    expect(call?.[1].accountId).toBeUndefined()
+
+    fireEvent.change(scope, { target: { value: 'all-archives' } })
+    await new Promise((r) => setTimeout(r, 30))
+    call = invoke.mock.calls.filter((c) => c[0] === 'mail:search').at(-1)
+    expect(call?.[1]).toMatchObject({ scope: 'all-archives', query: 'legacy' })
+    expect(call?.[1].archiveId).toBeUndefined()
+  })
+
+  it('uses "everything" for linked archives and disables this-archive scope', () => {
+    useStore.setState({
+      archives: [{ ...imported, mode: 'attach' }],
+      target: { kind: 'archive', archiveId: 'arc-1', folderPath: 'Inbox', name: 'Inbox' },
+      searchScope: 'everything'
+    })
+    render(<MessageList />)
+    const scope = screen.getByLabelText('Search scope') as HTMLSelectElement
+    expect(scope.value).toBe('everything')
+    const option = screen.getByRole('option', { name: /linked, not indexed/ }) as HTMLOptionElement
+    expect(option.disabled).toBe(true)
+  })
+
+  it('selectTarget sets this-archive for imports and everything for linked PSTs', async () => {
+    useStore.setState({ archives: [imported, { ...imported, id: 'arc-2', mode: 'attach' }] })
+    await useStore.getState().selectTarget({
+      kind: 'archive',
+      archiveId: 'arc-1',
+      folderPath: 'Inbox',
+      name: 'Inbox'
+    })
+    expect(useStore.getState().searchScope).toBe('this-archive')
+
+    await useStore.getState().selectTarget({
+      kind: 'archive',
+      archiveId: 'arc-2',
+      folderPath: 'Inbox',
+      name: 'Inbox'
+    })
+    expect(useStore.getState().searchScope).toBe('everything')
+  })
+})
+
 describe('RemoveArchiveModal', () => {
   const imported = {
     id: 'arc-1',

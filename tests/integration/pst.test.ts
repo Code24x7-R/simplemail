@@ -188,6 +188,14 @@ describe('PST import', () => {
       expect(detail.html ?? detail.text).toBeTruthy()
     }
 
+    const firstHits = service.searchArchive(first.archiveId, '"legacy"', 50)
+    expect(firstHits.length).toBeGreaterThan(0)
+    expect(firstHits.every((m) => m.archiveId === first.archiveId)).toBe(true)
+    const secondHits = service.searchArchive(second.archiveId, '"legacy"', 50)
+    expect(secondHits.length).toBeGreaterThan(0)
+    expect(secondHits.every((m) => m.archiveId === second.archiveId)).toBe(true)
+    expect(service.searchArchives('"legacy"', 500).length).toBeGreaterThanOrEqual(firstHits.length + secondHits.length)
+
     await service.remove(first.archiveId, true)
     expect(service.listArchives().map((a) => a.id)).toEqual([second.archiveId])
   })

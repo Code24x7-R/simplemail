@@ -60,6 +60,31 @@ export type Target =
   | { kind: 'archive'; archiveId: string; folderPath: string; name: string }
   | { kind: 'virtual'; view: 'subscriptions' | 'promotions' }
 
+export type SearchScope = 'this-account' | 'this-archive' | 'all-archives' | 'everything'
+
+function searchParams(
+  target: Target | null,
+  scope: SearchScope,
+  query: string,
+  fallbackAccountId: string | null
+): {
+  accountId?: string
+  archiveId?: string
+  query: string
+  scope: SearchScope
+  limit: number
+} {
+  const accountId =
+    scope === 'this-account'
+      ? target?.kind === 'mail'
+        ? target.accountId
+        : (fallbackAccountId ?? undefined)
+      : undefined
+  const archiveId =
+    scope === 'this-archive' && target?.kind === 'archive' ? target.archiveId : undefined
+  return { accountId, archiveId, query, scope, limit: 200 }
+}
+
 export interface Toast {
   id: number
   kind: 'info' | 'error' | 'success'
@@ -126,6 +151,7 @@ interface State {
   loadingMessages: boolean
   loadingDetail: boolean
   search: string
+  searchScope: SearchScope
   searching: boolean
   view: 'mail' | 'subscriptions' | 'settings' | 'about'
   subscriptions: SubscriptionRow[]
@@ -152,6 +178,7 @@ interface State {
   reloadMessages(): Promise<void>
   runSearch(query: string): Promise<void>
   clearSearch(): Promise<void>
+  setSearchScope(scope: SearchScope): Promise<void>
   setView(view: State['view']): Promise<void>
   setSettings(patch: Partial<AppSettings> & { llmApiKey?: string }): Promise<void>
   syncNow(): Promise<void>
@@ -236,6 +263,7 @@ export const useStore = create<State>((set, get) => ({
   loadingMessages: false,
   loadingDetail: false,
   search: '',
+  searchScope: 'this-account',
   searching: false,
   view: 'mail',
   subscriptions: [],
@@ -319,7 +347,25 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async selectTarget(target) {
-    set({ target, selectedUid: null, detail: null, search: '', searching: false, view: target.kind === 'virtual' ? 'subscriptions' : 'mail' })
+    const archiveMode =
+      target.kind === 'archive'
+        ? get().archives.find((archive) => archive.id === target.archiveId)?.mode
+        : undefined
+    const searchScope: SearchScope =
+      target.kind === 'archive'
+        ? archiveMode === 'attach'
+          ? 'everything'
+          : 'this-archive'
+        : 'this-account'
+    set({
+      target,
+      selectedUid: null,
+      detail: null,
+      search: '',
+      searchScope,
+      searching: false,
+      view: target.kind === 'virtual' ? 'subscriptions' : 'mail'
+    })
     if (target.kind === 'virtual') {
       await get().loadSubscriptions()
       return
@@ -333,11 +379,10 @@ export const useStore = create<State>((set, get) => ({
     set({ loadingMessages: true })
     try {
       if (search.trim()) {
-        const params =
-          target.kind === 'mail'
-            ? { accountId: target.accountId, query: search, scope: 'all' as const, limit: 200 }
-            : { accountId: undefined, query: search, scope: 'all' as const, limit: 200 }
-        const result = (await invoke('mail:search', params)) as { messages: MessageSummary[] }
+        const result = (await invoke(
+          'mail:search',
+          searchParams(target, get().searchScope, search, get().accountId)
+        )) as { messages: MessageSummary[] }
         set({ messages: result.messages, total: result.messages.length, loadingMessages: false })
         return
       }
@@ -363,12 +408,10 @@ export const useStore = create<State>((set, get) => ({
     if (!target || target.kind === 'virtual') return
     set({ searching: true, loadingMessages: true })
     try {
-      const result = (await invoke('mail:search', {
-        accountId: target.kind === 'mail' ? target.accountId : undefined,
-        query,
-        scope: 'all' as const,
-        limit: 200
-      })) as { messages: MessageSummary[] }
+      const result = (await invoke(
+        'mail:search',
+        searchParams(target, get().searchScope, query, get().accountId)
+      )) as { messages: MessageSummary[] }
       set({ messages: result.messages, total: result.messages.length, searching: false, loadingMessages: false })
     } catch (err) {
       set({ searching: false, loadingMessages: false })
@@ -379,6 +422,12 @@ export const useStore = create<State>((set, get) => ({
   async clearSearch() {
     set({ search: '' })
     await get().reloadMessages()
+  },
+
+  async setSearchScope(scope) {
+    set({ searchScope: scope })
+    const query = get().search
+    if (query.trim()) await get().runSearch(query)
   },
 
   async openMessage(uid) {

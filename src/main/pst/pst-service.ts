@@ -474,15 +474,23 @@ export class PstService {
       }))
   }
 
+  /** Full-text search inside one imported archive (linked PSTs are not indexed). */
+  searchArchive(archiveId: string, match: string, limit: number): MessageSummary[] {
+    if (!match) return []
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row || String(row.mode) !== 'import') return []
+    return this.store(archiveId)
+      .search(match, limit)
+      .map((hit) => ({ ...hit, archiveId }))
+  }
+
   /** Full-text search across imported archives (attached archives are not indexed). */
   searchArchives(match: string, limit: number): MessageSummary[] {
     if (!match) return []
     const results: MessageSummary[] = []
     for (const row of this.deps.repo.listArchives()) {
       if (String(row.mode) !== 'import') continue
-      const archiveId = String(row.id)
-      const hits = this.store(archiveId).search(match, limit)
-      for (const hit of hits) results.push({ ...hit, archiveId })
+      results.push(...this.searchArchive(String(row.id), match, limit - results.length))
       if (results.length >= limit) break
     }
     return results.slice(0, limit)
