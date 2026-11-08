@@ -29,13 +29,15 @@ import { webRandom } from '@shared/runtime'
 import { mainSanitizer } from './html/sanitizer'
 import { archiveDbPath } from './paths'
 
+// Apply the test/demo profile first: the single-instance lock is scoped to the
+// user-data directory, so isolated profiles must be set before taking the lock.
+applyProfileOverride()
+app.setAppUserModelId('com.simplemail.desktop')
+
 // A single instance keeps the SQLite cache consistent (and avoids two updaters).
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 }
-
-applyProfileOverride()
-app.setAppUserModelId('com.simplemail.desktop')
 
 protocol.registerSchemesAsPrivileged([
   {

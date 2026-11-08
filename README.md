@@ -51,6 +51,7 @@ contacts the network.
 | `npm run test:integration` | Protocol-level integration tests (mock IMAP/SMTP/OAuth/LLM) |
 | `npm run test:e2e` | Playwright Electron journeys (demo account) |
 | `npm run perf` | Measured performance fixtures |
+| `npm run check:package` | Assert every runtime dependency is inside the built asar |
 | `npm run package` | NSIS installer into `release/` |
 
 ## Test profile

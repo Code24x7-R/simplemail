@@ -54,4 +54,28 @@ describe('architecture and single-injection invariants', () => {
     expect(line).toContain('simplemail-img:')
     expect(line).not.toMatch(/https?:\/\//)
   })
+
+  it('keeps runtime dependencies disjoint from devDependencies (packaging guard)', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
+      dependencies: Record<string, string>
+      devDependencies: Record<string, string>
+    }
+    const overlap = Object.keys(pkg.dependencies).filter((dep) => dep in pkg.devDependencies)
+    expect(overlap).toEqual([])
+    for (const required of [
+      'better-sqlite3',
+      'jsdom',
+      'imapflow',
+      'mailparser',
+      'nodemailer',
+      'smtp-server',
+      'dompurify',
+      'cheerio',
+      'openid-client',
+      'pst-extractor',
+      'zod'
+    ]) {
+      expect(pkg.dependencies[required], required).toBeTruthy()
+    }
+  })
 })

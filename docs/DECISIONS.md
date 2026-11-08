@@ -103,3 +103,33 @@ Audited on 2026-11-08 (build host):
 - **Partial/not-built items** (rich-text compose, server draft sync, threading, PST detach/index/upload,
   confirmed rules, unsubscribe follow-up, mailto: handler, fuses, bulk-move cancel, Empty Junk) are
   listed as `failed` with causes in `EVIDENCE.md` rather than claimed as done.
+
+## Bugfix: packaged app could not find `jsdom`
+
+**Symptom:** first launch after a Windows install crashed in the main process with
+`ERR_MODULE_NOT_FOUND: Cannot find package 'jsdom'`.
+
+**Root cause:** `jsdom` was listed in **both** `dependencies` and `devDependencies`.
+electron-builder's dependency collector treats a module that is also a devDependency as
+development-only and pruned it from `app.asar`. The dev and E2E runs passed because
+`node_modules/jsdom` existed on disk; only the packaged app was affected.
+
+**Fix:** `jsdom` is now a production dependency only (`@types/smtp-server` moved back to
+devDependencies). Two regression guards were added:
+
+- `tests/unit/source-scan.test.ts` fails if any runtime dependency also appears in
+  `devDependencies`, and asserts the key runtime packages are present.
+- `npm run check:package` opens the built `app.asar` and verifies that every runtime
+  dependency's `package.json` is inside it. CI runs it after packaging.
+
+Re-verified: rebuilt NSIS installer, `app.asar` contains `node_modules/jsdom` (1,034 jsdom
+entries), and the packaged app launches and syncs demo mail (Playwright packaged test).
+
+## Bugfix: single-instance lock ignored the profile override
+
+While reproducing the packaged crash it became clear that `SIMPLEMAIL_PROFILE` was applied
+*after* `app.requestSingleInstanceLock()`. The lock is scoped to the user-data directory, so
+an isolated test profile still collided with any normally-running SimpleMail instance and the
+second process exited immediately. `applyProfileOverride()` now runs before the lock. This
+keeps test runs and demo profiles independent while preserving single-instance behaviour for
+normal launches.
