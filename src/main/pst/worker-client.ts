@@ -52,20 +52,42 @@ export class WorkerPstReader implements PstReader {
 
   static async create(path: string, log?: { warn(msg: string, meta?: Record<string, unknown>): void }): Promise<WorkerPstReader> {
     const reader = new WorkerPstReader(log)
-    const scan = (await reader.request('open', { path })) as PstScanResult
+    const scan = (await reader.request('open', { path }, 300_000)) as PstScanResult
     reader.scanResult = scan
     return reader
   }
 
-  private request(cmd: string, payload: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<unknown> {
+  private request(cmd: string, payload: Record<string, unknown> = {}, timeoutMs = 180_000): Promise<unknown> {
     if (this.disposed) return Promise.reject(new Error('PST reader is closed'))
     const id = this.nextId++
+    const label =
+      cmd === 'list'
+        ? 'reading a folder page'
+        : cmd === 'message'
+          ? 'reading a message'
+          : cmd === 'open'
+            ? 'opening the archive'
+            : 'closing the archive'
+    const started = Date.now()
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error('The PST parser did not respond in time'))
+        this.log?.warn('PST parser request timed out', { cmd, timeoutMs, elapsed: Date.now() - started })
+        reject(
+          new Error(
+            `The PST parser did not respond in time while ${label} (${Math.round(timeoutMs / 1000)} s). The file may be on a slow or locked drive, or it may be damaged. Close Outlook, copy the PST to a local folder, and try again.`
+          )
+        )
       }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
+      this.pending.set(id, {
+        resolve: (value) => {
+          const elapsed = Date.now() - started
+          if (elapsed > 5000) this.log?.warn('PST parser slow request', { cmd, elapsed })
+          resolve(value)
+        },
+        reject,
+        timer
+      })
       this.child.postMessage({ id, cmd, ...payload })
     })
   }
@@ -94,17 +116,17 @@ export class WorkerPstReader implements PstReader {
   }
 
   async listMessages(folderPath: string, offset: number, limit: number): Promise<PstItemSummary[]> {
-    return (await this.request('list', { folderPath, offset, limit })) as PstItemSummary[]
+    return (await this.request('list', { folderPath, offset, limit }, 300_000)) as PstItemSummary[]
   }
 
   async message(uid: number): Promise<PstMessage> {
-    return (await this.request('message', { uid }, 120_000)) as PstMessage
+    return (await this.request('message', { uid }, 300_000)) as PstMessage
   }
 
   async close(): Promise<void> {
     if (this.disposed) return
     try {
-      await this.request('close', {}, 5000)
+      await this.request('close', {}, 10_000)
     } catch {
       /* ignore */
     }

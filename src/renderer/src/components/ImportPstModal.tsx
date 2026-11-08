@@ -12,10 +12,13 @@ export function ImportPstModal() {
   if (!state.path && !state.archiveId) return null
 
   const progress = state.progress
-  const percent =
-    progress && progress.foldersTotal > 0
-      ? Math.min(100, Math.round((progress.foldersDone / progress.foldersTotal) * 100))
+  const folderPercent =
+    progress && progress.foldersTotal > 0 ? (progress.foldersDone / progress.foldersTotal) * 100 : 0
+  const messagePercent =
+    progress && progress.messagesTotal && progress.messagesTotal > 0
+      ? ((progress.messagesImported + progress.duplicates + progress.failed) / progress.messagesTotal) * 100
       : 0
+  const percent = Math.min(100, Math.round(Math.max(folderPercent, messagePercent)))
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6" role="dialog" aria-modal="true" aria-label="Outlook archive">
@@ -26,7 +29,7 @@ export function ImportPstModal() {
             className="rounded px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
             aria-label="Close"
             onClick={() => {
-              useStore.setState({ importState: { path: null, scan: null, archiveId: null, progress: null, error: null } })
+              useStore.setState({ importState: { path: null, starting: false, scan: null, archiveId: null, progress: null, error: null } })
             }}
           >
             ✕
@@ -40,11 +43,21 @@ export function ImportPstModal() {
             </div>
           )}
 
-          {!state.scan && !state.error && !progress && (
+          {!state.scan && !state.error && !progress && !state.starting && (
             <p className="py-6 text-center text-slate-500">Scanning the archive…</p>
           )}
 
-          {state.scan && !progress && (
+          {state.starting && (
+            <div className="mb-3 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-[11.5px] text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100">
+              <strong>Opening the archive and reading its folder list…</strong>
+              <p className="mt-0.5 text-[10.5px]">
+                Large PST files can take up to a minute here, especially on the first read. Progress appears after the
+                first folder page is imported. You can keep this window open.
+              </p>
+            </div>
+          )}
+
+          {state.scan && !progress && !state.starting && (
             <>
               <dl className="mb-3 grid grid-cols-[160px_1fr] gap-y-1">
                 <dt className="text-slate-500">Format</dt>
@@ -124,6 +137,10 @@ export function ImportPstModal() {
 
           {progress && (
             <>
+              <div className="mb-2 flex items-center justify-between text-[10.5px] text-slate-500">
+                <span>{percent >= 100 ? 'Import finished' : 'Importing…'}</span>
+                <span className="max-w-[60%] truncate">{progress.currentFolder}</span>
+              </div>
               <div className="mb-2 h-2 overflow-hidden rounded bg-slate-200 dark:bg-slate-800">
                 <div className="h-full bg-blue-700 transition-all" style={{ width: `${percent}%` }} />
               </div>
@@ -140,7 +157,7 @@ export function ImportPstModal() {
                 <dd>{progress.messagesSkipped}</dd>
                 <dt>Failed</dt>
                 <dd>{progress.failed}</dd>
-                <dt>Bytes</dt>
+                <dt>Content processed</dt>
                 <dd>{Math.round(progress.bytes / 1024 / 1024)} MB</dd>
               </dl>
               {percent < 100 && (

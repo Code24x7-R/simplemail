@@ -384,6 +384,8 @@ export interface ImportCursor {
 export interface ImportProgress {
   foldersDone: number
   foldersTotal: number
+  /** Mail items the scan reported; used for a smooth overall percentage. */
+  messagesTotal: number
   messagesImported: number
   messagesSkipped: number
   duplicates: number

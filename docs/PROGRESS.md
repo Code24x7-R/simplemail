@@ -47,5 +47,6 @@ npm run package      # NSIS installer in release/
 4. **Electron fuses** and `mailto:` handler registration were not built (Should/optional).
 5. **Visual design** was verified in the running app but not with a formal design review.
 6. Message cache and imported archives are unencrypted at rest (documented decision).
+7. Real-PST import measured at ~20 messages/sec (5,772 messages in 4 m 48 s).
 7. IDLE uses imapflow’s automatic IDLE; there is no explicit reconnect/backoff loop.
 8. Bulk move and PST import cancellation are implemented for PST; bulk-move cancel is not.

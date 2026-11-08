@@ -124,9 +124,10 @@ describe('PST import planner', () => {
   })
 
   it('advances progress and estimates time', () => {
-    let progress = emptyProgress(3)
+    let progress = emptyProgress(3, 10)
     progress = advanceProgress(progress, { messagesImported: 4, bytes: 1000 }, 'A')
     expect(progress.messagesImported).toBe(4)
+    expect(progress.messagesTotal).toBe(10)
     expect(progress.currentFolder).toBe('A')
     expect(estimateImportSeconds(1000, 5 * 1024 * 1024)).toBeGreaterThan(0)
   })

@@ -254,7 +254,7 @@ export class PstService {
         folders.map((f) => ({ folderPath: f.path, total: f.messageCount })),
         cursors
       )
-      let progress = emptyProgress(folders.length)
+      let progress = emptyProgress(folders.length, scan.mailMessages)
       let foldersDone = 0
       const blobDir = join(this.deps.archivesDir, archiveId, 'blobs')
       await mkdir(blobDir, { recursive: true })

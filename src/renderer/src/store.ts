@@ -82,6 +82,7 @@ export interface ComposeDraft {
 
 export interface ImportState {
   path: string | null
+  starting: boolean
   scan: {
     format: string
     folders: Array<{ path: string; messageCount: number; mailCount: number }>
@@ -97,11 +98,13 @@ export interface ImportState {
   progress: {
     foldersDone: number
     foldersTotal: number
+    messagesTotal?: number
     messagesImported: number
     messagesSkipped: number
     duplicates: number
     failed: number
     bytes: number
+    currentFolder?: string
   } | null
   error: string | null
 }
@@ -181,7 +184,14 @@ interface State {
   downloadUpdate(): Promise<void>
 }
 
-const emptyImport: ImportState = { path: null, scan: null, archiveId: null, progress: null, error: null }
+const emptyImport: ImportState = {
+  path: null,
+  starting: false,
+  scan: null,
+  archiveId: null,
+  progress: null,
+  error: null
+}
 let toastId = 1
 const DRAFT_KEY = 'simplemail:draft'
 
@@ -712,9 +722,10 @@ export const useStore = create<State>((set, get) => ({
   async startImport(mode) {
     const path = get().importState.path
     if (!path) return
-    set({ importState: { ...get().importState, error: null, progress: null } })
+    set({ importState: { ...get().importState, starting: true, error: null, progress: null } })
     try {
       if (mode === 'attach') {
+        set({ importState: { ...get().importState, starting: true } })
         const result = (await invoke('pst:attach', { path })) as {
           archive: ArchiveInfo
           scan: { warnings?: string[] }
@@ -730,11 +741,11 @@ export const useStore = create<State>((set, get) => ({
         await get().refreshAll()
       } else {
         const result = (await invoke('pst:import', { path })) as { archiveId: string; resume: boolean }
-        set({ importState: { ...get().importState, archiveId: result.archiveId } })
+        set({ importState: { ...get().importState, starting: false, archiveId: result.archiveId } })
         if (result.resume) get().toast('info', 'Resuming the previous import')
       }
     } catch (err) {
-      set({ importState: { ...get().importState, error: errorMessage(err) } })
+      set({ importState: { ...get().importState, starting: false, error: errorMessage(err) } })
     }
   },
 
@@ -857,18 +868,24 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'pst:progress':
         set((s) => ({
-          importState: { ...s.importState, archiveId: payload.archiveId, progress: payload.progress }
+          importState: {
+            ...s.importState,
+            starting: false,
+            archiveId: payload.archiveId,
+            progress: payload.progress
+          }
         }))
         break
       case 'pst:done':
-        set((s) => ({ importState: { ...s.importState, progress: payload.progress } }))
+        set((s) => ({ importState: { ...s.importState, starting: false, progress: payload.progress } }))
         state.toast('success', 'Import finished')
         break
       case 'pst:error':
-        set((s) => ({ importState: { ...s.importState, error: payload.message } }))
+        set((s) => ({ importState: { ...s.importState, starting: false, error: payload.message } }))
         state.toast('error', payload.message)
         break
       case 'pst:cancelled':
+        set((s) => ({ importState: { ...s.importState, starting: false } }))
         state.toast('info', 'Import cancelled. It can be resumed later.')
         break
       case 'pst:warning':

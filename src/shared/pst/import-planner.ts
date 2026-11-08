@@ -31,10 +31,11 @@ export function planImport(
   return { items, completed: items.length === 0 }
 }
 
-export function emptyProgress(foldersTotal: number): ImportProgress {
+export function emptyProgress(foldersTotal: number, messagesTotal = 0): ImportProgress {
   return {
     foldersDone: 0,
     foldersTotal,
+    messagesTotal,
     messagesImported: 0,
     messagesSkipped: 0,
     duplicates: 0,
@@ -60,7 +61,9 @@ export function advanceProgress(
 }
 
 export function estimateImportSeconds(mailMessages: number, totalBytes: number): number {
-  const perMessage = mailMessages / 120 // ~120 messages/sec on a mid-range machine
-  const perMb = totalBytes / (25 * 1024 * 1024) // ~25 MB/sec
+  // Measured on a real 5,772-message PST: ~20 messages/sec end-to-end through
+  // the isolated parser, archive writes and sanitization.
+  const perMessage = mailMessages / 20
+  const perMb = totalBytes / (8 * 1024 * 1024)
   return Math.max(1, Math.round(Math.max(perMessage, perMb)))
 }

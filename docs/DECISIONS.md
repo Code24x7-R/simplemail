@@ -186,3 +186,39 @@ note. Amber warnings remain reserved for mail-bearing folders.
 **Verified read-only against the real file:** format `unicode`, 5,791 total / 5,772 mail,
 `warnings: []`, `skippedFolders: [SPAM Search Folder 2, ItemProcSearch]`, `Polycom` 8 items.
 No message content was inspected or retained.
+
+## Bugfix: "PST parser did not respond in time" and invisible import progress
+
+**Symptom:** clicking Import on the real 23 MB PST eventually produced
+`The PST parser did not respond in time`, with no visible progress.
+
+**Root causes:**
+
+1. Every worker request used a 60 s timeout. Opening a large PST on first read (Windows Defender
+   scanning the file, cold disk) can exceed that. The timeout text did not say which operation
+   stalled.
+2. The dialog stayed on the scan summary while the worker opened the archive (10–60 s), and the
+   progress bar used `foldersDone / foldersTotal`. The 1,718-message Inbox is a single folder, so
+   the bar stayed at 0 % for ~65 s even while messages were importing.
+3. `bytes` used `attachment.filesize` from pst-extractor, which is a `Long` object and inflated a
+   23 MB PST to 1.7 GB.
+4. The time estimate assumed 120 messages/sec; measured end-to-end throughput is ~20/sec.
+
+**Fix:**
+
+- Worker timeouts: open/list/message 300 s, close 10 s. Timeouts name the operation and suggest
+  closing Outlook / copying the file locally. Slow requests (>5 s) are logged with `cmd`/elapsed.
+- The Import dialog immediately shows “Opening the archive and reading its folder list…” and hides
+  the action buttons until the first progress event.
+- `ImportProgress` carries `messagesTotal`; the bar uses the larger of folder progress and
+  processed-message progress, so it moves during a large folder.
+- Attachment/message sizes use the decoded byte length, not `filesize`; the field is labelled
+  “Content processed”.
+- Estimate uses the measured ~20 messages/sec (5,772 messages → ~289 s).
+
+**Verified on the real file:**
+
+- Previous build, full import: 4 m 48 s → 5,755 imported + 17 duplicates = 5,772 mail, 19 non-mail
+  skipped, **0 failed**.
+- New build: first progress at 11 s (includes open), 50 messages / 2.4 MB; cancel at 200 messages
+  works; `messagesTotal` = 5,772; scan estimate 289 s.

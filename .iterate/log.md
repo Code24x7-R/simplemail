@@ -2,3 +2,4 @@ date | id | bug/feature | tier | area | cause | req-ids | rung | evidence | note
 2026-11-08 | PST-BTREE-01 | bug | L | pst | input-validation | PST-02,PST-12 | 3 | automated-pass | real damaged PST unavailable; behavior simulated at adapter boundary
 2026-11-08 | BUILD-ICON-01 | feature | S | build | - | - | 4 | manual-pass | icons from public/; exe+installer via build/icon.ico, dev window icon, renderer favicon
 2026-11-08 | PST-SCAN-02 | bug | L | pst | input-validation | PST-02,PST-12 | 4 | automated-pass | real Unicode PST read-only scan: format+counts correct, 2 search folders skipped, warnings empty
+2026-11-08 | PST-IMPORT-01 | bug | L | pst | async-stale | PST-05,PST-10 | 4 | automated-pass | real 5772-msg import 4m48s 0 failed; timeouts 300s w/ op name, opening phase, message-based %, real byte sizes, 20msg/s estimate

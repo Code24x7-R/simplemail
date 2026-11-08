@@ -295,11 +295,15 @@ export class ExtractorPstReader implements PstReader {
         const attachment = node.getAttachment(i)
         if (!attachment) continue
         const embedded = attachment.embeddedPSTMessage
+        const content = readStream(attachment)
+        const reported = Number(attachment.filesize ?? 0)
         attachments.push({
           filename: String(attachment.longFilename ?? attachment.filename ?? `attachment-${i}`),
           mimeType: String(attachment.mimeTag ?? 'application/octet-stream'),
-          size: Number(attachment.filesize ?? 0),
-          content: readStream(attachment),
+          // Trust the bytes actually decoded; pst-extractor's filesize can be a
+          // Long object that stringifies to an absurd number.
+          size: content.length || (Number.isFinite(reported) && reported > 0 ? reported : 0),
+          content,
           embedded: Boolean(embedded)
         })
       } catch {
