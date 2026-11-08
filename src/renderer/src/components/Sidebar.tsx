@@ -39,7 +39,12 @@ export function Sidebar() {
   const [showAdd, setShowAdd] = useState(false)
   const [archiveFolders, setArchiveFolders] = useState<Record<string, Array<{ path: string; name: string; depth: number; messageCount: number }>>>({})
   const [openArchive, setOpenArchive] = useState<string | null>(null)
+  const expandedArchiveId = useStore((s) => s.expandedArchiveId)
   const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (expandedArchiveId) setOpenArchive(expandedArchiveId)
+  }, [expandedArchiveId])
 
   useEffect(() => {
     if (!openArchive) return

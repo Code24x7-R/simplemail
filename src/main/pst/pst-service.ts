@@ -240,6 +240,8 @@ export class PstService {
         skipped: scan.skippedClasses,
         createdAt: now
       })
+      // Make the archive visible in the sidebar immediately, not only after a restart.
+      this.deps.emit('archives:changed', { archiveId })
       store.setMeta('source', sourcePath)
       store.setMeta('complete', '0')
       const folders = (await reader.folders()).filter(
@@ -349,6 +351,7 @@ export class PstService {
         this.deps.emit('pst:progress', { archiveId, progress })
       }
       store.setMeta('complete', '1')
+      this.deps.emit('archives:changed', { archiveId })
       this.deps.emit('pst:done', { archiveId, progress })
     } catch (err) {
       this.deps.logger.warn('PST import failed', {

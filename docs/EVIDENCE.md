@@ -166,7 +166,7 @@ search/100k         : 1.2 ms (100 hits)
 | PST-08 | automated-pass | PST HTML goes through the same sanitizer; XSS fixtures sanitized in import tests. |
 | PST-09 | manual-pass | Separate `archive.db` + content-addressed blobs, non-disposable, survives clear-cache test; no archive schema migration/backup path exists yet. |
 | PST-10 | automated-pass | Background import, progress (messages + folders), cancel + resume without duplicates, dedupe, per-item failures, saved cursor. Measured on a real 5,772-message PST: 4 m 48 s, 5,755 imported + 17 duplicates, 0 failed; first progress at 11 s and cancel verified on the final build. |
-| PST-11 | failed | Archives group, read-only server actions, archive search; local mark-read/star for imported archives is not implemented. |
+| PST-11 | failed | Archives group appears immediately after import (`archives:changed` + auto-expand), read-only server actions, archive search; local mark-read/star for imported archives is not implemented. |
 | PST-12 | automated-pass | Locked/encrypted/corrupt/OST errors are actionable; inconsistent-index (`findBtreeItem`) errors map to ScanPST guidance and partial traversal keeps readable folders/items. Outlook search/config folders are skipped without false damage warnings. Unit + integration tests and a real-file read-only scan. Out-of-disk/missing-mid-import remain `unverified-environment`. |
 | PST-13 | failed | Upload to IMAP not built (Should). |
 

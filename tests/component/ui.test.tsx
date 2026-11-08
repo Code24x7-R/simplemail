@@ -74,6 +74,39 @@ describe('MessageList', () => {
   })
 })
 
+describe('archive import completion', () => {
+  it('refreshes the archive list and expands the new archive without a restart', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const original = invoke.getMockImplementation()
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'archives:list') {
+        return [
+          {
+            id: 'arc-1',
+            name: 'archive.pst',
+            sourcePath: 'C:/mail/archive.pst',
+            mode: 'import',
+            pstFormat: 'unicode',
+            totalMessages: 10,
+            mailMessages: 9,
+            skipped: {},
+            createdAt: 1,
+            complete: true,
+            available: true
+          }
+        ]
+      }
+      return {}
+    })
+    useStore.setState({ archives: [], expandedArchiveId: null })
+    useStore.getState().handleEvent('pst:done', { archiveId: 'arc-1', progress: {} })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(useStore.getState().archives.map((a) => a.id)).toEqual(['arc-1'])
+    expect(useStore.getState().expandedArchiveId).toBe('arc-1')
+    invoke.mockImplementation(original as never)
+  })
+})
+
 describe('ComposeModal', () => {
   it('autosaves the draft locally and sends exactly once', async () => {
     useStore.setState({

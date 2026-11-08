@@ -140,6 +140,7 @@ interface State {
   llmKind: string | null
   needsReauth: Record<string, boolean>
   lastMoveId: number | null
+  expandedArchiveId: string | null
 
   init(): Promise<void>
   refreshAll(): Promise<void>
@@ -246,6 +247,7 @@ export const useStore = create<State>((set, get) => ({
   llmKind: null,
   needsReauth: {},
   lastMoveId: null,
+  expandedArchiveId: null,
 
   toast(kind, message, actionLabel, action) {
     const id = toastId++
@@ -270,6 +272,7 @@ export const useStore = create<State>((set, get) => ({
         llmKeySet: info.llmKeySet,
         accounts,
         archives,
+        expandedArchiveId: archives[0]?.id ?? null,
         ready: true
       })
       if (accounts.length) {
@@ -737,7 +740,7 @@ export const useStore = create<State>((set, get) => ({
             ? `Attached ${result.archive.name}; ${warnings} part(s) could not be read.`
             : `Attached ${result.archive.name}`
         )
-        set({ importState: { ...emptyImport } })
+        set({ importState: { ...emptyImport }, expandedArchiveId: result.archive.id })
         await get().refreshAll()
       } else {
         const result = (await invoke('pst:import', { path })) as { archiveId: string; resume: boolean }
@@ -864,7 +867,13 @@ export const useStore = create<State>((set, get) => ({
         void invoke('accounts:list', {}).then((accounts) => set({ accounts: accounts as Account[] }))
         break
       case 'archives:changed':
-        void invoke('archives:list', {}).then((archives) => set({ archives: archives as ArchiveInfo[] }))
+        void invoke('archives:list', {}).then((archives) => {
+          const list = archives as ArchiveInfo[]
+          set((s) => ({
+            archives: list,
+            expandedArchiveId: payload?.archiveId ?? s.expandedArchiveId
+          }))
+        })
         break
       case 'pst:progress':
         set((s) => ({
@@ -877,8 +886,14 @@ export const useStore = create<State>((set, get) => ({
         }))
         break
       case 'pst:done':
-        set((s) => ({ importState: { ...s.importState, starting: false, progress: payload.progress } }))
-        state.toast('success', 'Import finished')
+        void invoke('archives:list', {}).then((archives) => {
+          set({
+            archives: archives as ArchiveInfo[],
+            expandedArchiveId: payload?.archiveId ?? null,
+            importState: { ...get().importState, starting: false, progress: payload.progress }
+          })
+          get().toast('success', 'Import finished. Your archive is open under Archives in the sidebar.')
+        })
         break
       case 'pst:error':
         set((s) => ({ importState: { ...s.importState, starting: false, error: payload.message } }))

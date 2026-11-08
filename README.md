@@ -55,6 +55,11 @@ contacts the network.
 | `npm run package` | NSIS installer into `release/` |
 | `npm run electron:build` | Alias for `package`; uses `build/icon.ico` |
 
+## Profile and logs
+
+User data lives in `%APPDATA%\simplemail` (override with `SIMPLEMAIL_PROFILE`). Logs:
+`%APPDATA%\simplemail\logs\main.log`; imported archives: `%APPDATA%\simplemail\archives\`.
+
 ## Test profile
 
 Every test run uses an isolated profile via `SIMPLEMAIL_PROFILE`. The E2E suite and demo mode

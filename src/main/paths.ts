@@ -6,6 +6,10 @@ export function applyProfileOverride(): string {
   const override = process.env.SIMPLEMAIL_PROFILE
   if (override && override.trim()) {
     app.setPath('userData', override)
+  } else {
+    // Keep the historical lowercase folder so existing archives/tokens are not
+    // orphaned. This is `%APPDATA%\simplemail` on Windows.
+    app.setPath('userData', join(app.getPath('appData'), 'simplemail'))
   }
   return app.getPath('userData')
 }

@@ -128,6 +128,9 @@ describe('PST import', () => {
     const done = events.find((e) => e.channel === 'pst:done')!
     expect(done.payload.progress.messagesImported).toBeGreaterThan(0)
     expect(done.payload.progress.failed).toBe(0)
+    // The sidebar must learn about the archive without a restart.
+    expect(events.filter((e) => e.channel === 'archives:changed').length).toBeGreaterThanOrEqual(2)
+    expect(events.some((e) => e.channel === 'archives:changed' && e.payload.archiveId === archiveId)).toBe(true)
 
     const archives = service.listArchives()
     expect(archives[0]).toMatchObject({ id: archiveId, mode: 'import', complete: true })

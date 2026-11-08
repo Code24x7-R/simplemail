@@ -42,7 +42,7 @@ Audited on 2026-11-08 (build host):
 
 ## Pinned build decisions
 
-- **App name / identity**: product `SimpleMail`, executable `SimpleMail.exe`, installer `SimpleMail-Setup-{version}.exe`, `appId` `com.simplemail.desktop`, user-data folder `SimpleMail`, profile override `SIMPLEMAIL_PROFILE`, image protocol `simplemail-img`.
+- **App name / identity**: product `SimpleMail`, executable `SimpleMail.exe`, installer `SimpleMail-Setup-{version}.exe`, `appId` `com.simplemail.desktop`, user-data folder `%APPDATA%\simplemail` (lowercase; pinned explicitly so upgrades do not move it), profile override `SIMPLEMAIL_PROFILE`, image protocol `simplemail-img`.
 - **Editions**: `installed` vs `development`, derived from `app.isPackaged`.
 - **Module format**: ESM package (`"type": "module"`); electron-vite emits ESM main/preload for Electron 45. Shared code is pure ESM TypeScript.
 - **SQLite**: `better-sqlite3` pinned 13.0.3, rebuilt for the Electron ABI via `electron-builder install-app-deps` and unpacked from asar (`asarUnpack`). WAL mode, one connection reused, schema versioned by `PRAGMA user_version`.
@@ -222,3 +222,30 @@ No message content was inspected or retained.
   skipped, **0 failed**.
 - New build: first progress at 11 s (includes open), 50 messages / 2.4 MB; cancel at 200 messages
   works; `messagesTotal` = 5,772; scan estimate 289 s.
+
+## Bugfix: imported archive was invisible until restart; profile/log path
+
+**Symptom:** a 10,542-item import finished successfully, but no archive, folders or mail appeared
+in the sidebar. The archive database and folders were present on disk.
+
+**Root cause:** `PstService` inserted the `archives` row but never emitted `archives:changed`.
+The renderer only reloads archives on startup or on that event, so the sidebar kept its stale
+empty list. Restarting the app would have shown it.
+
+**Fix:**
+
+- Emit `archives:changed` as soon as the archive row is created (so it appears during an import)
+  and again when the import completes.
+- On `pst:done`, the renderer reloads archives, auto-expands the imported archive and shows a
+  “your archive is open under Archives” toast; on startup it auto-expands the newest archive.
+- Sidebar opens the expanded archive and loads its folders immediately.
+
+**Profile/log path correction:** the user-data folder was never `%APPDATA%\SimpleMail`; it is
+`%APPDATA%\simplemail` (Electron derives it from the lowercase package name). `applyProfileOverride`
+now pins that lowercase path explicitly so a future app-name change cannot silently orphan the
+message cache, tokens and imported archives. Logs: `%APPDATA%\simplemail\logs\main.log`.
+
+**Evidence:** integration test asserts `archives:changed` on start and completion and the archive
+appearing in `listArchives`; component test asserts the store reloads and auto-expands on
+`pst:done`. The real import on this machine produced `archive.pst` (195 MB, 19 folders, 10,542
+messages) and the row is readable from the main database.
