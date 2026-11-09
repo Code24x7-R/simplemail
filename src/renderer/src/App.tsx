@@ -118,7 +118,7 @@ export default function App() {
           if (state.archiveToRemove) state.cancelRemoveArchive()
           else if (state.compose) state.closeCompose()
           else if (state.move) state.closeMove()
-          else if (state.selectedUids.length > 1) state.clearSelection()
+          else if (state.bulkSelecting) state.clearSelection()
           else if (state.view !== 'mail') void state.setView('mail')
           break
         default:

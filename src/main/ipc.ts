@@ -205,6 +205,9 @@ export function registerIpc(deps: IpcDeps): void {
         return { ok: true }
       }
 
+      case 'mail:emptyTrash':
+        return deps.mail.emptyTrash((data as IpcRequestMap['mail:emptyTrash']).accountId)
+
       case 'mail:send': {
         const params = data as IpcRequestMap['mail:send']
         return deps.mail.sendMessage(params.accountId, params)

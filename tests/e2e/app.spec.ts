@@ -94,3 +94,20 @@ test('multi-select archives several messages at once', async () => {
   await expect(page.getByText('Archived 2 messages')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('group', { name: 'Bulk actions in message list' })).toHaveCount(0)
 })
+
+test('Delete moves to Trash and Empty Trash permanently clears it', async () => {
+  await page.locator('[role="option"]').first().click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByText(/Deleted 1 message/)).toBeVisible({ timeout: 20_000 })
+
+  await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: /Trash/ }).click()
+  await expect(page.getByRole('button', { name: 'Empty Trash permanently' })).toBeEnabled({
+    timeout: 20_000
+  })
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.getByRole('button', { name: 'Empty Trash permanently' }).click()
+  await expect(page.getByText(/Permanently deleted 1 message|Trash was already empty/)).toBeVisible({
+    timeout: 20_000
+  })
+  await expect(page.getByText('This folder is empty.')).toBeVisible({ timeout: 20_000 })
+})

@@ -57,6 +57,7 @@ export const ipcRequest = {
     confirm: z.boolean().optional()
   }),
   'mail:undoMove': z.object({ accountId: id, moveId: z.number().int().positive() }),
+  'mail:emptyTrash': z.object({ accountId: id }),
   'mail:send': z.object({
     accountId: id,
     to: z.array(z.string()).min(1).max(100),

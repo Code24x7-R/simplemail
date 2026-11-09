@@ -115,6 +115,7 @@ export function MessageList() {
   const loading = useStore((s) => s.loadingMessages)
   const selectedUid = useStore((s) => s.selectedUid)
   const selectedUids = useStore((s) => s.selectedUids)
+  const bulkSelecting = useStore((s) => s.bulkSelecting)
   const openMessage = useStore((s) => s.openMessage)
   const toggleSelected = useStore((s) => s.toggleSelected)
   const selectRange = useStore((s) => s.selectRange)
@@ -125,6 +126,8 @@ export function MessageList() {
   const searchScope = useStore((s) => s.searchScope)
   const setSearchScope = useStore((s) => s.setSearchScope)
   const archives = useStore((s) => s.archives)
+  const folders = useStore((s) => s.folders)
+  const emptyTrash = useStore((s) => s.emptyTrash)
   const runSearch = useStore((s) => s.runSearch)
   const clearSearch = useStore((s) => s.clearSearch)
   const [query, setQuery] = useState(search)
@@ -157,6 +160,9 @@ export function MessageList() {
 
   const title = target?.kind === 'virtual' ? 'Subscriptions' : (target?.name ?? 'Mail')
   const selectable = !search.trim() && target?.kind === 'mail'
+  const isTrash =
+    target?.kind === 'mail' &&
+    folders.find((folder) => folder.path === target.folderPath)?.specialUse === 'trash'
   const allSelected = messages.length > 0 && selectedUids.length === messages.length
   const someSelected = selectedUids.length > 0 && !allSelected
 
@@ -195,11 +201,23 @@ export function MessageList() {
             )}
             <h2 className="truncate text-sm font-semibold">{title}</h2>
           </div>
-          <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
-            {loading
-              ? 'Loading…'
-              : `${total} ${search ? (total === 1 ? 'result' : 'results') : 'messages'}${search ? ` · ${scopeLabel}` : ''}`}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {isTrash && (
+              <button
+                className="rounded border border-red-300 px-1.5 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 disabled:opacity-40 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
+                aria-label="Empty Trash permanently"
+                disabled={total === 0}
+                onClick={() => void emptyTrash()}
+              >
+                Empty Trash
+              </button>
+            )}
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {loading
+                ? 'Loading…'
+                : `${total} ${search ? (total === 1 ? 'result' : 'results') : 'messages'}${search ? ` · ${scopeLabel}` : ''}`}
+            </span>
+          </div>
         </div>
         <form
           onSubmit={(e) => {
@@ -232,7 +250,7 @@ export function MessageList() {
             </button>
           )}
         </form>
-        {selectable && selectedUids.length > 1 && (
+        {selectable && bulkSelecting && selectedUids.length > 0 && (
           <div className="mt-1">
             <BulkActions count={selectedUids.length} compact />
           </div>

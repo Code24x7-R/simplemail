@@ -449,3 +449,33 @@ item at a time.
   archives or accounts in one action; archives stay read-only and search results open singly.
 - Selection is pruned when the list reloads and cleared on folder change, moves, deletes,
   junking and account changes. Flag actions keep the selection.
+
+## Bugfix/feature: stable non-contiguous multi-select and Empty Trash (BULK-02)
+
+**Symptom:** checking non-contiguous rows could drop earlier selections, and they seemed to
+reappear when another row was checked.
+
+**Cause:** checkbox selection was coupled to opening a message. Checking the first row called
+`openMessage()`, which reset `selectedUids` to that one row, started a body fetch and (for unread
+mail) a `markRead` action whose `reloadMessages()` could race the next checkbox clicks.
+
+**Fix:**
+
+- Checkbox/modifier selection is now a distinct mode (`bulkSelecting`). It never opens a message,
+  never marks it read and never triggers a body fetch. The reading pane shows the selection panel.
+- All selection mutations use functional Zustand updates (`set(state => …)`) so rapid
+  non-contiguous clicks accumulate correctly; the anchor is kept for Shift ranges.
+- Plain row click still opens one message and leaves bulk mode. `x`, `Ctrl+A`, `Shift+click`,
+  checkboxes and the header checkbox all enter bulk mode; `Escape` clears it.
+- Selection remains pruned on reload and cleared on folder/account change, moves, deletes and junk.
+- The list bar and reading pane both show the selection; both use the same actions.
+
+**Empty Trash (permanent delete):** the Trash folder now has an **Empty Trash** action (header,
+with the message count). It confirms that the action cannot be undone, calls the provider’s
+`emptyMailbox()` (IMAP `STORE \Deleted` + `EXPUNGE` over the whole mailbox), clears the local
+Trash cache and updates folder counts. It requires a connection; offline attempts fail with a
+toast rather than queuing a destructive operation. No per-message permanent delete was added.
+
+**Tests:** component non-contiguous select/deselect, no-open/no-mark-read on checkbox, select-all,
+bulk archive IPC, Trash empty with confirmation; integration moves a message to Trash and verifies
+`emptyTrash` removes only Trash; E2E deletes one message then permanently empties Trash.

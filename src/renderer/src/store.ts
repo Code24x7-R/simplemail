@@ -151,6 +151,8 @@ interface State {
   selectedUid: number | null
   selectedUids: number[]
   selectionAnchor: number | null
+  /** True when selection came from checkboxes/modifiers (show bulk UI, never auto-open). */
+  bulkSelecting: boolean
   detail: MessageDetail | null
   loadingMessages: boolean
   loadingDetail: boolean
@@ -211,6 +213,7 @@ interface State {
   loadSubscriptions(): Promise<void>
   unsubscribe(row: SubscriptionRow, method: 'oneClick' | 'mailto' | 'browser'): Promise<void>
   reportJunk(uids?: number[]): Promise<void>
+  emptyTrash(): Promise<void>
   pickPst(): Promise<void>
   scanPst(path: string): Promise<void>
   startImport(mode: 'import' | 'attach'): Promise<void>
@@ -276,6 +279,7 @@ export const useStore = create<State>((set, get) => ({
   selectedUid: null,
   selectedUids: [],
   selectionAnchor: null,
+  bulkSelecting: false,
   detail: null,
   loadingMessages: false,
   loadingDetail: false,
@@ -348,7 +352,17 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async selectAccount(id) {
-    set({ accountId: id, target: null, messages: [], detail: null, selectedUid: null, selectedUids: [], selectionAnchor: null, view: 'mail' })
+    set({
+      accountId: id,
+      target: null,
+      messages: [],
+      detail: null,
+      selectedUid: null,
+      selectedUids: [],
+      selectionAnchor: null,
+      bulkSelecting: false,
+      view: 'mail'
+    })
     try {
       const folders = ((await invoke('mail:folders', { accountId: id })) as Folder[]) ?? []
       set({ folders })
@@ -381,6 +395,7 @@ export const useStore = create<State>((set, get) => ({
       selectedUid: null,
       selectedUids: [],
       selectionAnchor: null,
+      bulkSelecting: false,
       detail: null,
       search: '',
       searchScope,
@@ -422,6 +437,7 @@ export const useStore = create<State>((set, get) => ({
         total: result.total,
         selectedUids,
         selectedUid,
+        bulkSelecting: selectedUids.length > 0 && get().bulkSelecting,
         detail: selectedUid ? get().detail : null,
         loadingMessages: false
       })
@@ -471,6 +487,7 @@ export const useStore = create<State>((set, get) => ({
       selectedUid: uid,
       selectedUids: [uid],
       selectionAnchor: uid,
+      bulkSelecting: false,
       loadingDetail: true,
       detail: null,
       llmOutput: '',
@@ -494,47 +511,71 @@ export const useStore = create<State>((set, get) => ({
   },
 
   closeMessage() {
-    set({ selectedUid: null, selectedUids: [], selectionAnchor: null, detail: null })
+    set({
+      selectedUid: null,
+      selectedUids: [],
+      selectionAnchor: null,
+      bulkSelecting: false,
+      detail: null
+    })
   },
 
   toggleSelected(uid) {
-    const current = get().selectedUids
-    const next = current.includes(uid) ? current.filter((u) => u !== uid) : [...current, uid]
-    set({ selectedUids: next, selectionAnchor: uid, selectedUid: next[next.length - 1] ?? null })
-    if (next.length === 1) void get().openMessage(next[0])
-    else if (next.length === 0) set({ selectedUid: null, detail: null })
-    else set({ detail: null })
+    set((state) => {
+      const next = state.selectedUids.includes(uid)
+        ? state.selectedUids.filter((u) => u !== uid)
+        : [...state.selectedUids, uid]
+      return {
+        selectedUids: next,
+        selectionAnchor: uid,
+        selectedUid: next.length ? uid : null,
+        bulkSelecting: next.length > 0,
+        detail: next.length ? state.detail : null
+      }
+    })
   },
 
   selectRange(uid) {
-    const messages = get().messages
-    const anchor = get().selectionAnchor ?? get().selectedUid ?? uid
-    const from = messages.findIndex((m) => m.uid === anchor)
-    const to = messages.findIndex((m) => m.uid === uid)
-    if (from < 0 || to < 0) {
-      void get().openMessage(uid)
-      return
-    }
-    const [lo, hi] = from <= to ? [from, to] : [to, from]
-    const uids = messages.slice(lo, hi + 1).map((m) => m.uid)
-    set({ selectedUids: uids, selectedUid: uid, detail: null })
-    if (uids.length === 1) void get().openMessage(uid)
+    set((state) => {
+      const anchor = state.selectionAnchor ?? state.selectedUid ?? uid
+      const from = state.messages.findIndex((m) => m.uid === anchor)
+      const to = state.messages.findIndex((m) => m.uid === uid)
+      if (from < 0 || to < 0) {
+        return { selectedUids: [uid], selectedUid: uid, selectionAnchor: uid, bulkSelecting: true }
+      }
+      const [lo, hi] = from <= to ? [from, to] : [to, from]
+      return {
+        selectedUids: state.messages.slice(lo, hi + 1).map((m) => m.uid),
+        selectedUid: uid,
+        selectionAnchor: anchor,
+        bulkSelecting: true,
+        detail: state.detail
+      }
+    })
   },
 
   selectAllLoaded() {
-    const messages = get().messages
-    if (!messages.length) return
-    set({
-      selectedUids: messages.map((m) => m.uid),
-      selectedUid: messages[0].uid,
-      selectionAnchor: messages[0].uid,
-      detail: null
+    set((state) => {
+      const messages = state.messages
+      if (!messages.length) return {}
+      return {
+        selectedUids: messages.map((m) => m.uid),
+        selectedUid: messages[0].uid,
+        selectionAnchor: messages[0].uid,
+        bulkSelecting: true,
+        detail: null
+      }
     })
-    if (messages.length === 1) void get().openMessage(messages[0].uid)
   },
 
   clearSelection() {
-    set({ selectedUids: [], selectedUid: null, selectionAnchor: null, detail: null })
+    set({
+      selectedUids: [],
+      selectedUid: null,
+      selectionAnchor: null,
+      bulkSelecting: false,
+      detail: null
+    })
   },
 
   async setView(view) {
@@ -686,7 +727,13 @@ export const useStore = create<State>((set, get) => ({
         action
       })
       if (action === 'delete' || action === 'archive') {
-        set({ selectedUids: [], selectedUid: null, selectionAnchor: null, detail: null })
+        set({
+          selectedUids: [],
+          selectedUid: null,
+          selectionAnchor: null,
+          bulkSelecting: false,
+          detail: null
+        })
         get().toast(
           'success',
           `${action === 'archive' ? 'Archived' : 'Deleted'} ${selected.length} message${selected.length === 1 ? '' : 's'}`
@@ -722,12 +769,56 @@ export const useStore = create<State>((set, get) => ({
         uids: selected,
         confirm: true
       })
-      set({ selectedUids: [], selectedUid: null, selectionAnchor: null, detail: null })
+      set({
+          selectedUids: [],
+          selectedUid: null,
+          selectionAnchor: null,
+          bulkSelecting: false,
+          detail: null
+        })
       get().toast(
         'success',
         `Moved ${selected.length} message${selected.length === 1 ? '' : 's'} to Junk`
       )
       await get().reloadMessages()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async emptyTrash() {
+    const target = get().target
+    if (!target || target.kind !== 'mail') return
+    const folder = get().folders.find((f) => f.path === target.folderPath)
+    if (folder?.specialUse !== 'trash') return
+    if (
+      !window.confirm(
+        'Permanently delete every message in Trash? This cannot be undone and is not covered by Undo.'
+      )
+    ) {
+      return
+    }
+    try {
+      const result = (await invoke('mail:emptyTrash', { accountId: target.accountId })) as {
+        deleted: number
+      }
+      set({
+        selectedUids: [],
+        selectedUid: null,
+        selectionAnchor: null,
+        bulkSelecting: false,
+        detail: null
+      })
+      get().toast(
+        'success',
+        result.deleted === 0 ? 'Trash was already empty' : `Permanently deleted ${result.deleted} message${result.deleted === 1 ? '' : 's'}`
+      )
+      await get().reloadMessages()
+      const accountId = get().accountId
+      if (accountId) {
+        const folders = ((await invoke('mail:folders', { accountId })) as Folder[]) ?? []
+        set({ folders })
+      }
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
@@ -777,6 +868,7 @@ export const useStore = create<State>((set, get) => ({
         selectedUids: [],
         selectedUid: null,
         selectionAnchor: null,
+        bulkSelecting: false,
         detail: null
       })
       if (result.queued) {

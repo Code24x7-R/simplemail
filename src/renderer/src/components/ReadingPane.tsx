@@ -30,6 +30,7 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const unsubscribe = useStore((s) => s.unsubscribe)
   const reportJunkStore = useStore((s) => s.reportJunk)
   const selectedUids = useStore((s) => s.selectedUids)
+  const bulkSelecting = useStore((s) => s.bulkSelecting)
   const [showInlineImages, setShowInlineImages] = useState(false)
 
   useEffect(() => {
@@ -39,17 +40,20 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   if (loading) {
     return <div className="flex flex-1 items-center justify-center text-sm text-slate-500">Loading message…</div>
   }
-  if (selectedUids.length > 1) {
+  if (bulkSelecting && selectedUids.length > 0) {
+    const count = selectedUids.length
     return (
       <section className="flex min-w-0 flex-1 flex-col gap-3 bg-white p-6 dark:bg-slate-900">
         <div>
-          <h2 className="text-base font-semibold">{selectedUids.length} messages selected</h2>
+          <h2 className="text-base font-semibold">
+            {count} message{count === 1 ? '' : 's'} selected
+          </h2>
           <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
-            Choose an action for the whole selection. Moves and deletes are confirmed for large
-            selections and remain undoable where the server supports it.
+            Choose an action for the whole selection. Checkbox selection does not open or mark
+            messages as read. Moves and deletes are confirmed for large selections.
           </p>
         </div>
-        <BulkActions count={selectedUids.length} />
+        <BulkActions count={count} />
       </section>
     )
   }

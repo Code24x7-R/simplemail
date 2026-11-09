@@ -288,6 +288,15 @@ export class ImapProvider implements MailProvider {
     await this.require().messageDelete(range, { uid: true })
   }
 
+  async emptyMailbox(path: string): Promise<number> {
+    const state = await this.mailboxState(path)
+    if (state.exists === 0) return 0
+    await this.select(path)
+    await this.require().messageDelete('1:*')
+    this.selected = null
+    return state.exists
+  }
+
   async append(path: string, raw: Uint8Array, flags?: string[]): Promise<void> {
     const client = this.require()
     await client.append(path, Buffer.from(raw), flags)

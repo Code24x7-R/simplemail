@@ -227,3 +227,16 @@ describe('search', () => {
     expect(() => mail.search(account.id, '((((')).not.toThrow()
   })
 })
+
+describe('empty trash', () => {
+  it('permanently deletes Trash messages and leaves the Inbox alone', async () => {
+    await mail.moveMessages(account.id, 'INBOX', 'Trash', [3], { confirm: true })
+    expect(imap.mailboxes.get('Trash')!.messages.length).toBeGreaterThan(0)
+    const inboxBefore = imap.mailboxes.get('INBOX')!.messages.length
+    const result = await mail.emptyTrash(account.id)
+    expect(result.deleted).toBeGreaterThan(0)
+    expect(imap.mailboxes.get('Trash')!.messages.length).toBe(0)
+    expect(imap.mailboxes.get('INBOX')!.messages.length).toBe(inboxBefore)
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'Trash' })).toHaveLength(0)
+  })
+})

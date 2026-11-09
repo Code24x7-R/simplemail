@@ -113,6 +113,63 @@ describe('MessageList multi-select', () => {
     expect(useStore.getState().selectedUids).toEqual([])
   })
 
+  it('keeps non-contiguous checkbox selections stable', () => {
+    useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
+    render(<MessageList />)
+    fireEvent.click(screen.getByLabelText('Select message: Message 1'))
+    fireEvent.click(screen.getByLabelText('Select message: Message 3'))
+    fireEvent.click(screen.getByLabelText('Select message: Message 5'))
+    expect(useStore.getState().selectedUids).toEqual([1, 3, 5])
+    expect(screen.getByText('3 selected')).toBeInTheDocument()
+    for (const n of [1, 3, 5]) {
+      expect(screen.getByLabelText(`Select message: Message ${n}`)).toBeChecked()
+    }
+    // Deselect the middle item; the others stay selected.
+    fireEvent.click(screen.getByLabelText('Select message: Message 3'))
+    expect(useStore.getState().selectedUids).toEqual([1, 5])
+    expect(screen.getByLabelText('Select message: Message 1')).toBeChecked()
+    expect(screen.getByLabelText('Select message: Message 5')).toBeChecked()
+    expect(screen.getByLabelText('Select message: Message 3')).not.toBeChecked()
+  })
+
+  it('does not open or mark a message read when it is only checked', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
+    render(<MessageList />)
+    fireEvent.click(screen.getByLabelText('Select message: Message 1'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(useStore.getState().selectedUids).toEqual([1])
+    expect(useStore.getState().bulkSelecting).toBe(true)
+    expect(useStore.getState().detail).toBeNull()
+    expect(invoke.mock.calls.some((c) => c[0] === 'mail:get')).toBe(false)
+    expect(invoke.mock.calls.some((c) => c[0] === 'mail:action')).toBe(false)
+  })
+
+  it('permanently empties Trash only from the Trash folder', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:emptyTrash') return { deleted: 4 }
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      if (channel === 'mail:folders') return []
+      return {}
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    useStore.setState({
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'Trash', name: 'Trash' },
+      folders: [
+        { accountId: 'a1', path: 'Trash', name: 'Trash', delimiter: '/', specialUse: 'trash', attributes: [] }
+      ],
+      messages: [],
+      total: 4
+    })
+    render(<MessageList />)
+    fireEvent.click(screen.getByRole('button', { name: 'Empty Trash permanently' }))
+    await new Promise((r) => setTimeout(r, 40))
+    expect(invoke).toHaveBeenCalledWith('mail:emptyTrash', { accountId: 'a1' })
+    expect(useStore.getState().toasts.some((t) => t.message.includes('Permanently deleted 4'))).toBe(true)
+    confirm.mockRestore()
+  })
+
   it('passes the whole selection to the move picker', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
     useStore.setState({
@@ -130,7 +187,7 @@ describe('MessageList multi-select', () => {
 
 describe('ReadingPane bulk selection', () => {
   it('shows a bulk action panel instead of a single message', () => {
-    useStore.setState({ selectedUids: [1, 2], detail: null })
+    useStore.setState({ selectedUids: [1, 2], bulkSelecting: true, detail: null })
     render(<ReadingPane dark={false} />)
     expect(screen.getByText('2 messages selected')).toBeInTheDocument()
     const group = screen.getByRole('group', { name: 'Bulk actions for selection' })

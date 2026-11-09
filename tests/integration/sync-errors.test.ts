@@ -38,6 +38,7 @@ function unusedProvider(): MailProvider {
     move: fail,
     copy: fail,
     expungeUids: fail,
+    emptyMailbox: async () => 0,
     append: fail,
     idle: fail,
     close: async () => {}

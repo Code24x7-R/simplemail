@@ -874,6 +874,23 @@ export class MailService {
 
   // -------------------------------------------------------------------- send
 
+  async emptyTrash(accountId: string): Promise<{ deleted: number }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) {
+      throw new Error('Reconnect before emptying Trash')
+    }
+    const folders = this.deps.repo.listFolders(accountId)
+    const trash = findSpecialUse(folders, 'trash') ?? folders.find((f) => /^trash$/i.test(f.name))
+    if (!trash) throw new Error('This account has no Trash folder')
+    const deleted = await runtime.provider.emptyMailbox(trash.path)
+    this.deps.repo.resetFolder(accountId, trash.path)
+    this.deps.repo.updateFolderState(accountId, trash.path, { total: 0, unread: 0 })
+    this.deps.emit('mail:updated', { accountId })
+    return { deleted }
+  }
+
   async sendMessage(
     accountId: string,
     input: {
