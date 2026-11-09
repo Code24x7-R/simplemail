@@ -19,6 +19,7 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Compose / reply / forward, attachments, local draft autosave, SMTP OAuth2 sending.
 - Document attachments separated from inline styling images (logos/backgrounds collapse behind a toggle).
 - Multi-select messages (checkboxes, Ctrl/Cmd+click, Shift+click, select-all) for move, archive, delete, junk and read-state actions; checking a row does not open or mark it read.
+- Create, rename and delete folders/labels (system folders protected); tags are deferred.
 - Empty Trash permanently deletes the Trash mailbox after confirmation.
 - Smart move picker with local suggestions and reasons, undoable moves.
 - Local classification (receipts, lists, promotions, alerts), subscriptions view, unsubscribe.

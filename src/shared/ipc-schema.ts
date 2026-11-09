@@ -25,6 +25,13 @@ export const ipcRequest = {
   'accounts:reauth': z.object({ accountId: id }),
   'mail:folders': z.object({ accountId: id }),
   'mail:sync': z.object({ accountId: id }),
+  'folders:create': z.object({
+    accountId: id,
+    parentPath: folderPath.optional(),
+    name: z.string().min(1).max(120)
+  }),
+  'folders:rename': z.object({ accountId: id, path: folderPath, name: z.string().min(1).max(120) }),
+  'folders:delete': z.object({ accountId: id, path: folderPath, confirm: z.boolean() }),
   'mail:list': z.object({
     accountId: id.optional(),
     folderPath: folderPath.optional(),

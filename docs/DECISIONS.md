@@ -479,3 +479,28 @@ toast rather than queuing a destructive operation. No per-message permanent dele
 **Tests:** component non-contiguous select/deselect, no-open/no-mark-read on checkbox, select-all,
 bulk archive IPC, Trash empty with confirmation; integration moves a message to Trash and verifies
 `emptyTrash` removes only Trash; E2E deletes one message then permanently empties Trash.
+
+## Feature: folder/label CRUD (tags deferred)
+
+Added create, rename and delete for IMAP folders. In Gmail these are labels; the UI calls them
+folders and notes that labels are folders.
+
+- **Create:** “+” in the Folders header (root) or “New subfolder” in a folder’s ⋯ menu. Names are
+  validated by a pure helper (`shared/mail/folders.ts`): non-empty, ≤120 chars, no control
+  characters, no hierarchy separator (use New subfolder), no leading/trailing dot, unique
+  case-insensitively within the parent. The new folder is selected after creation.
+- **Rename:** custom folders only. The server is renamed first, then cached folder paths (and all
+  descendants) are updated; the reading pane follows the new path.
+- **Delete:** custom folders only, with a confirmation. A folder with subfolders must be emptied of
+  subfolders first. Cached messages/folders for the deleted path are removed; Gmail may keep the
+  messages under other labels (the confirmation says so). If the deleted folder was open, the app
+  returns to Inbox.
+- **Protection:** Inbox, Sent, Drafts, Trash, Junk, Archive and other special-use folders cannot
+  be renamed or deleted. Creating a subfolder under them is allowed.
+- **Offline:** all three operations require a connection and fail with an actionable toast rather
+  than queueing structural changes.
+- **Mock IMAP server** now implements CREATE/RENAME/DELETE (including renaming children) so the
+  demo and integration tests exercise the real IMAP client.
+
+**Tags are deferred** (not implemented): no tag UI, schema or IPC. Tags can be revisited later
+without changing the folder model.

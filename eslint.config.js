@@ -52,7 +52,8 @@ export default tseslint.config(
     files: [
       'src/shared/html/sanitize.ts',
       'src/shared/mail/attachments.ts',
-      'src/main/demo/mock-imap.ts'
+      'src/main/demo/mock-imap.ts',
+      'src/shared/mail/folders.ts'
     ],
     rules: { 'no-control-regex': 'off' }
   },

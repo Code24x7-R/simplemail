@@ -10,6 +10,7 @@ import { MovePicker } from './components/MovePicker'
 import { SettingsModal } from './components/SettingsModal'
 import { AboutModal } from './components/AboutModal'
 import { ImportPstModal } from './components/ImportPstModal'
+import { FolderEditorModal } from './components/FolderEditorModal'
 import { RemoveArchiveModal } from './components/RemoveArchiveModal'
 import { Toasts } from './components/Toasts'
 
@@ -115,7 +116,8 @@ export default function App() {
           break
         }
         case 'Escape':
-          if (state.archiveToRemove) state.cancelRemoveArchive()
+          if (state.folderDialog) state.closeFolderDialog()
+          else if (state.archiveToRemove) state.cancelRemoveArchive()
           else if (state.compose) state.closeCompose()
           else if (state.move) state.closeMove()
           else if (state.bulkSelecting) state.clearSelection()
@@ -180,6 +182,7 @@ export default function App() {
       <ComposeModal />
       <MovePicker />
       <ImportPstModal />
+      <FolderEditorModal />
       <RemoveArchiveModal />
       <Toasts />
     </div>

@@ -134,6 +134,18 @@ export class ImapProvider implements MailProvider {
     })
   }
 
+  async createFolder(path: string): Promise<void> {
+    await this.require().mailboxCreate(path)
+  }
+
+  async renameFolder(path: string, newPath: string): Promise<void> {
+    await this.require().mailboxRename(path, newPath)
+  }
+
+  async deleteFolder(path: string): Promise<void> {
+    await this.require().mailboxDelete(path)
+  }
+
   async mailboxState(path: string): Promise<MailboxState> {
     const client = this.require()
     const status = await client.status(path, {

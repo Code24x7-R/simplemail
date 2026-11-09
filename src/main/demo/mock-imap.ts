@@ -472,8 +472,44 @@ export class MockImapServer {
         send(`* OK [HIGHESTMODSEQ 1] Highest`)
         return send(`${tag} OK [${state.readOnly ? 'READ-ONLY' : 'READ-WRITE'}] ${command} completed`)
       }
-      case 'CREATE':
-      case 'DELETE':
+      case 'CREATE': {
+        const name = rest.replace(/^"|"$/g, '')
+        if (!name) return bad('CREATE needs a mailbox name')
+        if (this.findMailbox(name)) return send(`${tag} NO [ALREADYEXISTS] Mailbox already exists`)
+        this.addMailbox(name)
+        return ok()
+      }
+      case 'RENAME': {
+        const match = rest.match(/^("([^"]*)"|\S+)\s+("([^"]*)"|\S+)$/)
+        if (!match) return bad('RENAME needs old and new names')
+        const from = (match[2] ?? match[1]).replace(/^"|"$/g, '')
+        const to = (match[4] ?? match[3]).replace(/^"|"$/g, '')
+        const mailbox = this.findMailbox(from)
+        if (!mailbox) return send(`${tag} NO [NONEXISTENT] Mailbox does not exist`)
+        if (this.findMailbox(to)) return send(`${tag} NO [ALREADYEXISTS] Target mailbox exists`)
+        const oldPath = mailbox.path
+        const entries = [...this.mailboxes.values()]
+        this.mailboxes.clear()
+        for (const entry of entries) {
+          let nextPath = entry.path
+          if (nextPath === oldPath) nextPath = to
+          else if (nextPath.startsWith(`${oldPath}/`)) nextPath = `${to}${nextPath.slice(oldPath.length)}`
+          entry.path = nextPath
+          this.mailboxes.set(nextPath, entry)
+        }
+        return ok()
+      }
+      case 'DELETE': {
+        const name = rest.replace(/^"|"$/g, '')
+        if (!name) return bad('DELETE needs a mailbox name')
+        const mailbox = this.findMailbox(name)
+        if (!mailbox) return send(`${tag} NO [NONEXISTENT] Mailbox does not exist`)
+        if ([...this.mailboxes.keys()].some((path) => path.startsWith(`${mailbox.path}/`))) {
+          return send(`${tag} NO [HASCHILDREN] Mailbox has child folders`)
+        }
+        this.mailboxes.delete(mailbox.path)
+        return ok()
+      }
       case 'SUBSCRIBE':
       case 'UNSUBSCRIBE':
         return ok()

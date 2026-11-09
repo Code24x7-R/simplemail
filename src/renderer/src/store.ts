@@ -11,6 +11,7 @@ import type {
 import type { EventChannel } from '@shared/api'
 import { invoke, errorMessage } from './lib/api'
 import { mergeSettings } from '@shared/settings'
+import { folderLeaf, isPathInside } from '@shared/mail/folders'
 
 export interface AppInfo {
   version: string
@@ -106,6 +107,13 @@ export interface ComposeDraft {
   source?: MessageDetail
 }
 
+export interface FolderDialog {
+  mode: 'create' | 'rename'
+  parentPath?: string
+  path?: string
+  initialName: string
+}
+
 export interface ImportState {
   path: string | null
   starting: boolean
@@ -160,6 +168,7 @@ interface State {
   searchScope: SearchScope
   searching: boolean
   view: 'mail' | 'subscriptions' | 'settings' | 'about'
+  folderDialog: FolderDialog | null
   subscriptions: SubscriptionRow[]
   queueCount: number
   syncProgress: { folder: string; done: number; total: number } | null
@@ -190,6 +199,10 @@ interface State {
   clearSearch(): Promise<void>
   setSearchScope(scope: SearchScope): Promise<void>
   setView(view: State['view']): Promise<void>
+  openFolderDialog(dialog: FolderDialog): void
+  closeFolderDialog(): void
+  submitFolderDialog(name: string): Promise<boolean>
+  deleteFolder(path: string, name: string): Promise<void>
   setSettings(
     patch: Partial<AppSettings> & {
       llmApiKey?: string
@@ -286,6 +299,7 @@ export const useStore = create<State>((set, get) => ({
   search: '',
   searchScope: 'this-account',
   searching: false,
+  folderDialog: null,
   view: 'mail',
   subscriptions: [],
   queueCount: 0,
@@ -576,6 +590,103 @@ export const useStore = create<State>((set, get) => ({
       bulkSelecting: false,
       detail: null
     })
+  },
+
+  openFolderDialog(dialog) {
+    set({ folderDialog: dialog })
+  },
+
+  closeFolderDialog() {
+    set({ folderDialog: null })
+  },
+
+  async submitFolderDialog(name) {
+    const dialog = get().folderDialog
+    const accountId = get().accountId
+    if (!dialog || !accountId) return false
+    try {
+      if (dialog.mode === 'create') {
+        const result = (await invoke('folders:create', {
+          accountId,
+          parentPath: dialog.parentPath,
+          name
+        })) as { folders: Folder[]; path: string }
+        set({ folders: result.folders, folderDialog: null })
+        const folder = result.folders.find((candidate) => candidate.path === result.path)
+        await get().selectTarget({
+          kind: 'mail',
+          accountId,
+          folderPath: result.path,
+          name: folder?.name ?? result.path
+        })
+        get().toast('success', `Created folder “${folder?.name ?? result.path}”`)
+      } else {
+        const path = dialog.path
+        if (!path) return false
+        const result = (await invoke('folders:rename', {
+          accountId,
+          path,
+          name
+        })) as { folders: Folder[]; path: string }
+        const delimiter =
+          get().folders.find((candidate) => candidate.path === path)?.delimiter ??
+          get().folders[0]?.delimiter ??
+          '/'
+        const target = get().target
+        set({ folders: result.folders, folderDialog: null })
+        if (target?.kind === 'mail' && isPathInside(target.folderPath, path, delimiter)) {
+          const suffix = target.folderPath === path ? '' : target.folderPath.slice(path.length)
+          const newFolderPath = `${result.path}${suffix}`
+          set({
+            target: {
+              ...target,
+              folderPath: newFolderPath,
+              name: folderLeaf(newFolderPath, delimiter)
+            },
+            messages: [],
+            selectedUid: null,
+            selectedUids: [],
+            selectionAnchor: null,
+            bulkSelecting: false,
+            detail: null
+          })
+          await get().reloadMessages()
+        }
+        get().toast('success', 'Folder renamed')
+      }
+      return true
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+      return false
+    }
+  },
+
+  async deleteFolder(path, name) {
+    const accountId = get().accountId
+    const folder = get().folders.find((candidate) => candidate.path === path)
+    if (!accountId || !folder) return
+    const delimiter = folder.delimiter || '/'
+    const count = folder.total ?? 0
+    const message =
+      count > 0
+        ? `Delete the folder “${name}” and remove its ${count} cached messages from SimpleMail? Mail may remain in All Mail or other labels on the server.`
+        : `Delete the folder “${name}”?`
+    if (!window.confirm(`${message} This cannot be undone.`)) return
+    try {
+      const result = (await invoke('folders:delete', {
+        accountId,
+        path,
+        confirm: true
+      })) as { folders: Folder[]; deletedMessages: number }
+      const target = get().target
+      set({ folders: result.folders })
+      get().toast('success', `Deleted folder “${name}”`)
+      if (target?.kind === 'mail' && isPathInside(target.folderPath, path, delimiter)) {
+        await get().selectAccount(accountId)
+      }
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
   },
 
   async setView(view) {

@@ -6,6 +6,7 @@ import { MessageList } from '@renderer/components/MessageList'
 import { ComposeModal } from '@renderer/components/ComposeModal'
 import { RemoveArchiveModal } from '@renderer/components/RemoveArchiveModal'
 import { ReadingPane } from '@renderer/components/ReadingPane'
+import { FolderEditorModal } from '@renderer/components/FolderEditorModal'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -244,6 +245,94 @@ describe('archive import completion', () => {
     expect(useStore.getState().archives.map((a) => a.id)).toEqual(['arc-1'])
     expect(useStore.getState().expandedArchiveId).toBe('arc-1')
     invoke.mockImplementation(original as never)
+  })
+})
+
+describe('FolderEditorModal', () => {
+  it('creates a folder and selects it', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'folders:create') {
+        return {
+          folders: [
+            {
+              accountId: 'a1',
+              path: 'Projects',
+              name: 'Projects',
+              delimiter: '/',
+              specialUse: 'none',
+              attributes: []
+            }
+          ],
+          path: 'Projects'
+        }
+      }
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      folderDialog: { mode: 'create', initialName: '' }
+    })
+    render(<FolderEditorModal />)
+    fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'Projects' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create folder' }))
+    await new Promise((r) => setTimeout(r, 40))
+    expect(invoke).toHaveBeenCalledWith('folders:create', {
+      accountId: 'a1',
+      parentPath: undefined,
+      name: 'Projects'
+    })
+    expect(useStore.getState().folderDialog).toBeNull()
+    expect(useStore.getState().target).toMatchObject({ kind: 'mail', folderPath: 'Projects' })
+  })
+
+  it('renames a folder and updates the current target', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'folders:rename') {
+        return {
+          folders: [
+            {
+              accountId: 'a1',
+              path: 'Work',
+              name: 'Work',
+              delimiter: '/',
+              specialUse: 'none',
+              attributes: []
+            }
+          ],
+          path: 'Work'
+        }
+      }
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      folders: [
+        {
+          accountId: 'a1',
+          path: 'Projects',
+          name: 'Projects',
+          delimiter: '/',
+          specialUse: 'none',
+          attributes: []
+        }
+      ],
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'Projects', name: 'Projects' },
+      folderDialog: { mode: 'rename', path: 'Projects', initialName: 'Projects' }
+    })
+    render(<FolderEditorModal />)
+    fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'Work' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Rename folder' }))
+    await new Promise((r) => setTimeout(r, 40))
+    expect(invoke).toHaveBeenCalledWith('folders:rename', {
+      accountId: 'a1',
+      path: 'Projects',
+      name: 'Work'
+    })
+    expect(useStore.getState().target).toMatchObject({ folderPath: 'Work', name: 'Work' })
   })
 })
 

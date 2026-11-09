@@ -35,11 +35,14 @@ export function Sidebar() {
   const openCompose = useStore((s) => s.openCompose)
   const pickPst = useStore((s) => s.pickPst)
   const requestRemoveArchive = useStore((s) => s.requestRemoveArchive)
+  const openFolderDialog = useStore((s) => s.openFolderDialog)
+  const deleteFolder = useStore((s) => s.deleteFolder)
   const setView = useStore((s) => s.setView)
   const toast = useStore((s) => s.toast)
   const [showAdd, setShowAdd] = useState(false)
   const [archiveFolders, setArchiveFolders] = useState<Record<string, Array<{ path: string; name: string; depth: number; messageCount: number }>>>({})
   const [openArchive, setOpenArchive] = useState<string | null>(null)
+  const [folderMenu, setFolderMenu] = useState<string | null>(null)
   const expandedArchiveId = useStore((s) => s.expandedArchiveId)
   const [busy, setBusy] = useState(false)
 
@@ -155,54 +158,117 @@ export function Sidebar() {
           <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Folders
           </span>
-          <button
-            className="rounded px-1 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-            onClick={() => void syncNow()}
-            title="Sync now"
-          >
-            Sync
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              className="rounded px-1 text-[13px] font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="New folder"
+              title="New folder"
+              onClick={() => openFolderDialog({ mode: 'create', initialName: '' })}
+            >
+              +
+            </button>
+            <button
+              className="rounded px-1 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              onClick={() => void syncNow()}
+              title="Sync now"
+            >
+              Sync
+            </button>
+          </div>
         </div>
         {[...folders].sort(folderSort).map((folder) => (
-          <button
-            key={folder.path}
-            onClick={() =>
-              currentAccount &&
-              void selectTarget({
-                kind: 'mail',
-                accountId: currentAccount.id,
-                folderPath: folder.path,
-                name: folder.name
-              })
-            }
-            className={`mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${
-              isActive('mail', folder.path)
-                ? 'bg-blue-50 font-medium text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
-                : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
-            }`}
-          >
-            <span className="w-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
-              {folder.specialUse === 'inbox'
-                ? '▣'
-                : folder.specialUse === 'sent'
-                  ? '↗'
-                  : folder.specialUse === 'drafts'
-                    ? '✎'
-                    : folder.specialUse === 'junk'
-                      ? '⊘'
-                      : folder.specialUse === 'trash'
-                        ? '🗑'
-                        : folder.specialUse === 'archive'
-                          ? '▤'
-                          : '▢'}
-            </span>
-            <span className="flex-1 truncate">{SPECIAL_LABEL[folder.specialUse] || folder.name}</span>
-            {folder.unread ? (
-              <span className="rounded-full bg-blue-700 px-1.5 text-[10px] font-semibold text-white">
-                {folder.unread}
-              </span>
-            ) : null}
-          </button>
+          <div key={folder.path}>
+            <div className="group flex items-center">
+              <button
+                onClick={() => {
+                  setFolderMenu(null)
+                  if (currentAccount) {
+                    void selectTarget({
+                      kind: 'mail',
+                      accountId: currentAccount.id,
+                      folderPath: folder.path,
+                      name: folder.name
+                    })
+                  }
+                }}
+                className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${
+                  isActive('mail', folder.path)
+                    ? 'bg-blue-50 font-medium text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
+                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <span className="w-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                  {folder.specialUse === 'inbox'
+                    ? '▣'
+                    : folder.specialUse === 'sent'
+                      ? '↗'
+                      : folder.specialUse === 'drafts'
+                        ? '✎'
+                        : folder.specialUse === 'junk'
+                          ? '⊘'
+                          : folder.specialUse === 'trash'
+                            ? '🗑'
+                            : folder.specialUse === 'archive'
+                              ? '▤'
+                              : '▢'}
+                </span>
+                <span className="flex-1 truncate">{SPECIAL_LABEL[folder.specialUse] || folder.name}</span>
+                {folder.unread ? (
+                  <span className="rounded-full bg-blue-700 px-1.5 text-[10px] font-semibold text-white">
+                    {folder.unread}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                className="mr-1 rounded px-1 text-[13px] text-slate-400 opacity-60 hover:bg-slate-100 hover:text-slate-700 hover:opacity-100 focus:opacity-100 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                aria-label={`Folder actions for ${folder.name}`}
+                aria-expanded={folderMenu === folder.path}
+                title="Folder actions"
+                onClick={() => setFolderMenu((current) => (current === folder.path ? null : folder.path))}
+              >
+                ⋯
+              </button>
+            </div>
+            {folderMenu === folder.path && (
+              <div className="mb-1 ml-6 flex flex-wrap gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  className="rounded px-1.5 py-0.5 hover:bg-slate-200 dark:hover:bg-slate-700"
+                  onClick={() => {
+                    openFolderDialog({ mode: 'create', parentPath: folder.path, initialName: '' })
+                    setFolderMenu(null)
+                  }}
+                >
+                  New subfolder
+                </button>
+                {folder.specialUse === 'none' && (
+                  <button
+                    className="rounded px-1.5 py-0.5 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    onClick={() => {
+                      openFolderDialog({
+                        mode: 'rename',
+                        path: folder.path,
+                        initialName: folder.name
+                      })
+                      setFolderMenu(null)
+                    }}
+                  >
+                    Rename
+                  </button>
+                )}
+                {folder.specialUse === 'none' && (
+                  <button
+                    className="rounded px-1.5 py-0.5 text-red-800 hover:bg-red-50 dark:text-red-200 dark:hover:bg-red-950"
+                    onClick={() => {
+                      setFolderMenu(null)
+                      void deleteFolder(folder.path, folder.name)
+                    }}
+                  >
+                    Delete folder
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         ))}
 
         <div className="mt-3 flex items-center justify-between px-2">

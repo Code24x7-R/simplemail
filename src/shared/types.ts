@@ -189,6 +189,9 @@ export interface TokenStore {
 export interface MailProvider {
   connect(auth: MailAuth): Promise<Capabilities>
   listFolders(): Promise<RemoteFolder[]>
+  createFolder(path: string): Promise<void>
+  renameFolder(path: string, newPath: string): Promise<void>
+  deleteFolder(path: string): Promise<void>
   mailboxState(path: string): Promise<MailboxState>
   /** Fetch headers for an inclusive UID range. */
   fetchHeaders(path: string, fromUid: number, toUid: number): Promise<RemoteHeader[]>

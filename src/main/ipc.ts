@@ -143,6 +143,21 @@ export function registerIpc(deps: IpcDeps): void {
       case 'mail:sync':
         return deps.mail.syncAccount((data as IpcRequestMap['mail:sync']).accountId)
 
+      case 'folders:create': {
+        const params = data as IpcRequestMap['folders:create']
+        return deps.mail.createFolder(params.accountId, params.parentPath, params.name)
+      }
+
+      case 'folders:rename': {
+        const params = data as IpcRequestMap['folders:rename']
+        return deps.mail.renameFolder(params.accountId, params.path, params.name)
+      }
+
+      case 'folders:delete': {
+        const params = data as IpcRequestMap['folders:delete']
+        return deps.mail.deleteFolder(params.accountId, params.path, params.confirm)
+      }
+
       case 'mail:list': {
         const params = data as IpcRequestMap['mail:list']
         if (params.archiveId) {

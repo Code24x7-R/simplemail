@@ -19,6 +19,13 @@ import { TokenManager } from '@shared/oauth/token-manager'
 import type { RefreshFn } from '@shared/oauth/token-manager'
 import { planMoveCommands, planSync, chunkUids } from '@shared/mail/imap-command'
 import { findSpecialUse, junkFolderName } from '@shared/mail/folder-map'
+import {
+  findCaseInsensitive,
+  folderParent,
+  folderPath,
+  isPathInside,
+  validateFolderName
+} from '@shared/mail/folders'
 import { parseListUnsubscribe, listIdValue, type HeaderMap } from '@shared/mail/headers'
 import { emailDomain } from '@shared/mail/addresses'
 import { assessSender } from '@shared/sort/assess'
@@ -353,6 +360,96 @@ export class MailService {
   }
 
   // --------------------------------------------------------------------- sync
+
+  private async refreshFolders(runtime: Runtime): Promise<Folder[]> {
+    const remote = await runtime.provider.listFolders()
+    this.deps.repo.upsertFolders(runtime.account.id, remote.map((f) => ({ ...f, accountId: runtime.account.id })))
+    return this.deps.repo.listFolders(runtime.account.id)
+  }
+
+  async createFolder(
+    accountId: string,
+    parentPath: string | undefined,
+    name: string
+  ): Promise<{ folders: Folder[]; path: string }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Reconnect before creating a folder')
+    const folders = this.deps.repo.listFolders(accountId)
+    const delimiter = folders[0]?.delimiter || '/'
+    const check = validateFolderName(name, delimiter)
+    if (!check.ok || !check.name) throw new Error(check.error)
+    if (parentPath && !folders.some((folder) => folder.path === parentPath)) {
+      throw new Error('The parent folder no longer exists')
+    }
+    const path = folderPath(parentPath, check.name, delimiter)
+    if (findCaseInsensitive(folders.map((folder) => folder.path), path)) {
+      throw new Error('A folder with that name already exists here')
+    }
+    await runtime.provider.createFolder(path)
+    const updated = await this.refreshFolders(runtime)
+    this.deps.emit('mail:updated', { accountId })
+    return { folders: updated, path }
+  }
+
+  async renameFolder(
+    accountId: string,
+    path: string,
+    name: string
+  ): Promise<{ folders: Folder[]; path: string }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Reconnect before renaming a folder')
+    const folders = this.deps.repo.listFolders(accountId)
+    const folder = folders.find((candidate) => candidate.path === path)
+    if (!folder) throw new Error('Folder not found')
+    if (folder.specialUse !== 'none') {
+      throw new Error('Inbox and other system folders cannot be renamed')
+    }
+    const delimiter = folder.delimiter || '/'
+    const check = validateFolderName(name, delimiter)
+    if (!check.ok || !check.name) throw new Error(check.error)
+    const newPath = folderPath(folderParent(path, delimiter), check.name, delimiter)
+    if (newPath === path) return { folders, path }
+    if (findCaseInsensitive(folders.map((candidate) => candidate.path), newPath)) {
+      throw new Error('A folder with that name already exists here')
+    }
+    await runtime.provider.renameFolder(path, newPath)
+    this.deps.repo.renameFolderPath(accountId, path, newPath, delimiter)
+    const updated = await this.refreshFolders(runtime)
+    this.deps.emit('mail:updated', { accountId })
+    return { folders: updated, path: newPath }
+  }
+
+  async deleteFolder(
+    accountId: string,
+    path: string,
+    confirm: boolean
+  ): Promise<{ folders: Folder[]; deletedMessages: number }> {
+    if (!confirm) throw new Error('Removing a folder needs confirmation')
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Reconnect before deleting a folder')
+    const folders = this.deps.repo.listFolders(accountId)
+    const folder = folders.find((candidate) => candidate.path === path)
+    if (!folder) throw new Error('Folder not found')
+    if (folder.specialUse !== 'none') {
+      throw new Error('Inbox and other system folders cannot be deleted')
+    }
+    const delimiter = folder.delimiter || '/'
+    if (folders.some((candidate) => isPathInside(candidate.path, path, delimiter) && candidate.path !== path)) {
+      throw new Error('Move or delete its subfolders first')
+    }
+    const deletedMessages = this.deps.repo.countMessages({ accountId, folderPath: path })
+    await runtime.provider.deleteFolder(path)
+    this.deps.repo.deleteFolderLocal(accountId, path, delimiter)
+    const updated = await this.refreshFolders(runtime)
+    this.deps.emit('mail:updated', { accountId })
+    return { folders: updated, deletedMessages }
+  }
 
   async syncAccount(accountId: string, folders?: string[]): Promise<{ ok: boolean; folders: number }> {
     const account = this.deps.repo.getAccount(accountId)

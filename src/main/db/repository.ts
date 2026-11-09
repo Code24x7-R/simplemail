@@ -232,6 +232,51 @@ export class Repository {
     }))
   }
 
+  /** Renames a cached folder and all cached descendants after an IMAP RENAME. */
+  renameFolderPath(accountId: string, oldPath: string, newPath: string, delimiter: string): void {
+    const rows = this.db
+      .prepare(`SELECT id, path FROM folders WHERE account_id = ?`)
+      .all(accountId) as Array<{ id: number; path: string }>
+    const update = this.db.prepare(`UPDATE folders SET path = ?, name = ? WHERE id = ?`)
+    const tx = this.db.transaction(() => {
+      for (const row of rows) {
+        if (row.path !== oldPath && !row.path.startsWith(`${oldPath}${delimiter}`)) continue
+        const suffix = row.path === oldPath ? '' : row.path.slice(oldPath.length)
+        const nextPath = `${newPath}${suffix}`
+        const leaf = nextPath.slice(nextPath.lastIndexOf(delimiter) + 1) || nextPath
+        update.run(nextPath, leaf, row.id)
+      }
+    })
+    tx()
+  }
+
+  /** Drops cached folders and their messages after an IMAP DELETE. */
+  deleteFolderLocal(accountId: string, path: string, delimiter: string): void {
+    const folders = this.db
+      .prepare(`SELECT id, path FROM folders WHERE account_id = ?`)
+      .all(accountId) as Array<{ id: number; path: string }>
+    const targets = folders.filter(
+      (folder) => folder.path === path || folder.path.startsWith(`${path}${delimiter}`)
+    )
+    const tx = this.db.transaction(() => {
+      for (const folder of targets) {
+        const ids = this.db
+          .prepare(`SELECT id FROM messages WHERE folder_id = ?`)
+          .all(folder.id) as Array<{ id: number }>
+        this.db.prepare(`DELETE FROM messages WHERE folder_id = ?`).run(folder.id)
+        for (const row of ids) {
+          try {
+            this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`).run(row.id)
+          } catch {
+            /* ignore missing fts rows */
+          }
+        }
+        this.db.prepare(`DELETE FROM folders WHERE id = ?`).run(folder.id)
+      }
+    })
+    tx()
+  }
+
   getFolder(accountId: string, path: string): Folder | null {
     return this.listFolders(accountId).find((f) => f.path === path) ?? null
   }

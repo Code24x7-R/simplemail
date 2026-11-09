@@ -240,3 +240,40 @@ describe('empty trash', () => {
     expect(mail.listMessages({ accountId: account.id, folderPath: 'Trash' })).toHaveLength(0)
   })
 })
+
+describe('folder CRUD', () => {
+  it('creates, renames and deletes custom folders against the server', async () => {
+    const created = await mail.createFolder(account.id, undefined, 'Projects')
+    expect(created.path).toBe('Projects')
+    expect(created.folders.some((f) => f.path === 'Projects')).toBe(true)
+    expect(imap.mailboxes.has('Projects')).toBe(true)
+
+    await expect(mail.createFolder(account.id, undefined, 'projects')).rejects.toThrow(/already exists/i)
+    await expect(mail.createFolder(account.id, 'MissingParent', 'Child')).rejects.toThrow(/parent folder/i)
+    await expect(mail.createFolder(account.id, undefined, 'bad/name')).rejects.toThrow(/separator/i)
+
+    const child = await mail.createFolder(account.id, 'Projects', '2025')
+    expect(child.path).toBe('Projects/2025')
+    expect(imap.mailboxes.has('Projects/2025')).toBe(true)
+
+    const renamed = await mail.renameFolder(account.id, 'Projects', 'Work')
+    expect(renamed.path).toBe('Work')
+    const foldersAfterRename = await mail.folders(account.id)
+    expect(foldersAfterRename.map((f) => f.path)).toEqual(
+      expect.arrayContaining(['Work', 'Work/2025'])
+    )
+    expect(imap.mailboxes.has('Work')).toBe(true)
+    expect(imap.mailboxes.has('Work/2025')).toBe(true)
+    expect(imap.mailboxes.has('Projects')).toBe(false)
+
+    await expect(mail.renameFolder(account.id, 'INBOX', 'Inbox2')).rejects.toThrow(/system folders/i)
+    await expect(mail.deleteFolder(account.id, 'Work', true)).rejects.toThrow(/subfolders/i)
+    await expect(mail.deleteFolder(account.id, 'INBOX', true)).rejects.toThrow(/system folders/i)
+
+    const deletedChild = await mail.deleteFolder(account.id, 'Work/2025', true)
+    expect(deletedChild.folders.some((f) => f.path === 'Work/2025')).toBe(false)
+    const deletedParent = await mail.deleteFolder(account.id, 'Work', true)
+    expect(deletedParent.folders.some((f) => f.path === 'Work')).toBe(false)
+    expect(imap.mailboxes.has('Work')).toBe(false)
+  })
+})
