@@ -140,6 +140,11 @@ export function registerIpc(deps: IpcDeps): void {
       case 'mail:folders':
         return deps.mail.folders((data as IpcRequestMap['mail:folders']).accountId)
 
+      case 'contacts:recent': {
+        const params = data as IpcRequestMap['contacts:recent']
+        return deps.mail.recentContacts(params.accountId, params.limit)
+      }
+
       case 'mail:sync':
         return deps.mail.syncAccount((data as IpcRequestMap['mail:sync']).accountId)
 
@@ -176,15 +181,20 @@ export function registerIpc(deps: IpcDeps): void {
           folderPath: params.folderPath,
           offset: params.offset,
           limit: params.limit,
-          unreadOnly: params.unreadOnly,
-          category: params.category
+          unreadOnly: params.filter === 'unread',
+          starredOnly: params.filter === 'starred',
+          hasAttachments: params.filter === 'attachments',
+          category: params.category,
+          sort: params.sort
         })
         return {
           messages,
           total: deps.mail.countMessages({
             accountId: params.accountId,
             folderPath: params.folderPath,
-            unreadOnly: params.unreadOnly,
+            unreadOnly: params.filter === 'unread',
+            starredOnly: params.filter === 'starred',
+            hasAttachments: params.filter === 'attachments',
             category: params.category
           })
         }
@@ -230,6 +240,11 @@ export function registerIpc(deps: IpcDeps): void {
       case 'mail:send': {
         const params = data as IpcRequestMap['mail:send']
         return deps.mail.sendMessage(params.accountId, params)
+      }
+
+      case 'mail:saveDraft': {
+        const params = data as IpcRequestMap['mail:saveDraft']
+        return deps.mail.saveDraft(params.accountId, params)
       }
 
       case 'mail:search': {

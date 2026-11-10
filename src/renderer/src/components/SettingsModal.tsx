@@ -73,9 +73,13 @@ export function SettingsModal() {
               <option value="allow">Allow for all senders</option>
             </select>
           </Field>
-          <label className="mb-3 flex items-center gap-2 text-[12.5px]">
+          <label className="mb-2 flex items-center gap-2 text-[12.5px]">
             <input type="checkbox" checked={draft.hidePromotions} onChange={(e) => patch('hidePromotions', e.target.checked)} />
             Hide promotions from the Inbox view (never moves mail)
+          </label>
+          <label className="mb-3 flex items-center gap-2 text-[12.5px]">
+            <input type="checkbox" checked={draft.threading} onChange={(e) => patch('threading', e.target.checked)} />
+            Group messages by conversation (threads)
           </label>
           <Field label="Local cache cap (MB)">
             <input

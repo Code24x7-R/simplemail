@@ -14,6 +14,7 @@ export const defaultSettings: AppSettings = {
   llmMaxChars: 6000,
   oauthClientIds: {},
   oauthTenant: 'common',
+  threading: false,
   downloadFolder: '',
   unsubFollowUpDays: 14
 }
@@ -31,6 +32,7 @@ export const settingsSchema = z.object({
   llmMaxChars: z.number().int().min(500).max(50_000).default(6000),
   oauthClientIds: z.record(z.string(), z.string()).default({}),
   oauthTenant: z.string().default('common'),
+  threading: z.boolean().default(false),
   downloadFolder: z.string().default(''),
   unsubFollowUpDays: z.number().int().min(1).max(365).default(14)
 })

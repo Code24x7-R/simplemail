@@ -316,9 +316,10 @@ export class ImapProvider implements MailProvider {
     return state.exists
   }
 
-  async append(path: string, raw: Uint8Array, flags?: string[]): Promise<void> {
+  async append(path: string, raw: Uint8Array, flags?: string[]): Promise<{ uid?: number }> {
     const client = this.require()
-    await client.append(path, Buffer.from(raw), flags)
+    const result = await client.append(path, Buffer.from(raw), flags)
+    return { uid: result && typeof result === 'object' && 'uid' in result ? result.uid : undefined }
   }
 
   async idle(path: string, onEvent: () => void): Promise<{ stop(): Promise<void> }> {

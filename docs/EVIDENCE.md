@@ -63,6 +63,7 @@ Commands used:
 | MAIL-10 | failed | Threading is not built (Should). |
 | MAIL-11 | automated-pass | Folder/label CRUD: create (root and subfolder), rename with descendant path updates, delete with confirmation and children guard; system folders protected; pure name validation; mock IMAP CREATE/RENAME/DELETE; component + integration + E2E. Tags deferred. |
 | MAIL-12 | automated-pass | Daily workflow completion: Reply All (To/Cc/self-exclusion), star/unstar for message and batch, mark-all-read in folder, undo for Archive/Delete; optimistic read/star state; shortcut `u`/`s`/`a`. Component + integration + E2E; workflow review in `docs/WORKFLOW-REVIEW.md`. |
+| MAIL-13 | automated-pass | Second completion pass: server-side drafts (save/replace/edit/delete-after-send), forward document attachments by reference, recent-recipient autocomplete, quick list filters/sort, optional conversation threading, move-destination MRU. Unit + component + integration + E2E; limitations in WORKFLOW-REVIEW. |
 
 ## Safe HTML rendering
 

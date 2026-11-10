@@ -66,6 +66,9 @@ export interface MessageSummary {
   category?: Category
   categoryConfidence?: number
   archiveId?: string
+  threadKey?: string
+  inReplyTo?: string
+  references?: string[]
 }
 
 export type AttachmentKind = 'attachment' | 'inline'
@@ -118,6 +121,16 @@ export interface RemoteHeader {
   inReplyTo?: string
   references: string[]
   headers: Record<string, string[]>
+}
+
+export interface RemoteAttachmentRef {
+  accountId: string
+  folderPath: string
+  uid: number
+  attachmentId: string
+  filename: string
+  size: number
+  mimeType: string
 }
 
 export interface RemoteAttachment {
@@ -206,7 +219,7 @@ export interface MailProvider {
   emptyMailbox(path: string): Promise<number>
   /** Marks every message in the mailbox as seen. */
   markAllSeen(path: string): Promise<void>
-  append(path: string, raw: Uint8Array, flags?: string[]): Promise<void>
+  append(path: string, raw: Uint8Array, flags?: string[]): Promise<{ uid?: number }>
   idle(path: string, onEvent: () => void): Promise<{ stop(): Promise<void> }>
   close(): Promise<void>
 }
@@ -336,6 +349,7 @@ export interface AppSettings {
   llmMaxChars: number
   oauthClientIds: Partial<Record<ProviderId, string>>
   oauthTenant: string
+  threading: boolean
   downloadFolder: string
   unsubFollowUpDays: number
 }

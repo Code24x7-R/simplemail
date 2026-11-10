@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageSummary } from '@shared/types'
 import { useStore, type SearchScope } from '../store'
 
@@ -31,6 +31,7 @@ function Row({
   focused,
   selectable,
   showCheckbox,
+  threadCount,
   onOpen,
   onToggle,
   onRange
@@ -40,6 +41,7 @@ function Row({
   focused: boolean
   selectable: boolean
   showCheckbox: boolean
+  threadCount?: number
   onOpen: () => void
   onToggle: () => void
   onRange: () => void
@@ -88,7 +90,14 @@ function Row({
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-2">
           <span className={`truncate text-[13px] ${unread ? 'font-semibold' : 'font-normal'}`}>{name}</span>
-          <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">{formatDate(message.date)}</span>
+          <span className="flex shrink-0 items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+            {threadCount && threadCount > 1 ? (
+              <span className="rounded-full bg-slate-200 px-1.5 text-[9.5px] font-medium text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                {threadCount}
+              </span>
+            ) : null}
+            {formatDate(message.date)}
+          </span>
         </span>
         <span className={`mt-0.5 block truncate text-[13px] ${unread ? 'font-medium' : 'text-slate-700 dark:text-slate-300'}`}>
           {message.flags.flagged ? <span className="mr-1 text-amber-500">★</span> : null}
@@ -127,6 +136,11 @@ export function MessageList() {
   const search = useStore((s) => s.search)
   const searchScope = useStore((s) => s.searchScope)
   const setSearchScope = useStore((s) => s.setSearchScope)
+  const listFilter = useStore((s) => s.listFilter)
+  const listSort = useStore((s) => s.listSort)
+  const setListFilter = useStore((s) => s.setListFilter)
+  const setListSort = useStore((s) => s.setListSort)
+  const threading = useStore((s) => s.settings.threading)
   const archives = useStore((s) => s.archives)
   const folders = useStore((s) => s.folders)
   const emptyTrash = useStore((s) => s.emptyTrash)
@@ -159,10 +173,28 @@ export function MessageList() {
 
   const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 5)
   const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + 10
-  const visible = messages.slice(start, start + visibleCount)
+  const threaded = threading && !search.trim() && target?.kind === 'mail'
+  const items = useMemo(() => {
+    if (!threaded) {
+      return messages.map((message) => ({ key: `m-${message.id}`, latest: message, count: 1 }))
+    }
+    const groups = new Map<string, { key: string; latest: MessageSummary; count: number }>()
+    for (const message of messages) {
+      const key = message.threadKey || message.messageId || `u-${message.uid}`
+      const existing = groups.get(key)
+      if (!existing) {
+        groups.set(key, { key: `t-${key}`, latest: message, count: 1 })
+      } else {
+        existing.count += 1
+        if (message.date > existing.latest.date) existing.latest = message
+      }
+    }
+    return [...groups.values()]
+  }, [messages, threaded])
+  const visible = items.slice(start, start + visibleCount)
 
   const title = target?.kind === 'virtual' ? 'Subscriptions' : (target?.name ?? 'Mail')
-  const selectable = !search.trim() && target?.kind === 'mail'
+  const selectable = !search.trim() && target?.kind === 'mail' && !threaded
   const isTrash =
     target?.kind === 'mail' &&
     folders.find((folder) => folder.path === target.folderPath)?.specialUse === 'trash'
@@ -290,6 +322,40 @@ export function MessageList() {
             </button>
           </div>
         )}
+        {target?.kind === 'mail' && !search.trim() && (
+          <div className="mt-1 flex items-center gap-2 text-[10.5px] text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-1">
+              <label htmlFor="list-filter">Show</label>
+              <select
+                id="list-filter"
+                aria-label="Filter messages"
+                value={listFilter}
+                onChange={(event) => void setListFilter(event.target.value as typeof listFilter)}
+                className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[10.5px] dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="all">All</option>
+                <option value="unread">Unread</option>
+                <option value="starred">Starred</option>
+                <option value="attachments">Attachments</option>
+              </select>
+            </span>
+            <span className="flex items-center gap-1">
+              <label htmlFor="list-sort">Sort</label>
+              <select
+                id="list-sort"
+                aria-label="Sort messages"
+                value={listSort}
+                onChange={(event) => void setListSort(event.target.value as typeof listSort)}
+                className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[10.5px] dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="sender">Sender</option>
+                <option value="subject">Subject</option>
+              </select>
+            </span>
+          </div>
+        )}
         <div className="mt-1 flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
           <label htmlFor="search-scope">Search in</label>
           <select
@@ -320,21 +386,22 @@ export function MessageList() {
       >
         {!loading && messages.length === 0 && (
           <div className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-            {search ? 'No messages match this search.' : 'This folder is empty.'}
+            {search ? 'No messages match this search.' : listFilter !== 'all' ? 'No messages match this filter.' : 'This folder is empty.'}
           </div>
         )}
-        <div style={{ height: messages.length * ROW_HEIGHT, position: 'relative' }}>
-          {visible.map((message, i) => (
-            <div key={message.id} style={{ position: 'absolute', top: (start + i) * ROW_HEIGHT, left: 0, right: 0 }}>
+        <div style={{ height: items.length * ROW_HEIGHT, position: 'relative' }}>
+          {visible.map((item, i) => (
+            <div key={item.key} style={{ position: 'absolute', top: (start + i) * ROW_HEIGHT, left: 0, right: 0 }}>
               <Row
-                message={message}
-                selected={selectedUids.includes(message.uid)}
-                focused={message.uid === selectedUid}
+                message={item.latest}
+                threadCount={item.count}
+                selected={selectedUids.includes(item.latest.uid)}
+                focused={item.latest.uid === selectedUid}
                 selectable={selectable}
                 showCheckbox={selectable && bulkSelecting}
-                onOpen={() => void openMessage(message.uid)}
-                onToggle={() => toggleSelected(message.uid)}
-                onRange={() => selectRange(message.uid)}
+                onOpen={() => void openMessage(item.latest.uid)}
+                onToggle={() => toggleSelected(item.latest.uid)}
+                onRange={() => selectRange(item.latest.uid)}
               />
             </div>
           ))}

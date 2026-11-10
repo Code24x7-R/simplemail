@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { invoke, errorMessage } from '../lib/api'
 
@@ -7,8 +7,26 @@ export function ComposeModal() {
   const update = useStore((s) => s.updateCompose)
   const close = useStore((s) => s.closeCompose)
   const send = useStore((s) => s.sendCompose)
+  const saveDraftToServer = useStore((s) => s.saveDraftToServer)
   const toast = useStore((s) => s.toast)
+  const accountId = useStore((s) => s.accountId)
   const [busy, setBusy] = useState(false)
+  const [savingDraft, setSavingDraft] = useState(false)
+  const [contacts, setContacts] = useState<Array<{ address: string; name: string }>>([])
+  const composeOpen = Boolean(compose)
+
+  useEffect(() => {
+    if (!composeOpen || !accountId) return
+    let active = true
+    void invoke('contacts:recent', { accountId, limit: 100 })
+      .then((result) => {
+        if (active && Array.isArray(result)) setContacts(result as Array<{ address: string; name: string }>)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [composeOpen, accountId])
 
   if (!compose) return null
 
@@ -42,6 +60,7 @@ export function ComposeModal() {
               value={compose.to}
               onChange={(e) => update({ to: e.target.value })}
               aria-label="To"
+              list="compose-contacts"
               placeholder="name@example.com"
               autoFocus
             />
@@ -53,6 +72,7 @@ export function ComposeModal() {
               value={compose.cc}
               onChange={(e) => update({ cc: e.target.value })}
               aria-label="Cc"
+              list="compose-contacts"
               placeholder="optional"
             />
           </label>
@@ -66,6 +86,13 @@ export function ComposeModal() {
             />
           </label>
         </div>
+        <datalist id="compose-contacts">
+          {contacts.map((contact) => (
+            <option key={contact.address} value={contact.address}>
+              {contact.name}
+            </option>
+          ))}
+        </datalist>
         <textarea
           className="min-h-0 flex-1 resize-none border-0 px-4 py-3 text-[13px] leading-relaxed outline-none dark:bg-slate-900"
           value={compose.text}
@@ -92,6 +119,17 @@ export function ComposeModal() {
           <div className="flex gap-2">
             <button className="rounded border px-2 py-1 text-[12px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void pickFiles()}>
               Attach files
+            </button>
+            <button
+              className="rounded border px-2 py-1 text-[12px] hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              disabled={savingDraft}
+              onClick={async () => {
+                setSavingDraft(true)
+                await saveDraftToServer()
+                setSavingDraft(false)
+              }}
+            >
+              {savingDraft ? 'Saving…' : 'Save draft'}
             </button>
             <span className="self-center text-[10.5px] text-slate-500">Nothing is sent until you press Send.</span>
           </div>

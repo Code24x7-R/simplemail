@@ -567,3 +567,22 @@ Reviewed all implemented email workflows and closed the highest-value daily-use 
 See `docs/WORKFLOW-REVIEW.md` for the full coverage table and remaining prioritised gaps. The main
 remaining daily-use gaps are server-side drafts, forwarding original attachments, recipient
 autocomplete, and quick list filters.
+
+## Core workflow completion pass 2 (CORE-05)
+
+- **Server drafts:** `mail:saveDraft` appends a raw draft to the Drafts folder (`\Draft`, `\Seen`),
+  replaces the previous draft UID (STORE `\Deleted` + UID EXPUNGE), syncs the folder, and deletes
+  the draft after a successful send. `Edit draft` in the reading pane reloads it into Compose.
+  Manual save only (local autosave continues); not continuous server autosync.
+- **Forward attachments:** document attachments (not inline styling images) are carried by
+  reference (`RemoteAttachmentRef`) and fetched in the main process at send/save time. Forwarding
+  from imported PST archives remains body-only because the send path is account-bound.
+- **Recipient autocomplete:** `contacts:recent` aggregates cached From/To/Cc addresses; Compose
+  feeds them to native `<datalist>` for To/Cc.
+- **Quick filters/sort:** backend `listMessages`/`countMessages` support unread/starred/attachment
+  filters and newest/oldest/sender/subject sorting; UI exposes two compact selects.
+- **Threading:** `threadKeyFor` derives a stable key (root References → In-Reply-To → Message-ID);
+  summaries carry it; the list can group into conversation rows and the reading pane shows a
+  conversation strip. Off by default, same-folder only, no per-thread collapse.
+- **Move MRU:** last five successful move destinations per account, stored in localStorage, shown
+  as “Recent folders” in the picker.

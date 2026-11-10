@@ -35,6 +35,8 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const clearSelection = useStore((s) => s.clearSelection)
   const toggleRead = useStore((s) => s.toggleRead)
   const toggleStar = useStore((s) => s.toggleStar)
+  const editDraft = useStore((s) => s.editDraft)
+  const threading = useStore((s) => s.settings.threading)
   const messages = useStore((s) => s.messages)
   const [showInlineImages, setShowInlineImages] = useState(false)
 
@@ -108,6 +110,16 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   }
 
   const isArchive = Boolean(detail.archiveId) || target?.kind === 'archive'
+  const isDraft = folders.some(
+    (folder) => folder.path === detail.folderPath && folder.specialUse === 'drafts'
+  )
+  const threadMessages =
+    threading && detail.threadKey
+      ? messages
+          .filter((message) => message.threadKey === detail.threadKey)
+          .slice()
+          .sort((a, b) => a.date - b.date)
+      : []
   const info = parseListUnsubscribe(detail.headers)
   const junk = folders.find((f) => f.specialUse === 'junk')
   const from = detail.from[0]
@@ -176,6 +188,14 @@ export function ReadingPane({ dark }: { dark: boolean }) {
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap justify-end gap-1">
+            {isDraft && !detail.archiveId && (
+              <button
+                className="rounded border border-blue-300 px-2 py-1 text-[11px] font-medium text-blue-900 hover:bg-blue-50 dark:border-blue-900 dark:text-blue-100 dark:hover:bg-blue-950"
+                onClick={() => editDraft(detail)}
+              >
+                Edit draft
+              </button>
+            )}
             {!isArchive && (
               <>
                 <button
@@ -221,6 +241,25 @@ export function ReadingPane({ dark }: { dark: boolean }) {
             )}
           </div>
         </div>
+
+        {threadMessages.length > 1 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 text-[10.5px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <span className="mr-1 font-semibold uppercase tracking-wide">Conversation · {threadMessages.length}</span>
+            {threadMessages.map((message) => (
+              <button
+                key={message.id}
+                className={`rounded border px-1.5 py-0.5 hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                  message.uid === detail.uid ? 'border-blue-400 font-medium text-blue-900 dark:text-blue-100' : 'border-slate-300 dark:border-slate-700'
+                }`}
+                aria-label={`Open conversation message from ${message.from[0]?.name ?? message.from[0]?.address ?? 'sender'} on ${new Date(message.date).toLocaleDateString()}`}
+                onClick={() => void openMessage(message.uid)}
+              >
+                {new Date(message.date).toLocaleDateString([], { month: 'short', day: 'numeric' })} ·{' '}
+                {(message.from[0]?.name || message.from[0]?.address || 'Unknown').slice(0, 18)}
+              </button>
+            ))}
+          </div>
+        )}
 
         {detail.suspicious && detail.suspicious.severity !== 'info' && detail.suspicious.reasons.length > 0 && (
           <div

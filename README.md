@@ -18,6 +18,8 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
   this archive, all archives, or everything.
 - Compose / reply / reply-all / forward, attachments, local draft autosave, SMTP OAuth2 sending.
 - Read/unread and star toggles for one message or a batch, Mark all read, and Undo for archive/delete moves.
+- Server-side drafts (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
+- Quick list filters (unread/starred/attachments), sorting (newest/oldest/sender/subject), optional conversation threads, and recent move folders.
 - Document attachments separated from inline styling images (logos/backgrounds collapse behind a toggle).
 - Selection mode (Select button or Ctrl/Shift-click) reveals checkboxes; batch actions for move, archive, delete, junk and a read/unread toggle appear once two or more messages are selected (in the reading pane only). The reading pane also has a single-message read/unread toggle. Checking a row does not open or mark it read. Move can create a new folder and move into it.
 - Create, rename and delete folders/labels (system folders protected); tags are deferred.

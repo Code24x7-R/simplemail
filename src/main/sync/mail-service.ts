@@ -1,5 +1,6 @@
 import type {
   Account,
+  RemoteAttachmentRef,
   Capabilities,
   Category,
   Clock,
@@ -45,6 +46,7 @@ import type { InlineImageCache } from '../images/inline-cache'
 import type { SmtpClient, SmtpAuthProvider } from '../mail/smtp'
 import { SmtpSendError } from '../mail/smtp'
 import { MailAuthError } from '../mail/imap-provider'
+import { composeRawMessage } from '../mail/mime'
 import { PROVIDERS } from '@shared/oauth/providers'
 
 export interface MailServiceDeps {
@@ -151,6 +153,10 @@ export class MailService {
     }
     this.runtimes.set(account.id, runtime)
     return runtime
+  }
+
+  recentContacts(accountId: string, limit = 50): ReturnType<Repository['recentContacts']> {
+    return this.deps.repo.recentContacts(accountId, limit)
   }
 
   listAccounts(): Account[] {
@@ -593,7 +599,10 @@ export class MailService {
     offset?: number
     limit?: number
     unreadOnly?: boolean
+    starredOnly?: boolean
+    hasAttachments?: boolean
     category?: Category
+    sort?: 'newest' | 'oldest' | 'sender' | 'subject'
   }): ReturnType<Repository['listMessages']> {
     return this.deps.repo.listMessages({
       ...options,
@@ -605,6 +614,8 @@ export class MailService {
     accountId?: string
     folderPath?: string
     unreadOnly?: boolean
+    starredOnly?: boolean
+    hasAttachments?: boolean
     category?: Category
   }): number {
     return this.deps.repo.countMessages({
@@ -1003,6 +1014,85 @@ export class MailService {
     return { deleted }
   }
 
+  private async collectAttachments(input: {
+    attachmentPaths?: string[]
+    remoteAttachments?: RemoteAttachmentRef[]
+  }): Promise<Array<{ filename: string; content: Uint8Array; contentType: string }>> {
+    const attachments: Array<{ filename: string; content: Uint8Array; contentType: string }> = []
+    for (const filePath of input.attachmentPaths ?? []) {
+      const { readFile } = await import('node:fs/promises')
+      const { basename } = await import('node:path')
+      const content = await readFile(filePath)
+      attachments.push({
+        filename: basename(filePath),
+        content: new Uint8Array(content),
+        contentType: 'application/octet-stream'
+      })
+    }
+    for (const ref of input.remoteAttachments ?? []) {
+      const file = await this.getAttachment(ref.accountId, ref.folderPath, ref.uid, ref.attachmentId)
+      attachments.push({
+        filename: ref.filename || file.filename,
+        content: file.content,
+        contentType: ref.mimeType || file.mimeType
+      })
+    }
+    return attachments
+  }
+
+  async saveDraft(
+    accountId: string,
+    input: {
+      draftUid?: number
+      draftFolderPath?: string
+      to: string[]
+      cc?: string[]
+      bcc?: string[]
+      subject: string
+      text: string
+      inReplyTo?: string
+      references?: string[]
+      attachmentPaths?: string[]
+      remoteAttachments?: RemoteAttachmentRef[]
+    }
+  ): Promise<{ uid?: number; folderPath: string }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Reconnect before saving a draft')
+    const folders = this.deps.repo.listFolders(accountId)
+    const drafts =
+      findSpecialUse(folders, 'drafts') ?? folders.find((folder) => /^drafts$/i.test(folder.name))
+    if (!drafts) throw new Error('This account has no Drafts folder')
+    const attachments = await this.collectAttachments(input)
+    const raw = await composeRawMessage({
+      from: account.email,
+      to: input.to,
+      cc: input.cc,
+      bcc: input.bcc,
+      subject: input.subject,
+      text: input.text,
+      inReplyTo: input.inReplyTo,
+      references: input.references,
+      attachments
+    })
+    const appended = await runtime.provider.append(drafts.path, raw, ['\\Draft', '\\Seen'])
+    if (input.draftUid && input.draftFolderPath) {
+      try {
+        await runtime.provider.setFlags(input.draftFolderPath, [input.draftUid], { deleted: true })
+        await runtime.provider.expungeUids(input.draftFolderPath, [input.draftUid])
+        this.deps.repo.deleteMessages(accountId, input.draftFolderPath, [input.draftUid])
+      } catch (err) {
+        this.deps.logger.warn('old draft could not be removed', {
+          accountId,
+          reason: err instanceof Error ? err.message : 'unknown'
+        })
+      }
+    }
+    await this.syncAccount(accountId, [drafts.path])
+    return { uid: appended.uid, folderPath: drafts.path }
+  }
+
   async sendMessage(
     accountId: string,
     input: {
@@ -1014,6 +1104,9 @@ export class MailService {
       inReplyTo?: string
       references?: string[]
       attachmentPaths?: string[]
+      remoteAttachments?: RemoteAttachmentRef[]
+      draftUid?: number
+      draftFolderPath?: string
     }
   ): Promise<{ messageId: string }> {
     const account = this.deps.repo.getAccount(accountId)
@@ -1021,17 +1114,7 @@ export class MailService {
     const runtime = await this.runtimeFor(account)
     const to = input.to.map((a) => ({ address: a.trim() })).filter((a) => /^[^@\s]+@[^@\s]+$/.test(a.address))
     if (!to.length) throw new Error('Add at least one valid recipient')
-    const attachments = []
-    for (const filePath of input.attachmentPaths ?? []) {
-      const { readFile } = await import('node:fs/promises')
-      const { basename } = await import('node:path')
-      const content = await readFile(filePath)
-      attachments.push({
-        filename: basename(filePath),
-        content: new Uint8Array(content),
-        contentType: 'application/octet-stream'
-      })
-    }
+    const attachments = await this.collectAttachments(input)
     const message: OutgoingMessage = {
       accountId,
       from: { address: account.email, name: account.displayName },
@@ -1066,6 +1149,19 @@ export class MailService {
         await runtime.provider.append(sentFolder, sent.raw, ['\\Seen'])
       } catch {
         /* the message was sent; failing to copy is not fatal */
+      }
+    }
+    if (input.draftUid && input.draftFolderPath) {
+      try {
+        const draftRuntime = runtime
+        await draftRuntime.provider.setFlags(input.draftFolderPath, [input.draftUid], { deleted: true })
+        await draftRuntime.provider.expungeUids(input.draftFolderPath, [input.draftUid])
+        this.deps.repo.deleteMessages(accountId, input.draftFolderPath, [input.draftUid])
+      } catch (err) {
+        this.deps.logger.warn('sent draft could not be removed', {
+          accountId,
+          reason: err instanceof Error ? err.message : 'unknown'
+        })
       }
     }
     this.deps.emit('mail:updated', { accountId })

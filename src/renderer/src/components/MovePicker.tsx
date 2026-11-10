@@ -5,6 +5,7 @@ import { invoke, errorMessage } from '../lib/api'
 export function MovePicker() {
   const move = useStore((s) => s.move)
   const folders = useStore((s) => s.folders)
+  const mruFolders = useStore((s) => s.mruFolders)
   const close = useStore((s) => s.closeMove)
   const performMove = useStore((s) => s.performMove)
   const accountId = useStore((s) => s.accountId)
@@ -23,6 +24,13 @@ export function MovePicker() {
   const filtered = useMemo(
     () => folders.filter((f) => f.path !== move?.from && f.name.toLowerCase().includes(filter.toLowerCase())),
     [folders, filter, move?.from]
+  )
+  const recent = useMemo(
+    () =>
+      mruFolders
+        .map((path) => folders.find((folder) => folder.path === path))
+        .filter((folder): folder is NonNullable<typeof folder> => Boolean(folder) && folder!.path !== move?.from),
+    [mruFolders, folders, move?.from]
   )
 
   if (!move) return null
@@ -61,6 +69,29 @@ export function MovePicker() {
             ✕
           </button>
         </div>
+
+        {recent.length > 0 && (
+          <div className="mb-2 rounded-md border border-slate-200 p-2 dark:border-slate-700">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Recent folders
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {recent.map((folder) => (
+                <button
+                  key={folder.path}
+                  className="rounded border border-slate-300 px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                  aria-label={`Move to recent folder ${folder.name}`}
+                  onClick={() => {
+                    if (move.uids.length > 50 && !window.confirm(`Move ${move.uids.length} messages to ${folder.path}?`)) return
+                    void performMove(folder.path)
+                  }}
+                >
+                  {folder.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {move.suggestions.length > 0 && (
           <div className="mb-2 rounded-md bg-blue-50 p-2 dark:bg-blue-950/40">

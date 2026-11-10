@@ -74,7 +74,34 @@ test('compose window sends exactly one message through the demo SMTP server', as
   await expect(page.getByText('Message sent')).toBeVisible({ timeout: 20_000 })
 })
 
+test('forwards a message with its original attachment', async () => {
+  await page.getByText('Your report is attached').first().click()
+  await page.getByRole('button', { name: 'Forward', exact: true }).click()
+  await expect(page.getByText(/report\.pdf/).first()).toBeVisible({ timeout: 20_000 })
+  await page.getByLabel('To', { exact: true }).fill('alice@friend.test')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Message sent')).toBeVisible({ timeout: 20_000 })
+})
+
+test('saves a server draft and reopens it for editing', async () => {
+  await page.getByRole('button', { name: 'Compose' }).click()
+  await page.getByLabel('To', { exact: true }).fill('alice@friend.test')
+  await page.getByLabel('Subject', { exact: true }).fill('E2E draft')
+  await page.getByLabel('Message body', { exact: true }).fill('Draft body for E2E')
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByText('Draft saved to the Drafts folder')).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Close' }).click()
+
+  await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: '✎ Drafts', exact: true }).click()
+  await expect(page.getByText('E2E draft').first()).toBeVisible({ timeout: 20_000 })
+  await page.getByText('E2E draft').first().click()
+  await page.getByRole('button', { name: 'Edit draft' }).click()
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('E2E draft')
+  await page.getByRole('button', { name: 'Close' }).click()
+})
+
 test('move picker offers deterministic folder choices', async () => {
+  await page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: '▣ Inbox', exact: true }).click()
   await page.getByText('Lunch tomorrow?').first().click()
   await page.getByRole('button', { name: 'Move', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Move messages' })).toBeVisible()
@@ -82,6 +109,13 @@ test('move picker offers deterministic folder choices', async () => {
   const dialog = page.getByRole('dialog', { name: 'Move messages' })
   await dialog.getByRole('button', { name: /Archive/ }).first().click()
   await expect(page.getByText(/Moved 1 message/)).toBeVisible({ timeout: 20_000 })
+
+  await page.locator('[role="option"]').first().click()
+  await page.getByRole('button', { name: 'Move', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Move to recent folder Archive' })).toBeVisible({
+    timeout: 20_000
+  })
+  await page.getByRole('button', { name: 'Close' }).click()
 })
 
 test('multi-select archives several messages at once', async () => {

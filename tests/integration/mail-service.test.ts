@@ -289,3 +289,69 @@ describe('mark all read', () => {
     ).toHaveLength(0)
   })
 })
+
+describe('drafts and forwarded attachments', () => {
+  it('saves, replaces and deletes a server-side draft', async () => {
+    const first = await mail.saveDraft(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'Draft one',
+      text: 'First body'
+    })
+    expect(first.folderPath).toBe('Drafts')
+    expect(first.uid).toBeTruthy()
+    expect(imap.mailboxes.get('Drafts')!.messages.length).toBe(1)
+    expect(imap.mailboxes.get('Drafts')!.messages[0].flags.has('\\Draft')).toBe(true)
+
+    const second = await mail.saveDraft(account.id, {
+      draftUid: first.uid,
+      draftFolderPath: first.folderPath,
+      to: ['alice@friend.test'],
+      subject: 'Draft two',
+      text: 'Second body'
+    })
+    expect(second.uid).not.toBe(first.uid)
+    expect(imap.mailboxes.get('Drafts')!.messages.length).toBe(1)
+    expect(imap.mailboxes.get('Drafts')!.messages[0].raw.toString()).toContain('Draft two')
+
+    const before = smtp.messages.length
+    await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'Draft two',
+      text: 'Second body',
+      draftUid: second.uid,
+      draftFolderPath: second.folderPath
+    })
+    expect(smtp.messages.length).toBe(before + 1)
+    expect(imap.mailboxes.get('Drafts')!.messages.length).toBe(0)
+  })
+
+  it('sends a forwarded document attachment by reference', async () => {
+    const inbox = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 50 })
+    const withAttachment = inbox.find((message) => message.hasAttachments)
+    expect(withAttachment).toBeTruthy()
+    const detail = await mail.getMessage(account.id, withAttachment!.folderPath, withAttachment!.uid)
+    const document = detail.attachments.find((attachment) => !attachment.contentId)
+    expect(document).toBeTruthy()
+    const before = smtp.messages.length
+    await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'Fwd with attachment',
+      text: 'See attached',
+      remoteAttachments: [
+        {
+          accountId: account.id,
+          folderPath: withAttachment!.folderPath,
+          uid: withAttachment!.uid,
+          attachmentId: document!.id,
+          filename: document!.filename,
+          size: document!.size,
+          mimeType: document!.mimeType
+        }
+      ]
+    })
+    expect(smtp.messages.length).toBe(before + 1)
+    const raw = smtp.messages.at(-1)!.raw.toString()
+    expect(raw).toContain(document!.filename)
+    expect(raw).toContain('application/pdf')
+  })
+})

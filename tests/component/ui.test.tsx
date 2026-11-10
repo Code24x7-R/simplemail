@@ -54,6 +54,13 @@ beforeEach(() => {
     bulkSelecting: false,
     detail: null,
     search: '',
+    searchScope: 'this-account',
+    searching: false,
+    settings: { ...useStore.getState().settings, threading: false, hidePromotions: false },
+    folderDialog: null,
+    listFilter: 'all',
+    listSort: 'newest',
+    mruFolders: [],
     compose: null,
     target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
     folders: [],
@@ -254,6 +261,136 @@ describe('read/unread toggle', () => {
   })
 })
 
+describe('quick filters, sorting and threading', () => {
+  it('reloads with the chosen filter and sort', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    useStore.setState({ messages: [message(1), message(2)], total: 2 })
+    render(<MessageList />)
+    fireEvent.change(screen.getByLabelText('Filter messages'), { target: { value: 'unread' } })
+    await new Promise((r) => setTimeout(r, 30))
+    let call = invoke.mock.calls.filter((c) => c[0] === 'mail:list').at(-1)
+    expect(call?.[1]).toMatchObject({ filter: 'unread', sort: 'newest' })
+    fireEvent.change(screen.getByLabelText('Sort messages'), { target: { value: 'sender' } })
+    await new Promise((r) => setTimeout(r, 30))
+    call = invoke.mock.calls.filter((c) => c[0] === 'mail:list').at(-1)
+    expect(call?.[1]).toMatchObject({ filter: 'unread', sort: 'sender' })
+  })
+
+  it('groups messages into one conversation row when threading is on', () => {
+    useStore.setState({
+      settings: { ...useStore.getState().settings, threading: true },
+      messages: [
+        { ...message(1), threadKey: 'root@test', date: 100 },
+        { ...message(2), threadKey: 'root@test', date: 200 }
+      ],
+      total: 2
+    })
+    const { container } = render(<MessageList />)
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(1)
+    expect(screen.queryByLabelText('Select message: Message 1')).toBeNull()
+  })
+})
+
+describe('recipient autocomplete', () => {
+  it('shows recent contacts in the compose datalist', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'contacts:recent') {
+        return [{ address: 'alice@friend.test', name: 'Alice', lastDate: 1 }]
+      }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      compose: {
+        mode: 'new',
+        to: '',
+        cc: '',
+        subject: '',
+        text: '',
+        attachments: [],
+        remoteAttachments: []
+      }
+    })
+    const { container } = render(<ComposeModal />)
+    await new Promise((r) => setTimeout(r, 30))
+    const option = container.querySelector('#compose-contacts option') as HTMLOptionElement
+    expect(option?.value).toBe('alice@friend.test')
+  })
+})
+
+describe('forward attachments and drafts', () => {
+  const detail = {
+    ...message(7),
+    accountId: 'a1',
+    folderPath: 'INBOX',
+    headers: {},
+    attachments: [
+      { id: '7-0', filename: 'report.pdf', mimeType: 'application/pdf', size: 9000, kind: 'attachment' as const }
+    ],
+    sanitizerVersion: 3,
+    html: '<p>See attached</p>'
+  }
+
+  it('forward carries document attachments by reference', () => {
+    useStore.setState({ detail })
+    useStore.getState().openCompose({ mode: 'forward' })
+    const compose = useStore.getState().compose!
+    expect(compose.remoteAttachments).toHaveLength(1)
+    expect(compose.remoteAttachments[0]).toMatchObject({
+      filename: 'report.pdf',
+      uid: 7,
+      attachmentId: '7-0'
+    })
+  })
+
+  it('saves the compose draft to the server', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:saveDraft') return { uid: 11, folderPath: 'Drafts' }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      compose: {
+        mode: 'new',
+        to: 'alice@friend.test',
+        cc: '',
+        subject: 'Draft',
+        text: 'Body',
+        attachments: [],
+        remoteAttachments: []
+      }
+    })
+    render(<ComposeModal />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await new Promise((r) => setTimeout(r, 40))
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:saveDraft',
+      expect.objectContaining({ accountId: 'a1', subject: 'Draft', draftUid: undefined })
+    )
+    expect(useStore.getState().compose?.draftUid).toBe(11)
+  })
+
+  it('opens a server draft for editing', () => {
+    const draft = { ...detail, folderPath: 'Drafts' }
+    useStore.setState({
+      folders: [
+        { accountId: 'a1', path: 'Drafts', name: 'Drafts', delimiter: '/', specialUse: 'drafts', attributes: [] }
+      ],
+      detail: draft,
+      accountId: 'a1'
+    })
+    render(<ReadingPane dark={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit draft' }))
+    expect(useStore.getState().compose).toMatchObject({
+      subject: draft.subject,
+      draftUid: 7,
+      draftFolderPath: 'Drafts'
+    })
+  })
+})
+
 describe('reply all', () => {
   it('includes sender/To/Cc and excludes the account address', () => {
     useStore.setState({
@@ -327,6 +464,33 @@ describe('star toggle', () => {
     expect(invoke).toHaveBeenCalledWith(
       'mail:action',
       expect.objectContaining({ action: 'star', uids: [1, 2] })
+    )
+  })
+})
+
+describe('MovePicker recent folders', () => {
+  it('moves into a recently used folder', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:move') return { moveId: 1, count: 1, queued: false }
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      folders: [
+        { accountId: 'a1', path: 'Work', name: 'Work', delimiter: '/', specialUse: 'none', attributes: [] }
+      ],
+      mruFolders: ['Work'],
+      move: { from: 'INBOX', uids: [1], suggestions: [] }
+    })
+    render(<MovePicker />)
+    fireEvent.click(screen.getByRole('button', { name: 'Move to recent folder Work' }))
+    await new Promise((r) => setTimeout(r, 40))
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:move',
+      expect.objectContaining({ to: 'Work', uids: [1] })
     )
   })
 })
@@ -721,7 +885,15 @@ describe('RemoveArchiveModal', () => {
 describe('ComposeModal', () => {
   it('autosaves the draft locally and sends exactly once', async () => {
     useStore.setState({
-      compose: { mode: 'new', to: '', cc: '', subject: '', text: '', attachments: [] },
+      compose: {
+        mode: 'new',
+        to: '',
+        cc: '',
+        subject: '',
+        text: '',
+        attachments: [],
+        remoteAttachments: []
+      },
       accountId: 'a1'
     })
     render(<ComposeModal />)
@@ -741,7 +913,15 @@ describe('ComposeModal', () => {
   it('restores a saved local draft when opening a new message', () => {
     localStorage.setItem(
       'simplemail:draft',
-      JSON.stringify({ mode: 'new', to: '', cc: '', subject: 'Saved', text: 'Restored body', attachments: [] })
+      JSON.stringify({
+        mode: 'new',
+        to: '',
+        cc: '',
+        subject: 'Saved',
+        text: 'Restored body',
+        attachments: [],
+        remoteAttachments: []
+      })
     )
     useStore.setState({ compose: null })
     useStore.getState().openCompose()

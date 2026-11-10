@@ -13,6 +13,7 @@ import type {
 } from '@shared/types'
 import { addressesToText } from '@shared/mail/addresses'
 import type { HeaderMap } from '@shared/mail/headers'
+import { threadKeyFor } from '@shared/mail/threading'
 
 const EMPTY_FLAGS: MessageFlags = {
   seen: false,
@@ -24,14 +25,19 @@ const EMPTY_FLAGS: MessageFlags = {
   notJunk: false
 }
 
+export type ListSort = 'newest' | 'oldest' | 'sender' | 'subject'
+
 export interface ListOptions {
   accountId?: string
   folderPath?: string
   offset?: number
   limit?: number
   unreadOnly?: boolean
+  starredOnly?: boolean
+  hasAttachments?: boolean
   category?: Category
   hidePromotions?: boolean
+  sort?: ListSort
 }
 
 export interface SearchOptions {
@@ -108,7 +114,14 @@ function mapSummary(row: MessageRow): MessageSummary {
     snippet: row.snippet,
     hasAttachments: Boolean(row.has_attachments),
     category: (row.category as Category) ?? undefined,
-    categoryConfidence: row.category_confidence ?? undefined
+    categoryConfidence: row.category_confidence ?? undefined,
+    threadKey: threadKeyFor({
+      messageId: row.message_id,
+      inReplyTo: row.in_reply_to ?? undefined,
+      references: parseJson<string[]>(row.refs, [])
+    }),
+    inReplyTo: row.in_reply_to ?? undefined,
+    references: parseJson<string[]>(row.refs, [])
   }
 }
 
@@ -497,18 +510,28 @@ export class Repository {
       params.folderPath = options.folderPath
     }
     if (options.unreadOnly) conditions.push(`(m.flags_json NOT LIKE '%"seen":true%')`)
+    if (options.starredOnly) conditions.push(`(m.flags_json LIKE '%"flagged":true%')`)
+    if (options.hasAttachments) conditions.push('m.has_attachments = 1')
     if (options.category) {
       conditions.push('m.category = @category')
       params.category = options.category
     }
     if (options.hidePromotions) conditions.push(`(m.category IS NULL OR m.category != 'promotion')`)
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+    const order =
+      options.sort === 'oldest'
+        ? 'm.date ASC, m.id ASC'
+        : options.sort === 'sender'
+          ? `json_extract(m.from_json, '$[0].name') COLLATE NOCASE ASC, m.date DESC`
+          : options.sort === 'subject'
+            ? 'm.subject COLLATE NOCASE ASC, m.date DESC'
+            : 'm.date DESC, m.id DESC'
     const rows = this.db
       .prepare(
         `SELECT m.*, f.path AS folder_path FROM messages m
          JOIN folders f ON f.id = m.folder_id
          ${where}
-         ORDER BY m.date DESC, m.id DESC
+         ORDER BY ${order}
          LIMIT @limit OFFSET @offset`
       )
       .all(params) as MessageRow[]
@@ -527,6 +550,8 @@ export class Repository {
       params.folderPath = options.folderPath
     }
     if (options.unreadOnly) conditions.push(`(m.flags_json NOT LIKE '%"seen":true%')`)
+    if (options.starredOnly) conditions.push(`(m.flags_json LIKE '%"flagged":true%')`)
+    if (options.hasAttachments) conditions.push('m.has_attachments = 1')
     if (options.category) {
       conditions.push('m.category = @category')
       params.category = options.category
@@ -688,6 +713,34 @@ export class Repository {
       unread: Number(r.unread ?? 0),
       folderPath: String(r.folder_path ?? 'INBOX'),
       uid: Number(r.uid ?? 0)
+    }))
+  }
+
+  recentContacts(accountId: string, limit = 50): Array<{ address: string; name: string; lastDate: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT MIN(address) AS address, MAX(name) AS name, MAX(date) AS lastDate
+         FROM (
+           SELECT json_extract(m.from_json, '$[0].address') AS address,
+                  json_extract(m.from_json, '$[0].name') AS name, m.date AS date
+           FROM messages m WHERE m.account_id = @accountId
+           UNION ALL
+           SELECT json_extract(j.value, '$.address'), json_extract(j.value, '$.name'), m.date
+           FROM messages m, json_each(m.to_json) j WHERE m.account_id = @accountId
+           UNION ALL
+           SELECT json_extract(j.value, '$.address'), json_extract(j.value, '$.name'), m.date
+           FROM messages m, json_each(m.cc_json) j WHERE m.account_id = @accountId
+         )
+         WHERE address LIKE '%@%' AND address NOT LIKE '%@invalid'
+         GROUP BY lower(address)
+         ORDER BY lastDate DESC
+         LIMIT @limit`
+      )
+      .all({ accountId, limit }) as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      address: String(row.address),
+      name: String(row.name ?? ''),
+      lastDate: Number(row.lastDate ?? 0)
     }))
   }
 

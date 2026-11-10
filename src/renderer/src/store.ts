@@ -7,13 +7,15 @@ import type {
   Folder,
   FolderSuggestion,
   MessageDetail,
-  MessageSummary
+  MessageSummary,
+  RemoteAttachmentRef
 } from '@shared/types'
 import type { EventChannel } from '@shared/api'
 import { invoke, errorMessage } from './lib/api'
 import { mergeSettings } from '@shared/settings'
 import { folderLeaf, isPathInside } from '@shared/mail/folders'
 import { dedupeAddresses, parseAddressList } from '@shared/mail/addresses'
+import { partitionAttachments } from '@shared/mail/attachments'
 
 export interface AppInfo {
   version: string
@@ -65,6 +67,8 @@ export type Target =
   | { kind: 'virtual'; view: 'subscriptions' | 'promotions' }
 
 export type SearchScope = 'this-account' | 'this-archive' | 'all-archives' | 'everything'
+export type ListFilter = 'all' | 'unread' | 'starred' | 'attachments'
+export type ListSort = 'newest' | 'oldest' | 'sender' | 'subject'
 
 function searchParams(
   target: Target | null,
@@ -106,6 +110,9 @@ export interface ComposeDraft {
   inReplyTo?: string
   references?: string[]
   attachments: string[]
+  remoteAttachments: RemoteAttachmentRef[]
+  draftUid?: number
+  draftFolderPath?: string
   source?: MessageDetail
 }
 
@@ -168,9 +175,13 @@ interface State {
   loadingDetail: boolean
   search: string
   searchScope: SearchScope
+  listFilter: ListFilter
+  listSort: ListSort
   searching: boolean
   view: 'mail' | 'subscriptions' | 'settings' | 'about'
   folderDialog: FolderDialog | null
+  /** Most recently used move destinations for the current account. */
+  mruFolders: string[]
   subscriptions: SubscriptionRow[]
   queueCount: number
   syncProgress: { folder: string; done: number; total: number } | null
@@ -201,11 +212,14 @@ interface State {
   runSearch(query: string): Promise<void>
   clearSearch(): Promise<void>
   setSearchScope(scope: SearchScope): Promise<void>
+  setListFilter(filter: ListFilter): Promise<void>
+  setListSort(sort: ListSort): Promise<void>
   setView(view: State['view']): Promise<void>
   openFolderDialog(dialog: FolderDialog): void
   closeFolderDialog(): void
   submitFolderDialog(name: string): Promise<boolean>
   deleteFolder(path: string, name: string): Promise<void>
+  recordMruFolder(path: string): void
   setSettings(
     patch: Partial<AppSettings> & {
       llmApiKey?: string
@@ -217,6 +231,8 @@ interface State {
   closeCompose(): void
   updateCompose(patch: Partial<ComposeDraft>): void
   sendCompose(): Promise<boolean>
+  saveDraftToServer(): Promise<void>
+  editDraft(detail: MessageDetail): void
   action(action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive', uids?: number[]): Promise<void>
   toggleRead(uids?: number[]): Promise<void>
   toggleStar(uids?: number[]): Promise<void>
@@ -276,9 +292,32 @@ function loadDraft(): ComposeDraft | null {
     const raw = localStorage.getItem(DRAFT_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as ComposeDraft
-    return parsed && typeof parsed.text === 'string' ? parsed : null
+    return parsed && typeof parsed.text === 'string'
+      ? { ...parsed, attachments: parsed.attachments ?? [], remoteAttachments: parsed.remoteAttachments ?? [] }
+      : null
   } catch {
     return null
+  }
+}
+
+const MRU_LIMIT = 5
+
+function loadMru(accountId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`simplemail:mru-folders:${accountId}`)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string').slice(0, MRU_LIMIT) : []
+  } catch {
+    return []
+  }
+}
+
+function saveMru(accountId: string, folders: string[]): void {
+  try {
+    localStorage.setItem(`simplemail:mru-folders:${accountId}`, JSON.stringify(folders))
+  } catch {
+    /* storage unavailable */
   }
 }
 
@@ -304,8 +343,11 @@ export const useStore = create<State>((set, get) => ({
   loadingDetail: false,
   search: '',
   searchScope: 'this-account',
+  listFilter: 'all',
+  listSort: 'newest',
   searching: false,
   folderDialog: null,
+  mruFolders: [],
   view: 'mail',
   subscriptions: [],
   queueCount: 0,
@@ -381,6 +423,7 @@ export const useStore = create<State>((set, get) => ({
       selectedUids: [],
       selectionAnchor: null,
       bulkSelecting: false,
+      mruFolders: loadMru(id),
       view: 'mail'
     })
     try {
@@ -445,8 +488,22 @@ export const useStore = create<State>((set, get) => ({
       }
       const payload =
         target.kind === 'mail'
-          ? { accountId: target.accountId, folderPath: target.folderPath, offset: 0, limit: 300 }
-          : { archiveId: target.archiveId, folderPath: target.folderPath, offset: 0, limit: 300 }
+          ? {
+              accountId: target.accountId,
+              folderPath: target.folderPath,
+              offset: 0,
+              limit: 300,
+              filter: get().listFilter,
+              sort: get().listSort
+            }
+          : {
+              archiveId: target.archiveId,
+              folderPath: target.folderPath,
+              offset: 0,
+              limit: 300,
+              filter: 'all' as const,
+              sort: 'newest' as const
+            }
       const result = (await invoke('mail:list', payload)) as { messages: MessageSummary[]; total: number }
       const available = new Set(result.messages.map((m) => m.uid))
       const selectedUids = get().selectedUids.filter((uid) => available.has(uid))
@@ -497,6 +554,16 @@ export const useStore = create<State>((set, get) => ({
     set({ searchScope: scope })
     const query = get().search
     if (query.trim()) await get().runSearch(query)
+  },
+
+  async setListFilter(filter) {
+    set({ listFilter: filter })
+    if (!get().search.trim()) await get().reloadMessages()
+  },
+
+  async setListSort(sort) {
+    set({ listSort: sort })
+    if (!get().search.trim()) await get().reloadMessages()
   },
 
   async openMessage(uid) {
@@ -705,6 +772,15 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  recordMruFolder(path) {
+    const accountId = get().accountId
+    if (!accountId) return
+    const current = get().mruFolders.filter((folder) => folder !== path)
+    const next = [path, ...current].slice(0, MRU_LIMIT)
+    set({ mruFolders: next })
+    saveMru(accountId, next)
+  },
+
   async setView(view) {
     set({ view })
     if (view === 'subscriptions') {
@@ -752,7 +828,8 @@ export const useStore = create<State>((set, get) => ({
       cc: '',
       subject: '',
       text: '',
-      attachments: []
+      attachments: [],
+      remoteAttachments: []
     }
     if ((draft?.mode === 'reply' || draft?.mode === 'replyAll') && detail) {
       const account = get().accounts.find((candidate) => candidate.id === get().accountId)
@@ -787,11 +864,21 @@ export const useStore = create<State>((set, get) => ({
         source: detail
       }
     } else if (draft?.mode === 'forward' && detail) {
+      const forwarded = partitionAttachments(detail.attachments).documents.map((attachment) => ({
+        accountId: detail.accountId,
+        folderPath: detail.folderPath,
+        uid: detail.uid,
+        attachmentId: attachment.id,
+        filename: attachment.filename,
+        size: attachment.size,
+        mimeType: attachment.mimeType
+      }))
       base = {
         ...base,
         mode: 'forward',
         subject: detail.subject.toLowerCase().startsWith('fwd:') ? detail.subject : `Fwd: ${detail.subject}`,
         text: `\n\n--- Forwarded message ---\nFrom: ${detail.from.map((a) => a.address).join(', ')}\nSubject: ${detail.subject}\n\n${detail.text ?? detail.snippet}`,
+        remoteAttachments: detail.archiveId ? [] : forwarded,
         source: detail
       }
     }
@@ -823,6 +910,68 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  async saveDraftToServer() {
+    const compose = get().compose
+    const accountId = get().accountId
+    if (!compose || !accountId) return
+    try {
+      const result = (await invoke('mail:saveDraft', {
+        accountId,
+        draftUid: compose.draftUid,
+        draftFolderPath: compose.draftFolderPath,
+        to: compose.to.split(/[,;]/).map((value) => value.trim()).filter(Boolean),
+        cc: compose.cc ? compose.cc.split(/[,;]/).map((value) => value.trim()).filter(Boolean) : undefined,
+        subject: compose.subject,
+        text: compose.text,
+        attachmentPaths: compose.attachments,
+        remoteAttachments: compose.remoteAttachments
+      })) as { uid?: number; folderPath: string }
+      set((state) =>
+        state.compose
+          ? {
+              compose: {
+                ...state.compose,
+                draftUid: result.uid,
+                draftFolderPath: result.folderPath
+              }
+            }
+          : {}
+      )
+      get().toast('success', 'Draft saved to the Drafts folder')
+    } catch (err) {
+      get().toast('error', `Could not save draft: ${errorMessage(err)}`)
+    }
+  },
+
+  editDraft(detail) {
+    const accountId = detail.accountId || get().accountId
+    if (!accountId) return
+    const cc = parseAddressList(detail.headers['cc']?.[0])
+    const documents = partitionAttachments(detail.attachments).documents.map((attachment) => ({
+      accountId,
+      folderPath: detail.folderPath,
+      uid: detail.uid,
+      attachmentId: attachment.id,
+      filename: attachment.filename,
+      size: attachment.size,
+      mimeType: attachment.mimeType
+    }))
+    const compose: ComposeDraft = {
+      mode: 'new',
+      to: detail.to.map((address) => address.address).join(', '),
+      cc: cc.map((address) => address.address).join(', '),
+      subject: detail.subject,
+      text: detail.text ?? detail.snippet,
+      attachments: [],
+      remoteAttachments: detail.archiveId ? [] : documents,
+      draftUid: detail.uid,
+      draftFolderPath: detail.folderPath,
+      source: detail
+    }
+    set({ compose })
+    saveDraft(compose)
+  },
+
   async sendCompose() {
     const compose = get().compose
     const accountId = get().accountId
@@ -836,7 +985,10 @@ export const useStore = create<State>((set, get) => ({
         text: compose.text,
         inReplyTo: compose.inReplyTo,
         references: compose.references,
-        attachmentPaths: compose.attachments
+        attachmentPaths: compose.attachments,
+        remoteAttachments: compose.remoteAttachments,
+        draftUid: compose.draftUid,
+        draftFolderPath: compose.draftFolderPath
       })
       set({ compose: null })
       saveDraft(null)
@@ -1102,6 +1254,7 @@ export const useStore = create<State>((set, get) => ({
         bulkSelecting: false,
         detail: null
       })
+      if (!result.queued) get().recordMruFolder(to)
       if (result.queued) {
         get().toast('info', `Offline: ${result.count} action(s) queued`)
       } else {

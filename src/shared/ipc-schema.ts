@@ -24,6 +24,7 @@ export const ipcRequest = {
   'accounts:remove': z.object({ accountId: id }),
   'accounts:reauth': z.object({ accountId: id }),
   'mail:folders': z.object({ accountId: id }),
+  'contacts:recent': z.object({ accountId: id, limit: z.number().int().min(1).max(200).default(50) }),
   'mail:sync': z.object({ accountId: id }),
   'folders:create': z.object({
     accountId: id,
@@ -39,6 +40,8 @@ export const ipcRequest = {
     offset: z.number().int().min(0).max(1_000_000).default(0),
     limit: z.number().int().min(1).max(500).default(100),
     unreadOnly: z.boolean().optional(),
+    filter: z.enum(['all', 'unread', 'starred', 'attachments']).default('all'),
+    sort: z.enum(['newest', 'oldest', 'sender', 'subject']).default('newest'),
     category: z.enum(['personal', 'transactional', 'subscription', 'promotion', 'notification']).optional()
   }),
   'mail:get': z.object({
@@ -75,7 +78,50 @@ export const ipcRequest = {
     text: z.string().max(500_000),
     inReplyTo: z.string().max(1000).optional(),
     references: z.array(z.string().max(1000)).max(50).optional(),
-    attachmentPaths: z.array(z.string().max(4000)).max(20).optional()
+    attachmentPaths: z.array(z.string().max(4000)).max(20).optional(),
+    remoteAttachments: z
+      .array(
+        z.object({
+          accountId: id,
+          folderPath,
+          uid: uid,
+          attachmentId: z.string().min(1).max(500),
+          filename: z.string().max(500),
+          size: z.number().int().min(0).max(100 * 1024 * 1024),
+          mimeType: z.string().max(200)
+        })
+      )
+      .max(20)
+      .optional(),
+    draftUid: uid.optional(),
+    draftFolderPath: folderPath.optional()
+  }),
+  'mail:saveDraft': z.object({
+    accountId: id,
+    draftUid: uid.optional(),
+    draftFolderPath: folderPath.optional(),
+    to: z.array(z.string()).max(100),
+    cc: z.array(z.string()).max(100).optional(),
+    bcc: z.array(z.string()).max(100).optional(),
+    subject: z.string().max(1000),
+    text: z.string().max(500_000),
+    inReplyTo: z.string().max(1000).optional(),
+    references: z.array(z.string().max(1000)).max(50).optional(),
+    attachmentPaths: z.array(z.string().max(4000)).max(20).optional(),
+    remoteAttachments: z
+      .array(
+        z.object({
+          accountId: id,
+          folderPath,
+          uid: uid,
+          attachmentId: z.string().min(1).max(500),
+          filename: z.string().max(500),
+          size: z.number().int().min(0).max(100 * 1024 * 1024),
+          mimeType: z.string().max(200)
+        })
+      )
+      .max(20)
+      .optional()
   }),
   'mail:search': z.object({
     accountId: id.optional(),

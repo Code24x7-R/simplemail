@@ -121,6 +121,41 @@ describe('database and repository', () => {
     db.close()
   })
 
+  it('derives thread keys, quick filters, sorting and recent contacts', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', attributes: [] }
+    ])
+    repo.upsertHeaders('a1', 'INBOX', 1, [
+      {
+        uid: 1, messageId: 'root@test', subject: 'A', from: [{ name: 'Zed', address: 'zed@test.test' }],
+        to: [{ address: 'a@example.test' }], date: 100, size: 1,
+        flags: { seen: false, flagged: true, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: true, snippet: 'first', references: [], headers: {}
+      },
+      {
+        uid: 2, messageId: 'reply@test', subject: 'B', from: [{ name: 'Alice', address: 'alice@test.test' }],
+        to: [{ address: 'a@example.test' }], date: 200, size: 1,
+        flags: { seen: true, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: false, snippet: 'second', references: ['<root@test>'], headers: {}
+      }
+    ], 1)
+    const all = repo.listMessages({ accountId: 'a1', folderPath: 'INBOX' })
+    expect(all[0].threadKey).toBe('root@test')
+    expect(all[1].threadKey).toBe('root@test')
+    expect(repo.listMessages({ accountId: 'a1', unreadOnly: true })).toHaveLength(1)
+    expect(repo.listMessages({ accountId: 'a1', starredOnly: true })[0].uid).toBe(1)
+    expect(repo.listMessages({ accountId: 'a1', hasAttachments: true })[0].uid).toBe(1)
+    expect(repo.listMessages({ accountId: 'a1', sort: 'oldest' })[0].uid).toBe(1)
+    expect(repo.listMessages({ accountId: 'a1', sort: 'sender' })[0].from[0].name).toBe('Alice')
+    const contacts = repo.recentContacts('a1')
+    expect(contacts.some((c) => c.address === 'alice@test.test')).toBe(true)
+    expect(contacts.some((c) => c.address === 'zed@test.test')).toBe(true)
+    db.close()
+  })
+
   it('removes an account and all of its local data', () => {
     const db = openDatabase(':memory:', { memory: true })
     const repo = new Repository(db)
