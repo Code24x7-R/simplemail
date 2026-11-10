@@ -7,6 +7,7 @@ import { ComposeModal } from '@renderer/components/ComposeModal'
 import { RemoveArchiveModal } from '@renderer/components/RemoveArchiveModal'
 import { ReadingPane } from '@renderer/components/ReadingPane'
 import { FolderEditorModal } from '@renderer/components/FolderEditorModal'
+import { MovePicker } from '@renderer/components/MovePicker'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -85,13 +86,19 @@ describe('MessageList multi-select', () => {
   it('selects with checkboxes and archives the whole selection', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
     useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
-    render(<MessageList />)
+    render(
+      <>
+        <MessageList />
+        <ReadingPane dark={false} />
+      </>
+    )
     expect(screen.queryByLabelText('Select message: Message 1')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Enter selection mode' }))
     fireEvent.click(screen.getByLabelText('Select message: Message 1'))
     fireEvent.click(screen.getByLabelText('Select message: Message 2'))
     expect(useStore.getState().selectedUids).toEqual([1, 2])
-    expect(screen.getByText('2 selected')).toBeInTheDocument()
+    expect(screen.getAllByText(/2 selected/).length).toBeGreaterThan(0)
+    expect(screen.getByRole('group', { name: 'Bulk actions for selection' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Archive selected messages' }))
     await new Promise((r) => setTimeout(r, 40))
@@ -108,11 +115,11 @@ describe('MessageList multi-select', () => {
     fireEvent.click(rows[0])
     fireEvent.click(rows[2], { shiftKey: true })
     expect(useStore.getState().selectedUids).toEqual([1, 2, 3])
-    expect(screen.getByText('3 selected')).toBeInTheDocument()
+    expect(screen.getByText(/3 selected/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('Select all loaded messages'))
     expect(useStore.getState().selectedUids).toHaveLength(5)
-    expect(screen.getByText('5 selected')).toBeInTheDocument()
+    expect(screen.getByText(/5 selected/)).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('Select all loaded messages'))
     expect(useStore.getState().selectedUids).toEqual([])
   })
@@ -125,7 +132,7 @@ describe('MessageList multi-select', () => {
     fireEvent.click(screen.getByLabelText('Select message: Message 3'))
     fireEvent.click(screen.getByLabelText('Select message: Message 5'))
     expect(useStore.getState().selectedUids).toEqual([1, 3, 5])
-    expect(screen.getByText('3 selected')).toBeInTheDocument()
+    expect(screen.getByText(/3 selected/)).toBeInTheDocument()
     for (const n of [1, 3, 5]) {
       expect(screen.getByLabelText(`Select message: Message ${n}`)).toBeChecked()
     }
@@ -188,6 +195,41 @@ describe('MessageList multi-select', () => {
     await useStore.getState().openMove()
     const call = invoke.mock.calls.filter((c) => c[0] === 'sort:suggest').at(-1)
     expect(call?.[1]).toMatchObject({ uids: [1, 2, 3] })
+  })
+})
+
+describe('MovePicker new folder', () => {
+  it('creates a folder and moves the batch into it', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'folders:create') return { path: 'Batch Target' }
+      if (channel === 'mail:move') return { moveId: 1, count: 2, queued: false }
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      move: { from: 'INBOX', uids: [1, 2], suggestions: [] }
+    })
+    render(<MovePicker />)
+    fireEvent.click(screen.getByRole('button', { name: 'Create a new folder for this move' }))
+    fireEvent.change(screen.getByLabelText('New folder name'), { target: { value: 'Batch Target' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create and move' }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(invoke).toHaveBeenCalledWith('folders:create', {
+      accountId: 'a1',
+      parentPath: undefined,
+      name: 'Batch Target'
+    })
+    expect(invoke).toHaveBeenCalledWith('mail:move', {
+      accountId: 'a1',
+      from: 'INBOX',
+      to: 'Batch Target',
+      uids: [1, 2],
+      confirm: false
+    })
+    expect(useStore.getState().move).toBeNull()
   })
 })
 

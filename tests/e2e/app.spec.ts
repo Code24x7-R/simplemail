@@ -90,11 +90,29 @@ test('multi-select archives several messages at once', async () => {
   await page.getByRole('button', { name: 'Enter selection mode' }).click()
   await checkboxes.first().check()
   await checkboxes.nth(1).check()
-  const group = page.getByRole('group', { name: 'Bulk actions in message list' })
+  const group = page.getByRole('group', { name: 'Bulk actions for selection' })
   await expect(group).toBeVisible()
   await group.getByRole('button', { name: 'Archive selected messages' }).click()
   await expect(page.getByText('Archived 2 messages')).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByRole('group', { name: 'Bulk actions in message list' })).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Bulk actions for selection' })).toHaveCount(0)
+})
+
+test('creates a folder from the move picker and moves the batch into it', async () => {
+  await page.getByRole('button', { name: 'Enter selection mode' }).click()
+  const checkboxes = page.getByRole('checkbox', { name: /^Select message:/ })
+  await checkboxes.first().check()
+  await checkboxes.nth(1).check()
+  const group = page.getByRole('group', { name: 'Bulk actions for selection' })
+  await group.getByRole('button', { name: 'Move selected messages' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move messages' })
+  await dialog.getByRole('button', { name: 'Create a new folder for this move' }).click()
+  await page.getByLabel('New folder name').fill('Batch Target')
+  await page.getByRole('button', { name: 'Create and move' }).click()
+  await expect(page.getByText('Moved 2 messages')).toBeVisible({ timeout: 20_000 })
+  const nav = page.getByRole('navigation', { name: 'Folders' })
+  await expect(nav.getByRole('button', { name: '▢ Batch Target', exact: true })).toBeVisible({
+    timeout: 20_000
+  })
 })
 
 test('Delete moves to Trash and Empty Trash permanently clears it', async () => {

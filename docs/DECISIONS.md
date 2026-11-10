@@ -529,3 +529,15 @@ they are useful:
 Tests updated: checkboxes absent by default, selection-mode entry, stable non-contiguous
 selection without opening, one-selection guidance without batch actions, batch actions at two,
 and the E2E multi-select journey now enters selection mode first.
+
+## Refinement: single batch action surface; create a folder during Move (MOVE-02)
+
+- The duplicate batch button group was removed from the message list. Batch operations now live
+  only in the **reading-pane batch panel**. The list keeps a slim status line
+  (“N selected · batch actions on the right”) and an **Exit** control; no action buttons.
+- The **Move** picker gained **+ New folder…**. It creates a top-level folder (same validation
+  and duplicate rules as the sidebar) and then moves the selected messages into it in one step.
+  Errors (invalid/duplicate name) are shown and the picker stays open. Selections over 50 ask for
+  confirmation before creating and moving.
+- Folder creation from the picker emits the normal `mail:updated`/folders refresh, so the new
+  folder appears in the sidebar after the move.

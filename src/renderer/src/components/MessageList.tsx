@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MessageSummary } from '@shared/types'
 import { useStore, type SearchScope } from '../store'
-import { BulkActions } from './BulkActions'
 
 const ROW_HEIGHT = 72
 
@@ -262,20 +261,21 @@ export function MessageList() {
             </button>
           )}
         </form>
-        {selectable && bulkSelecting && selectedUids.length >= 2 && (
-          <div className="mt-1">
-            <BulkActions count={selectedUids.length} compact />
-          </div>
-        )}
-        {selectable && bulkSelecting && selectedUids.length < 2 && (
+        {selectable && bulkSelecting && (
           <div className="mt-1 flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
             <span>
               {selectedUids.length === 0
                 ? 'Choose messages with the checkboxes'
-                : '1 selected — choose at least one more for batch actions'}
+                : selectedUids.length === 1
+                  ? '1 selected — choose at least one more'
+                  : `${selectedUids.length} selected · batch actions on the right`}
             </span>
-            <button className="rounded px-1 hover:bg-slate-200 dark:hover:bg-slate-800" onClick={clearSelection}>
-              Cancel
+            <button
+              className="rounded px-1 hover:bg-slate-200 dark:hover:bg-slate-800"
+              aria-label="Exit selection mode"
+              onClick={clearSelection}
+            >
+              Exit
             </button>
           </div>
         )}

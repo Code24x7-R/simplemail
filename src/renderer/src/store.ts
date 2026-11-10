@@ -996,9 +996,12 @@ export const useStore = create<State>((set, get) => ({
       if (result.queued) {
         get().toast('info', `Offline: ${result.count} action(s) queued`)
       } else {
-        get().toast('success', `Moved ${result.count} message(s)`, result.moveId ? 'Undo' : undefined, result.moveId
-          ? () => void get().undoLastMove()
-          : undefined)
+        get().toast(
+          'success',
+          `Moved ${result.count} message${result.count === 1 ? '' : 's'}`,
+          result.moveId ? 'Undo' : undefined,
+          result.moveId ? () => void get().undoLastMove() : undefined
+        )
       }
       await get().reloadMessages()
     } catch (err) {
