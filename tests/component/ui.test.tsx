@@ -49,6 +49,7 @@ beforeEach(() => {
     selectedUid: null,
     selectedUids: [],
     selectionAnchor: null,
+    bulkSelecting: false,
     detail: null,
     search: '',
     compose: null,
@@ -85,6 +86,8 @@ describe('MessageList multi-select', () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
     useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
     render(<MessageList />)
+    expect(screen.queryByLabelText('Select message: Message 1')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Enter selection mode' }))
     fireEvent.click(screen.getByLabelText('Select message: Message 1'))
     fireEvent.click(screen.getByLabelText('Select message: Message 2'))
     expect(useStore.getState().selectedUids).toEqual([1, 2])
@@ -117,6 +120,7 @@ describe('MessageList multi-select', () => {
   it('keeps non-contiguous checkbox selections stable', () => {
     useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
     render(<MessageList />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enter selection mode' }))
     fireEvent.click(screen.getByLabelText('Select message: Message 1'))
     fireEvent.click(screen.getByLabelText('Select message: Message 3'))
     fireEvent.click(screen.getByLabelText('Select message: Message 5'))
@@ -137,6 +141,7 @@ describe('MessageList multi-select', () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
     useStore.setState({ messages: messages(), total: 5, selectedUids: [], selectedUid: null })
     render(<MessageList />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enter selection mode' }))
     fireEvent.click(screen.getByLabelText('Select message: Message 1'))
     await new Promise((r) => setTimeout(r, 20))
     expect(useStore.getState().selectedUids).toEqual([1])
@@ -187,13 +192,21 @@ describe('MessageList multi-select', () => {
 })
 
 describe('ReadingPane bulk selection', () => {
-  it('shows a bulk action panel instead of a single message', () => {
+  it('shows a bulk action panel only once two messages are selected', () => {
     useStore.setState({ selectedUids: [1, 2], bulkSelecting: true, detail: null })
     render(<ReadingPane dark={false} />)
     expect(screen.getByText('2 messages selected')).toBeInTheDocument()
     const group = screen.getByRole('group', { name: 'Bulk actions for selection' })
     expect(group).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Move selected messages' })).toBeInTheDocument()
+  })
+
+  it('asks for a second selection before showing batch actions', () => {
+    useStore.setState({ selectedUids: [1], bulkSelecting: true, detail: null })
+    render(<ReadingPane dark={false} />)
+    expect(screen.getByText('1 message selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open message' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Bulk actions for selection' })).toBeNull()
   })
 })
 

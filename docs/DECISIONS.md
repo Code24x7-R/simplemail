@@ -504,3 +504,28 @@ folders and notes that labels are folders.
 
 **Tags are deferred** (not implemented): no tag UI, schema or IPC. Tags can be revisited later
 without changing the folder model.
+
+## Refinement: explicit selection mode, batch mode only at two or more (BULK-03)
+
+The first bulk implementation always showed a checkbox on every row and opened the selection
+panel for a single checked message. The list is now calmer and batch actions only appear when
+they are useful:
+
+- **Default view:** no checkboxes, no bulk bar, normal reading pane. A **Select** button in the
+  message-list header enters selection mode. Ctrl/Cmd+click, Shift+click, `x` and `Ctrl+A` also
+  enter it directly.
+- **Selection mode:** row checkboxes and the select-all checkbox appear. Checkbox clicks toggle
+  selection without opening, fetching or marking a message read.
+- **One selected:** the reading pane shows “1 message selected” with *Open message* and *Clear
+  selection*; no batch operations are shown. The list shows “choose at least one more”.
+- **Two or more selected (batch mode):** the compact Bulk actions bar and the reading-pane batch
+  panel appear with Move, Archive, Delete, Junk, Mark read/unread and Clear. This is the only
+  state where batch operations are available.
+- **Open or clear:** plain row click or *Open message* leaves selection mode; `Escape`, *Clear*,
+  Cancel and the end of a destructive action also leave it.
+- Checkboxes remain hidden when searching or viewing an archive; there is no selection mode in
+  those contexts.
+
+Tests updated: checkboxes absent by default, selection-mode entry, stable non-contiguous
+selection without opening, one-selection guidance without batch actions, batch actions at two,
+and the E2E multi-select journey now enters selection mode first.

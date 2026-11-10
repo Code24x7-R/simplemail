@@ -31,6 +31,8 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const reportJunkStore = useStore((s) => s.reportJunk)
   const selectedUids = useStore((s) => s.selectedUids)
   const bulkSelecting = useStore((s) => s.bulkSelecting)
+  const openMessage = useStore((s) => s.openMessage)
+  const clearSelection = useStore((s) => s.clearSelection)
   const [showInlineImages, setShowInlineImages] = useState(false)
 
   useEffect(() => {
@@ -40,17 +42,44 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   if (loading) {
     return <div className="flex flex-1 items-center justify-center text-sm text-slate-500">Loading message…</div>
   }
-  if (bulkSelecting && selectedUids.length > 0) {
+  if (bulkSelecting && selectedUids.length === 1) {
+    const uid = selectedUids[0]
+    return (
+      <section className="flex min-w-0 flex-1 flex-col gap-3 bg-white p-6 dark:bg-slate-900">
+        <div>
+          <h2 className="text-base font-semibold">1 message selected</h2>
+          <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+            Select at least one more message to use batch actions. Checkbox selection does not open
+            or mark messages as read.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            className="rounded border border-slate-300 px-2.5 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            onClick={() => void openMessage(uid)}
+          >
+            Open message
+          </button>
+          <button
+            className="rounded border border-slate-300 px-2.5 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            onClick={clearSelection}
+          >
+            Clear selection
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  if (bulkSelecting && selectedUids.length >= 2) {
     const count = selectedUids.length
     return (
       <section className="flex min-w-0 flex-1 flex-col gap-3 bg-white p-6 dark:bg-slate-900">
         <div>
-          <h2 className="text-base font-semibold">
-            {count} message{count === 1 ? '' : 's'} selected
-          </h2>
+          <h2 className="text-base font-semibold">{count} messages selected</h2>
           <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
-            Choose an action for the whole selection. Checkbox selection does not open or mark
-            messages as read. Moves and deletes are confirmed for large selections.
+            Batch mode. Choose an action for the whole selection; checkbox selection does not open
+            or mark messages as read. Moves and deletes are confirmed for large selections.
           </p>
         </div>
         <BulkActions count={count} />

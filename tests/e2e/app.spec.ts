@@ -86,6 +86,8 @@ test('move picker offers deterministic folder choices', async () => {
 
 test('multi-select archives several messages at once', async () => {
   const checkboxes = page.getByRole('checkbox', { name: /^Select message:/ })
+  await expect(checkboxes).toHaveCount(0)
+  await page.getByRole('button', { name: 'Enter selection mode' }).click()
   await checkboxes.first().check()
   await checkboxes.nth(1).check()
   const group = page.getByRole('group', { name: 'Bulk actions in message list' })

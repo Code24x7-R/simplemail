@@ -193,6 +193,7 @@ interface State {
   toggleSelected(uid: number): void
   selectRange(uid: number): void
   selectAllLoaded(): void
+  startSelection(): void
   clearSelection(): void
   reloadMessages(): Promise<void>
   runSearch(query: string): Promise<void>
@@ -579,6 +580,16 @@ export const useStore = create<State>((set, get) => ({
         bulkSelecting: true,
         detail: null
       }
+    })
+  },
+
+  startSelection() {
+    set({
+      bulkSelecting: true,
+      selectedUids: [],
+      selectedUid: null,
+      selectionAnchor: null,
+      detail: null
     })
   },
 

@@ -31,6 +31,7 @@ function Row({
   selected,
   focused,
   selectable,
+  showCheckbox,
   onOpen,
   onToggle,
   onRange
@@ -39,6 +40,7 @@ function Row({
   selected: boolean
   focused: boolean
   selectable: boolean
+  showCheckbox: boolean
   onOpen: () => void
   onToggle: () => void
   onRange: () => void
@@ -70,7 +72,7 @@ function Row({
       } ${focused ? 'border-l-2 border-l-blue-600' : ''}`}
       style={{ top: 0 }}
     >
-      {selectable && (
+      {showCheckbox && (
         <input
           type="checkbox"
           checked={selected}
@@ -121,6 +123,7 @@ export function MessageList() {
   const selectRange = useStore((s) => s.selectRange)
   const selectAllLoaded = useStore((s) => s.selectAllLoaded)
   const clearSelection = useStore((s) => s.clearSelection)
+  const startSelection = useStore((s) => s.startSelection)
   const target = useStore((s) => s.target)
   const search = useStore((s) => s.search)
   const searchScope = useStore((s) => s.searchScope)
@@ -186,19 +189,28 @@ export function MessageList() {
       <div className="border-b border-slate-200 px-3 py-2 dark:border-slate-800">
         <div className="mb-1 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            {selectable && (
-              <input
-                ref={selectAllRef}
-                type="checkbox"
-                aria-label="Select all loaded messages"
-                checked={allSelected}
-                onChange={(event) => {
-                  if (event.target.checked) selectAllLoaded()
-                  else clearSelection()
-                }}
-                className="h-3.5 w-3.5 shrink-0 accent-blue-700"
-              />
-            )}
+            {selectable &&
+              (bulkSelecting ? (
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  aria-label="Select all loaded messages"
+                  checked={allSelected}
+                  onChange={(event) => {
+                    if (event.target.checked) selectAllLoaded()
+                    else clearSelection()
+                  }}
+                  className="h-3.5 w-3.5 shrink-0 accent-blue-700"
+                />
+              ) : (
+                <button
+                  className="rounded border border-slate-300 px-1.5 py-0.5 text-[10.5px] text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  aria-label="Enter selection mode"
+                  onClick={startSelection}
+                >
+                  Select
+                </button>
+              ))}
             <h2 className="truncate text-sm font-semibold">{title}</h2>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -250,9 +262,21 @@ export function MessageList() {
             </button>
           )}
         </form>
-        {selectable && bulkSelecting && selectedUids.length > 0 && (
+        {selectable && bulkSelecting && selectedUids.length >= 2 && (
           <div className="mt-1">
             <BulkActions count={selectedUids.length} compact />
+          </div>
+        )}
+        {selectable && bulkSelecting && selectedUids.length < 2 && (
+          <div className="mt-1 flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+            <span>
+              {selectedUids.length === 0
+                ? 'Choose messages with the checkboxes'
+                : '1 selected — choose at least one more for batch actions'}
+            </span>
+            <button className="rounded px-1 hover:bg-slate-200 dark:hover:bg-slate-800" onClick={clearSelection}>
+              Cancel
+            </button>
           </div>
         )}
         <div className="mt-1 flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
@@ -296,6 +320,7 @@ export function MessageList() {
                 selected={selectedUids.includes(message.uid)}
                 focused={message.uid === selectedUid}
                 selectable={selectable}
+                showCheckbox={selectable && bulkSelecting}
                 onOpen={() => void openMessage(message.uid)}
                 onToggle={() => toggleSelected(message.uid)}
                 onRange={() => selectRange(message.uid)}
