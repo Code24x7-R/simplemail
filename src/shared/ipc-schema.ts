@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { providerIdSchema } from './oauth/providers'
+import { oauthProviderIdSchema } from './oauth/providers'
 
 /**
  * IPC contract. Every payload is validated in the main process before use
@@ -10,6 +10,16 @@ const id = z.string().min(1).max(200)
 const uid = z.number().int().positive().max(2 ** 31 - 1)
 const folderPath = z.string().min(1).max(2000)
 const uids = z.array(uid).min(1).max(20_000)
+const mailServer = z.object({
+  host: z
+    .string()
+    .trim()
+    .min(1)
+    .max(253)
+    .regex(/^[a-z0-9.-]+$/i, 'Enter a hostname or IP address without a scheme'),
+  port: z.number().int().min(1).max(65_535),
+  secure: z.boolean()
+})
 
 export const ipcRequest = {
   'app:info': z.object({}),
@@ -20,9 +30,17 @@ export const ipcRequest = {
   }),
   'accounts:list': z.object({}),
   'accounts:demo': z.object({}),
-  'accounts:startAuth': z.object({ provider: providerIdSchema }),
+  'accounts:startAuth': z.object({ provider: oauthProviderIdSchema }),
+  'accounts:addImap': z.object({
+    email: z.string().trim().email().max(320),
+    displayName: z.string().trim().min(1).max(120),
+    username: z.string().trim().min(1).max(320).optional(),
+    password: z.string().min(1).max(1024),
+    imap: mailServer,
+    smtp: mailServer
+  }),
   'accounts:remove': z.object({ accountId: id }),
-  'accounts:reauth': z.object({ accountId: id }),
+  'accounts:reauth': z.object({ accountId: id, password: z.string().min(1).max(1024).optional() }),
   'mail:folders': z.object({ accountId: id }),
   'contacts:recent': z.object({ accountId: id, limit: z.number().int().min(1).max(200).default(50) }),
   'mail:sync': z.object({ accountId: id }),

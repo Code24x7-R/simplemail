@@ -601,3 +601,20 @@ autocomplete, and quick list filters.
   for light surfaces; the surrounding app chrome still follows the theme.
 - Long sender addresses expose their full value through a native `title` tooltip in the reading pane
   and message list.
+
+## Standard IMAP/SMTP password accounts (CORE-07)
+
+- A fourth provider kind, `imap`, represents a generic mailbox. Its `Account` carries optional
+  `username`, `imap` and `smtp` server settings (host, port, secure). OAuth providers keep using
+  the provider table; no OAuth configuration applies to generic accounts.
+- Non-secure ports are never allowed to fall back to plaintext: IMAP uses `doSTARTTLS` and SMTP
+  sets `requireTLS`. Implicit TLS (993/465) is supported directly. Certificates are verified.
+- Both the IMAP login/folder list and SMTP authentication are checked before the account row is
+  written, so a bad host/password cannot leave a half-configured account behind.
+- The password is stored as the vault's access secret (DPAPI-encrypted) with no refresh token;
+  password expiry means the user updates it through re-auth. Re-auth re-checks both servers and
+  rebuilds the runtime. The password never reaches the renderer after submission and is never
+  logged.
+- Generic IMAP servers do not save sent mail automatically, so SimpleMail appends the raw sent
+  message to the Sent folder for `imap` (and demo); Gmail/Microsoft keep their server-side copy.
+- Per-account server settings require schema migration 3 (`username`, `imap_json`, `smtp_json`).

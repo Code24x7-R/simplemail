@@ -180,6 +180,7 @@ interface State {
   searching: boolean
   view: 'mail' | 'subscriptions' | 'settings' | 'about'
   folderDialog: FolderDialog | null
+  imapDialog: { mode: 'add' } | { mode: 'reauth'; accountId: string } | null
   /** Most recently used move destinations for the current account. */
   mruFolders: string[]
   subscriptions: SubscriptionRow[]
@@ -217,6 +218,8 @@ interface State {
   setView(view: State['view']): Promise<void>
   openFolderDialog(dialog: FolderDialog): void
   closeFolderDialog(): void
+  openImapDialog(mode: 'add' | 'reauth', accountId?: string): void
+  closeImapDialog(): void
   submitFolderDialog(name: string): Promise<boolean>
   deleteFolder(path: string, name: string): Promise<void>
   recordMruFolder(path: string): void
@@ -258,7 +261,7 @@ interface State {
   confirmRemoveArchive(): Promise<void>
   clearCache(): Promise<void>
   resetSortingData(): Promise<void>
-  reauth(accountId: string): Promise<void>
+  reauth(accountId: string, password?: string): Promise<void>
   removeAccount(accountId: string): Promise<void>
   toast(kind: Toast['kind'], message: string, actionLabel?: string, action?: () => void): void
   dismissToast(id: number): void
@@ -347,6 +350,7 @@ export const useStore = create<State>((set, get) => ({
   listSort: 'newest',
   searching: false,
   folderDialog: null,
+  imapDialog: null,
   mruFolders: [],
   view: 'mail',
   subscriptions: [],
@@ -1507,10 +1511,29 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async reauth(accountId) {
+  openImapDialog(mode, accountId) {
+    set({
+      imapDialog:
+        mode === 'reauth' && accountId ? { mode: 'reauth', accountId } : { mode: 'add' }
+    })
+  },
+
+  closeImapDialog() {
+    set({ imapDialog: null })
+  },
+
+  async reauth(accountId, password) {
+    const account = get().accounts.find((candidate) => candidate.id === accountId)
+    if (account?.provider === 'imap' && !password) {
+      set({ imapDialog: { mode: 'reauth', accountId } })
+      return
+    }
     try {
-      await invoke('accounts:reauth', { accountId })
-      set((s) => ({ needsReauth: { ...s.needsReauth, [accountId]: false } }))
+      await invoke('accounts:reauth', { accountId, ...(password ? { password } : {}) })
+      set((s) => ({
+        needsReauth: { ...s.needsReauth, [accountId]: false },
+        imapDialog: null
+      }))
       get().toast('success', 'Signed in again')
       await get().syncNow()
     } catch (err) {

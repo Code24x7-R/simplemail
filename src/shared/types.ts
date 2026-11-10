@@ -3,7 +3,9 @@
  * This module must stay free of electron / fs / window (ARCH-01).
  */
 
-export type ProviderId = 'google' | 'microsoft' | 'demo'
+export type OAuthProviderId = 'google' | 'microsoft'
+/** `imap` is a standard IMAP/SMTP mailbox authenticated with a password. */
+export type ProviderId = OAuthProviderId | 'imap' | 'demo'
 
 export type SpecialUse = 'inbox' | 'sent' | 'drafts' | 'trash' | 'archive' | 'junk' | 'none'
 
@@ -12,12 +14,23 @@ export interface MailAddress {
   address: string
 }
 
+export interface MailServerConfig {
+  host: string
+  port: number
+  /** true = implicit TLS (993/465); false = STARTTLS. */
+  secure: boolean
+}
+
 export interface Account {
   id: string
   provider: ProviderId
   email: string
   displayName: string
   createdAt: number
+  /** Login name when it differs from the email address (IMAP/password accounts). */
+  username?: string
+  imap?: MailServerConfig
+  smtp?: MailServerConfig
 }
 
 export interface RemoteFolder {
@@ -176,7 +189,10 @@ export interface TokenSet {
 export interface MailAuth {
   accountId: string
   email: string
+  /** Login name for password auth; defaults to email. */
+  username?: string
   accessToken: string
+  authType?: 'oauth2' | 'password'
 }
 
 /** Injected time source so expiry/backoff logic is deterministic (ARCH-04). */
@@ -347,7 +363,7 @@ export interface AppSettings {
   llmModel: string
   cacheCapMb: number
   llmMaxChars: number
-  oauthClientIds: Partial<Record<ProviderId, string>>
+  oauthClientIds: Partial<Record<OAuthProviderId, string>>
   oauthTenant: string
   threading: boolean
   downloadFolder: string

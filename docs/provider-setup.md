@@ -80,6 +80,50 @@ is refused, check the mailbox’s protocol settings and conditional-access polic
 
 ---
 
+## Standard IMAP/SMTP accounts (password or app password)
+
+Use **+ Add account → Other IMAP / SMTP…**. This path is for providers that do not offer
+OAuth for desktop mail clients, or where you prefer an app password.
+
+1. Enter the email address and, if different, the login username.
+2. Enter the provider's incoming IMAP and outgoing SMTP servers.
+3. Choose **SSL/TLS** for implicit TLS (normally IMAP 993 / SMTP 465) or **STARTTLS** for
+   upgrade-on-connect (normally IMAP 143 / SMTP 587). Non-secure ports are required to upgrade;
+   plaintext authentication is not offered.
+4. Enter the password or app password. SimpleMail checks the IMAP login and folder list, then
+   authenticates to SMTP with `verify()` before saving anything.
+5. On success the account is added, the Inbox syncs, and sent mail is appended to the server's
+   Sent folder (generic IMAP servers do not save it automatically).
+
+Typical settings (verify with your provider):
+
+| Provider | IMAP | SMTP |
+|---|---|---|
+| Fastmail | `imap.fastmail.com:993` SSL/TLS | `smtp.fastmail.com:465` SSL/TLS |
+| Proton Mail Bridge | host/port shown by Bridge, usually localhost | host/port shown by Bridge |
+| Yahoo | `imap.mail.yahoo.com:993` SSL/TLS | `smtp.mail.yahoo.com:465` SSL/TLS |
+| iCloud | `imap.mail.me.com:993` SSL/TLS | `smtp.mail.me.com:587` STARTTLS |
+| Zoho | `imap.zoho.com:993` SSL/TLS | `smtp.zoho.com:465` SSL/TLS |
+
+Gmail and Microsoft 365 can also be used here with an app password only when the account/tenant
+still permits password-based IMAP/SMTP; OAuth is preferred for those providers.
+
+The password is encrypted with Windows DPAPI in the local database and is only decrypted in the
+main process. Removing the account deletes the stored password. If DPAPI is unavailable the
+password stays in memory for the session, and you will be asked to re-enter it after restart.
+
+If the check fails:
+
+- **IMAP check failed / authentication failed** — verify the username (some providers use the
+  full address, others a short name), use an app password if two-step verification is enabled,
+  enable IMAP in the provider's settings, and confirm the port/TLS mode.
+- **SMTP check failed** — SMTP may be disabled or restricted to a different port; confirm the
+  SMTP server and STARTTLS/TLS choice. Some providers require the same app password for both.
+- **Certificate error** — the server certificate must be valid for its hostname; SimpleMail
+  verifies certificates and does not offer an insecure bypass.
+
+---
+
 ## Environment overrides (development and tests only)
 
 | Variable | Meaning |
@@ -106,8 +150,10 @@ or renders it.
 3. Send a message to yourself. It should appear in Sent once (no duplicate).
 4. Restart the app. The account should reconnect without a new consent prompt
    (refresh token), unless the provider revoked it.
-5. Remove the account. Its tokens, cache and queued actions are deleted; revocation is
-   attempted when the provider supports it.
+5. Remove the account. Its tokens or password, cache and queued actions are deleted; OAuth
+   revocation is attempted when the provider supports it.
+6. For a password account, use Settings → Accounts → **Update password** (or the re-sign-in
+   banner) to replace an expired app password; both servers are re-checked first.
 
 If sign-in loops or fails:
 

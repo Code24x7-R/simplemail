@@ -73,8 +73,13 @@ beforeAll(async () => {
     random: webRandom,
     emit: (channel, payload) => events.push({ channel, payload }),
     createProvider: () => new ImapProvider({ host: '127.0.0.1', port: imapPort, secure: false }),
-    createSmtp: (_account, auth) =>
-      new SmtpClient({ host: '127.0.0.1', port: smtpPort, secure: false, requireTls: false }, auth),
+    createSmtp: (account, auth) =>
+      new SmtpClient(
+        { host: '127.0.0.1', port: smtpPort, secure: false, requireTls: false },
+        auth,
+        undefined,
+        { authType: account.provider === 'imap' ? 'password' : 'oauth2' }
+      ),
     sanitizer: mainSanitizer,
     http: new GuardedHttpClient(),
     openExternal: async () => {},
@@ -165,6 +170,44 @@ describe('actions and moves', () => {
     expect(mail.listMessages({ accountId: account.id, folderPath: 'INBOX', unreadOnly: true }).some((m) => m.uid === 3)).toBe(true)
     await mail.action(account.id, 'INBOX', [3], 'markRead')
     expect(mail.listMessages({ accountId: account.id, folderPath: 'INBOX', unreadOnly: true }).some((m) => m.uid === 3)).toBe(false)
+  })
+})
+
+describe('password IMAP accounts', () => {
+  const input = () => ({
+    email: EMAIL,
+    displayName: 'Generic Mailbox',
+    username: EMAIL,
+    password: TOKEN,
+    imap: { host: '127.0.0.1', port: imapPort, secure: false },
+    smtp: { host: '127.0.0.1', port: smtpPort, secure: false }
+  })
+
+  it('rejects bad credentials before persisting the account', async () => {
+    await expect(mail.addImapAccount({ ...input(), password: 'wrong-password' })).rejects.toThrow(
+      /IMAP check failed/i
+    )
+    expect(repo.listAccounts().some((row) => row.provider === 'imap')).toBe(false)
+  })
+
+  it('adds, verifies and syncs a password-authenticated mailbox', async () => {
+    const added = await mail.addImapAccount(input())
+    expect(added).toMatchObject({
+      provider: 'imap',
+      username: EMAIL,
+      imap: input().imap,
+      smtp: input().smtp
+    })
+    expect(repo.getAccount(added.id)?.imap?.port).toBe(imapPort)
+    const folders = await mail.folders(added.id)
+    expect(folders.some((folder) => folder.specialUse === 'inbox')).toBe(true)
+    expect(mail.listMessages({ accountId: added.id, folderPath: 'INBOX', limit: 100 })).toHaveLength(7)
+  })
+
+  it('re-authorises with a replacement password', async () => {
+    const account = repo.listAccounts().find((row) => row.provider === 'imap')!
+    await expect(mail.reauth(account.id, 'wrong-password')).rejects.toThrow(/IMAP check failed/i)
+    await expect(mail.reauth(account.id, TOKEN)).resolves.toMatchObject({ id: account.id })
   })
 })
 

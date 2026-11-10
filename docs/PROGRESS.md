@@ -50,3 +50,6 @@ npm run package      # NSIS installer in release/
 7. Real-PST import measured at ~20 messages/sec (5,772 messages in 4 m 48 s).
 7. IDLE uses imapflow’s automatic IDLE; there is no explicit reconnect/backoff loop.
 8. Bulk move and PST import cancellation are implemented for PST; bulk-move cancel is not.
+9. Generic IMAP/SMTP password accounts are verified against the local mock servers; real
+   third-party provider hosts, app-password policies and STARTTLS quirks remain
+   `unverified-environment`. Real provider certificates are always verified.

@@ -1,10 +1,11 @@
 import { z } from 'zod'
-import type { ProviderId } from '../types'
+import type { OAuthProviderId, ProviderId } from '../types'
 
-export const providerIdSchema = z.enum(['google', 'microsoft', 'demo'])
+export const oauthProviderIdSchema = z.enum(['google', 'microsoft'])
+export const providerIdSchema = z.enum(['google', 'microsoft', 'imap', 'demo'])
 
 export const providerConfigSchema = z.object({
-  id: providerIdSchema,
+  id: oauthProviderIdSchema,
   label: z.string(),
   issuer: z.string().url(),
   imapHost: z.string(),
@@ -20,7 +21,7 @@ export const providerConfigSchema = z.object({
 
 export type ProviderConfig = z.infer<typeof providerConfigSchema>
 
-export const PROVIDERS: Record<Exclude<ProviderId, 'demo'>, ProviderConfig> = {
+export const PROVIDERS: Record<OAuthProviderId, ProviderConfig> = {
   google: {
     id: 'google',
     label: 'Google',
@@ -62,8 +63,8 @@ export const PROVIDERS: Record<Exclude<ProviderId, 'demo'>, ProviderConfig> = {
 }
 
 export function providerFor(id: ProviderId): ProviderConfig | null {
-  if (id === 'demo') return null
-  return PROVIDERS[id]
+  if (id === 'google' || id === 'microsoft') return PROVIDERS[id]
+  return null
 }
 
 export const providerSettingsSchema = z.object({

@@ -8,6 +8,10 @@ export interface SmtpAuthProvider {
   refresh(): Promise<TokenSet>
 }
 
+export interface SmtpClientOptions {
+  authType?: 'oauth2' | 'password'
+}
+
 export class SmtpSendError extends Error {
   constructor(
     message: string,
@@ -28,14 +32,15 @@ function isAuthFailure(err: unknown): boolean {
 }
 
 /**
- * SMTP with XOAUTH2 (MAIL-06). A token that expires mid-send is refreshed and
- * the send is retried exactly once.
+ * SMTP with XOAUTH2 (MAIL-06) or password auth for generic IMAP accounts. A
+ * token that expires mid-send is refreshed and the send is retried exactly once.
  */
 export class SmtpClient {
   constructor(
     private readonly endpoint: Endpoint,
     private readonly auth: SmtpAuthProvider,
-    private readonly logger?: { info(msg: string, meta?: Record<string, unknown>): void; warn(msg: string, meta?: Record<string, unknown>): void }
+    private readonly logger?: { info(msg: string, meta?: Record<string, unknown>): void; warn(msg: string, meta?: Record<string, unknown>): void },
+    private readonly options: SmtpClientOptions = {}
   ) {}
 
   private transporter(token: TokenSet, user: string) {
@@ -45,12 +50,26 @@ export class SmtpClient {
       secure: this.endpoint.secure,
       requireTLS: this.endpoint.requireTls ?? !this.endpoint.secure,
       ignoreTLS: this.endpoint.requireTls === false,
-      auth: { type: 'OAuth2', user, accessToken: token.accessToken },
+      auth:
+        this.options.authType === 'password'
+          ? { user, pass: token.accessToken }
+          : { type: 'OAuth2', user, accessToken: token.accessToken },
       tls: { rejectUnauthorized: process.env.SIMPLEMAIL_ALLOW_INSECURE_TLS !== '1' },
       connectionTimeout: 30_000,
       greetingTimeout: 15_000,
       socketTimeout: 60_000
     })
+  }
+
+  /** Confirms TLS and credentials without sending a message. */
+  async verify(user: string): Promise<void> {
+    const token = await this.auth.getToken()
+    const transport = this.transporter(token, user)
+    try {
+      await transport.verify()
+    } finally {
+      transport.close()
+    }
   }
 
   async send(message: OutgoingMessage, fromUser: string): Promise<{ messageId: string; raw: Uint8Array }> {

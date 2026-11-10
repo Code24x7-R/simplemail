@@ -12,6 +12,7 @@ import { AboutModal } from './components/AboutModal'
 import { ImportPstModal } from './components/ImportPstModal'
 import { FolderEditorModal } from './components/FolderEditorModal'
 import { RemoveArchiveModal } from './components/RemoveArchiveModal'
+import { ImapAccountModal } from './components/ImapAccountModal'
 import { Toasts } from './components/Toasts'
 
 export default function App() {
@@ -172,11 +173,11 @@ export default function App() {
           <div className="pointer-events-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-xl dark:border-slate-700 dark:bg-slate-900">
             <h1 className="mb-1 text-lg font-semibold">Welcome to SimpleMail</h1>
             <p className="mb-3 text-[12.5px] text-slate-600 dark:text-slate-300">
-              Connect a Google or Microsoft account from the sidebar, or try the built-in demo mailbox. Remote content
+              Connect Google/Microsoft or add any standard IMAP/SMTP mailbox from the sidebar, or try the built-in demo mailbox. Remote content
               stays blocked and no telemetry is collected.
             </p>
             <p className="text-[11px] text-slate-500">
-              OAuth client IDs must be configured in Settings → Accounts. See docs/provider-setup.md.
+              OAuth client IDs are configured in Settings → Accounts. IMAP/SMTP accounts use a password or app password. See docs/provider-setup.md.
             </p>
           </div>
         </div>
@@ -188,6 +189,7 @@ export default function App() {
       <ImportPstModal />
       <FolderEditorModal />
       <RemoveArchiveModal />
+      <ImapAccountModal />
       <Toasts />
     </div>
   )

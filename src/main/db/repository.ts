@@ -7,6 +7,7 @@ import type {
   MessageDetail,
   MessageFlags,
   MessageSummary,
+  MailServerConfig,
   MoveHistoryEntry,
   RemoteHeader,
   RemoteMessage
@@ -125,6 +126,40 @@ function mapSummary(row: MessageRow): MessageSummary {
   }
 }
 
+function parseServerConfig(value: unknown): MailServerConfig | undefined {
+  if (typeof value !== 'string' || !value) return undefined
+  try {
+    const parsed = JSON.parse(value) as Partial<MailServerConfig>
+    if (
+      typeof parsed.host === 'string' &&
+      parsed.host.length > 0 &&
+      typeof parsed.port === 'number' &&
+      Number.isInteger(parsed.port) &&
+      parsed.port > 0 &&
+      parsed.port <= 65535 &&
+      typeof parsed.secure === 'boolean'
+    ) {
+      return { host: parsed.host, port: parsed.port, secure: parsed.secure }
+    }
+  } catch {
+    /* ignore malformed legacy rows */
+  }
+  return undefined
+}
+
+function accountFromRow(r: Record<string, unknown>): Account {
+  return {
+    id: String(r.id),
+    provider: r.provider as Account['provider'],
+    email: String(r.email),
+    displayName: String(r.display_name),
+    createdAt: Number(r.created_at),
+    ...(r.username ? { username: String(r.username) } : {}),
+    ...(parseServerConfig(r.imap_json) ? { imap: parseServerConfig(r.imap_json) } : {}),
+    ...(parseServerConfig(r.smtp_json) ? { smtp: parseServerConfig(r.smtp_json) } : {})
+  }
+}
+
 export class Repository {
   constructor(private readonly db: DbHandle) {}
 
@@ -134,13 +169,7 @@ export class Repository {
     const rows = this.db
       .prepare(`SELECT * FROM accounts ORDER BY sort_order ASC, created_at ASC`)
       .all() as Array<Record<string, unknown>>
-    return rows.map((r) => ({
-      id: String(r.id),
-      provider: r.provider as Account['provider'],
-      email: String(r.email),
-      displayName: String(r.display_name),
-      createdAt: Number(r.created_at)
-    }))
+    return rows.map(accountFromRow)
   }
 
   getAccount(id: string): Account | null {
@@ -148,23 +177,24 @@ export class Repository {
       | Record<string, unknown>
       | undefined
     if (!r) return null
-    return {
-      id: String(r.id),
-      provider: r.provider as Account['provider'],
-      email: String(r.email),
-      displayName: String(r.display_name),
-      createdAt: Number(r.created_at)
-    }
+    return accountFromRow(r)
   }
 
   upsertAccount(account: Account): void {
     this.db
       .prepare(
-        `INSERT INTO accounts (id, provider, email, display_name, created_at)
-         VALUES (@id, @provider, @email, @displayName, @createdAt)
-         ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, email=excluded.email, display_name=excluded.display_name`
+        `INSERT INTO accounts (id, provider, email, display_name, created_at, username, imap_json, smtp_json)
+         VALUES (@id, @provider, @email, @displayName, @createdAt, @username, @imapJson, @smtpJson)
+         ON CONFLICT(id) DO UPDATE SET provider=excluded.provider, email=excluded.email,
+           display_name=excluded.display_name, username=excluded.username,
+           imap_json=excluded.imap_json, smtp_json=excluded.smtp_json`
       )
-      .run(account)
+      .run({
+        ...account,
+        username: account.username ?? null,
+        imapJson: account.imap ? JSON.stringify(account.imap) : null,
+        smtpJson: account.smtp ? JSON.stringify(account.smtp) : null
+      })
   }
 
   removeAccount(id: string): void {

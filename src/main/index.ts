@@ -100,7 +100,9 @@ async function bootstrap(): Promise<void> {
     },
     createProvider,
     createSmtp: (account, auth) =>
-      new SmtpClient(endpointsFor(account, demo?.endpoints ?? undefined).smtp, auth, logger),
+      new SmtpClient(endpointsFor(account, demo?.endpoints ?? undefined).smtp, auth, logger, {
+        authType: account.provider === 'imap' ? 'password' : 'oauth2'
+      }),
     sanitizer: mainSanitizer,
     http,
     openExternal: (url) => shell.openExternal(url),

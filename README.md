@@ -1,6 +1,7 @@
 # SimpleMail
 
-A calm, local-first Windows desktop email client for Google and Microsoft accounts.
+A calm, local-first Windows desktop email client for Google, Microsoft and standard
+IMAP/SMTP accounts.
 Built with Electron, React, TypeScript and SQLite. Mail is read over IMAP, sent over SMTP,
 and rendered in a hardened, script-free viewer.
 
@@ -16,8 +17,10 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Local FTS5 search with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:subscription`,
   `is:promo`, `before:`, `after:`, `in:archive`, `list:`; scope selector for this account,
   this archive, all archives, or everything.
-- Compose / reply / reply-all / forward, attachments, local draft autosave, SMTP OAuth2 sending.
+- Compose / reply / reply-all / forward, attachments, local draft autosave, SMTP OAuth2 or password sending.
 - Read/unread and star toggles for one message or a batch, Mark all read, and Undo for archive/delete moves.
+- Add Google/Microsoft by OAuth, or any standard IMAP/SMTP mailbox with a password/app password
+  over SSL/TLS or STARTTLS; both servers are checked before the account is saved.
 - Server-side drafts (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
 - Quick list filters (unread/starred/attachments), sorting (newest/oldest/sender/subject), optional conversation threads, and recent move folders.
 - Safe provider styling: colour/background declarations from email `<style>` blocks are filtered and
@@ -83,13 +86,14 @@ use only generated fixtures — never real accounts, real mail, real PST files, 
   a sandboxed iframe (`sandbox="allow-popups"`, no scripts, no same-origin) with a strict CSP.
 - Remote images are blocked by default and fetched only through `simplemail-img:` with the
   SSRF guard (HTTPS, public addresses only, no cookies/referrer, size and time limits).
-- Tokens and OAuth client secrets use Windows DPAPI via Electron `safeStorage`; if unavailable, they stay in memory.
+- OAuth tokens, mailbox passwords, and OAuth client secrets use Windows DPAPI via Electron
+  `safeStorage`; if unavailable, they stay in memory for the session.
 - The message cache and imported archives are **not encrypted at rest** — disclosed in the UI.
 
 ## Known gaps
 
 See `docs/EVIDENCE.md` for every requirement ID. Notable *Should*-level or partial items:
-rich-text compose, server-side draft sync, threading, PST detach/index/upload, confirmed sender
+rich-text compose, continuous server-side draft sync, richer thread collapse, PST detach/index/upload, confirmed sender
 rules, unsubscribe follow-up, mailto: handler registration, Electron fuses, and a local updater
 end-to-end test. Real-provider, real-PST, and CI-runner behavior is marked
 `unverified-environment`.

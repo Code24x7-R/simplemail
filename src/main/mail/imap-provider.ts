@@ -50,8 +50,8 @@ function dateValue(value: Date | string | undefined): number {
 }
 
 /**
- * imapflow adapter (MAIL-01..05). Uses XOAUTH2, or OAUTHBEARER when that is
- * the only mechanism advertised (handled inside imapflow).
+ * imapflow adapter (MAIL-01..05). Uses XOAUTH2/OAUTHBEARER for OAuth accounts
+ * and LOGIN/PLAIN for password accounts; non-secure ports require STARTTLS.
  */
 export class ImapProvider implements MailProvider {
   private client: ImapFlow | null = null
@@ -79,10 +79,14 @@ export class ImapProvider implements MailProvider {
       host: this.endpoint.host,
       port: this.endpoint.port,
       secure: this.endpoint.secure,
-      auth: { user: auth.email, accessToken: auth.accessToken },
+      auth:
+        auth.authType === 'password'
+          ? { user: auth.username || auth.email, pass: auth.accessToken }
+          : { user: auth.email, accessToken: auth.accessToken },
       logger: false,
       clientInfo: { name: 'SimpleMail', version: '0.1.0' },
       tls: { rejectUnauthorized: process.env.SIMPLEMAIL_ALLOW_INSECURE_TLS !== '1' },
+      doSTARTTLS: this.endpoint.requireTls === true,
       disableAutoIdle: false,
       socketTimeout: 120_000
     })

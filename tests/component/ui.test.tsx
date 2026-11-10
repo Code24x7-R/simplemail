@@ -9,6 +9,7 @@ import { ReadingPane } from '@renderer/components/ReadingPane'
 import { FolderEditorModal } from '@renderer/components/FolderEditorModal'
 import { MovePicker } from '@renderer/components/MovePicker'
 import { BulkActions } from '@renderer/components/BulkActions'
+import { ImapAccountModal } from '@renderer/components/ImapAccountModal'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -58,6 +59,7 @@ beforeEach(() => {
     searching: false,
     settings: { ...useStore.getState().settings, threading: false, hidePromotions: false },
     folderDialog: null,
+    imapDialog: null,
     listFilter: 'all',
     listSort: 'newest',
     mruFolders: [],
@@ -81,6 +83,89 @@ describe('SafeMessageHtml', () => {
     expect(document).toContain("script-src 'none'")
     expect(document).toContain('simplemail-img:')
     expect(document).toContain('<p>Hello</p>')
+  })
+})
+
+describe('IMAP account modal', () => {
+  const created = {
+    id: 'imap1',
+    provider: 'imap' as const,
+    email: 'user@example.test',
+    displayName: 'Example',
+    createdAt: 1,
+    username: 'user@example.test',
+    imap: { host: 'imap.example.test', port: 993, secure: true },
+    smtp: { host: 'smtp.example.test', port: 465, secure: true }
+  }
+
+  it('checks and adds a password-authenticated account', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'accounts:addImap') return created
+      if (channel === 'accounts:list') return [created]
+      if (channel === 'mail:folders') return []
+      if (channel === 'archives:list') return []
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({ imapDialog: { mode: 'add' }, accounts: [] })
+    render(<ImapAccountModal />)
+
+    fireEvent.change(screen.getByLabelText(/Email address/), {
+      target: { value: 'user@example.test' }
+    })
+    fireEvent.change(screen.getByLabelText(/Display name/), { target: { value: 'Example' } })
+    fireEvent.change(screen.getByLabelText(/Password \/ app password/), {
+      target: { value: 'app-password' }
+    })
+    fireEvent.change(screen.getByLabelText(/IMAP server/), {
+      target: { value: 'imap.example.test' }
+    })
+    fireEvent.change(screen.getByLabelText(/SMTP server/), {
+      target: { value: 'smtp.example.test' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    const call = invoke.mock.calls.find((c) => c[0] === 'accounts:addImap')
+    expect(call?.[1]).toMatchObject({
+      email: 'user@example.test',
+      displayName: 'Example',
+      password: 'app-password',
+      imap: { host: 'imap.example.test', port: 993, secure: true },
+      smtp: { host: 'smtp.example.test', port: 465, secure: true }
+    })
+    expect(useStore.getState().accountId).toBe('imap1')
+    expect(useStore.getState().imapDialog).toBeNull()
+  })
+
+  it('prompts for a replacement password on re-auth', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'accounts:reauth') return created
+      if (channel === 'accounts:list') return [created]
+      if (channel === 'mail:folders') return []
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accounts: [created],
+      imapDialog: { mode: 'reauth', accountId: created.id },
+      needsReauth: { [created.id]: true }
+    })
+    render(<ImapAccountModal />)
+    fireEvent.change(screen.getByLabelText(/Password or app password/), {
+      target: { value: 'new-password' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Update password' }))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+
+    expect(invoke).toHaveBeenCalledWith('accounts:reauth', {
+      accountId: created.id,
+      password: 'new-password'
+    })
+    expect(useStore.getState().needsReauth[created.id]).toBe(false)
+    expect(useStore.getState().imapDialog).toBeNull()
   })
 })
 

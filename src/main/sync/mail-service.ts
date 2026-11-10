@@ -9,9 +9,11 @@ import type {
   Logger,
   MailAddress,
   MailProvider,
+  MailServerConfig,
   MessageDetail,
   MessageFlags,
   OutgoingMessage,
+  OAuthProviderId,
   RandomSource,
   RemoteFolder,
   TokenSet
@@ -80,6 +82,21 @@ interface Runtime {
   lastError?: { message: string; at: number }
 }
 
+export interface ImapAccountInput {
+  email: string
+  displayName: string
+  username?: string
+  password: string
+  imap: MailServerConfig
+  smtp: MailServerConfig
+}
+
+const PASSWORD_TOKEN_TTL = 10 * 365 * 86_400_000
+
+function passwordToken(password: string, now: number): TokenSet {
+  return { accessToken: password, expiresAt: now + PASSWORD_TOKEN_TTL }
+}
+
 const MAX_INITIAL = 500
 const FETCH_BATCH = 100
 const MOVE_CHUNK = 100
@@ -133,7 +150,11 @@ export class MailService {
             refreshToken: this.deps.demoToken ?? 'demo-token',
             expiresAt: this.deps.clock.now() + 365 * 86_400_000
           })
-        : this.deps.oauth!.createRefreshFn(account.provider)
+        : account.provider === 'imap'
+          ? async () => {
+              throw new Error('Password account requires re-authentication')
+            }
+          : this.deps.oauth!.createRefreshFn(account.provider)
     const manager = new TokenManager({
       accountId: account.id,
       store: this.deps.vault,
@@ -187,7 +208,7 @@ export class MailService {
     return account
   }
 
-  async startOAuth(provider: 'google' | 'microsoft'): Promise<Account> {
+  async startOAuth(provider: OAuthProviderId): Promise<Account> {
     if (!this.deps.oauth) throw new Error('OAuth is not configured')
     const { account, tokens } = await this.deps.oauth.startAuth(provider)
     this.deps.repo.upsertAccount(account)
@@ -206,9 +227,94 @@ export class MailService {
     return account
   }
 
-  async reauth(accountId: string): Promise<Account> {
+  private async checkImap(account: Account, password: string): Promise<void> {
+    const provider = this.deps.createProvider(account)
+    try {
+      await provider.connect({
+        accountId: account.id,
+        email: account.email,
+        username: account.username,
+        accessToken: password,
+        authType: 'password'
+      })
+      await provider.listFolders()
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'unknown error'
+      throw new Error(`IMAP check failed: ${reason}`)
+    } finally {
+      await provider.close().catch(() => {})
+    }
+  }
+
+  private async checkSmtp(account: Account, password: string): Promise<void> {
+    const token = passwordToken(password, this.deps.clock.now())
+    const smtp = this.deps.createSmtp(account, {
+      getToken: async () => token,
+      refresh: async () => {
+        throw new Error('Password account requires re-authentication')
+      }
+    })
+    try {
+      await smtp.verify(account.username ?? account.email)
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'unknown error'
+      throw new Error(`SMTP check failed: ${reason}`)
+    }
+  }
+
+  /** Validates both servers before anything is written to the database. */
+  async addImapAccount(input: ImapAccountInput): Promise<Account> {
+    const account: Account = {
+      id: this.deps.random.uuid(),
+      provider: 'imap',
+      email: input.email.trim(),
+      displayName: input.displayName.trim() || input.email.trim(),
+      createdAt: this.deps.clock.now(),
+      username: input.username?.trim() || input.email.trim(),
+      imap: input.imap,
+      smtp: input.smtp
+    }
+    await this.checkImap(account, input.password)
+    await this.checkSmtp(account, input.password)
+    this.deps.repo.upsertAccount(account)
+    try {
+      await this.deps.vault.save(account.id, passwordToken(input.password, this.deps.clock.now()))
+    } catch (err) {
+      if (err instanceof TokenVaultUnavailable) {
+        this.deps.emit('auth:vault-unavailable', { message: err.message })
+      } else {
+        throw err
+      }
+    }
+    await this.syncAccount(account.id)
+    return account
+  }
+
+  async reauth(accountId: string, password?: string): Promise<Account> {
     const account = this.deps.repo.getAccount(accountId)
     if (!account || account.provider === 'demo') throw new Error('This account cannot be re-authorised')
+    if (account.provider === 'imap') {
+      if (!password) throw new Error('Enter the password for this account')
+      await this.checkImap(account, password)
+      await this.checkSmtp(account, password)
+      try {
+        await this.deps.vault.save(account.id, passwordToken(password, this.deps.clock.now()))
+      } catch (err) {
+        if (err instanceof TokenVaultUnavailable) {
+          this.deps.emit('auth:vault-unavailable', { message: err.message })
+        } else {
+          throw err
+        }
+      }
+      const passwordRuntime = this.runtimes.get(account.id)
+      if (passwordRuntime) {
+        await this.stopIdle(passwordRuntime)
+        await passwordRuntime.provider.close().catch(() => {})
+        this.runtimes.delete(account.id)
+      }
+      await this.syncAccount(account.id)
+      return account
+    }
     if (!this.deps.oauth) throw new Error('OAuth is not configured')
     const { tokens } = await this.deps.oauth.startAuth(account.provider)
     await this.deps.vault.save(account.id, tokens)
@@ -233,7 +339,11 @@ export class MailService {
       this.runtimes.delete(accountId)
     }
     const account = this.deps.repo.getAccount(accountId)
-    if (account && account.provider !== 'demo' && this.deps.oauth) {
+    if (
+      account &&
+      (account.provider === 'google' || account.provider === 'microsoft') &&
+      this.deps.oauth
+    ) {
       const tokens = await this.deps.vault.load(account.id)
       if (tokens?.refreshToken) await this.deps.oauth.revoke(account.provider, tokens.refreshToken)
     }
@@ -257,7 +367,9 @@ export class MailService {
 
   /** Detect a token that was granted without the mail scope (partial consent). */
   private missingMailScope(runtime: Runtime, tokens: TokenSet): string | null {
-    if (runtime.account.provider === 'demo' || !tokens.scope) return null
+    if (runtime.account.provider === 'demo' || runtime.account.provider === 'imap' || !tokens.scope) {
+      return null
+    }
     const config = PROVIDERS[runtime.account.provider]
     const granted = new Set(tokens.scope.split(/\s+/).filter(Boolean).map((s) => s.toLowerCase()))
     const missing = config.requiredScopes.filter((scope) => !granted.has(scope.toLowerCase()))
@@ -275,6 +387,9 @@ export class MailService {
     }
     if (runtime.account.provider === 'microsoft' && /invalid credentials|authentication failed/i.test(reason)) {
       return `${base}. Check that IMAP is enabled for this mailbox and that the IMAP.AccessAsUser.All permission was granted.`
+    }
+    if (runtime.account.provider === 'imap') {
+      return `${base}. Check the username and password (many providers require an app password), that IMAP is enabled, and that the server uses the selected TLS mode.`
     }
     return base
   }
@@ -301,7 +416,9 @@ export class MailService {
         await runtime.provider.connect({
           accountId: runtime.account.id,
           email: runtime.account.email,
-          accessToken: tokens.accessToken
+          username: runtime.account.username,
+          accessToken: tokens.accessToken,
+          authType: runtime.account.provider === 'imap' ? 'password' : 'oauth2'
         })
         runtime.connected = true
         runtime.needsReauth = false
@@ -317,7 +434,9 @@ export class MailService {
               await runtime.provider.connect({
                 accountId: runtime.account.id,
                 email: runtime.account.email,
-                accessToken: tokens.accessToken
+                username: runtime.account.username,
+                accessToken: tokens.accessToken,
+                authType: runtime.account.provider === 'imap' ? 'password' : 'oauth2'
               })
               runtime.connected = true
               runtime.needsReauth = false
@@ -1134,7 +1253,7 @@ export class MailService {
     const smtp = this.deps.createSmtp(account, auth)
     let sent: { messageId: string; raw: Uint8Array }
     try {
-      sent = await smtp.send(message, account.email)
+      sent = await smtp.send(message, account.username ?? account.email)
     } catch (err) {
       if (err instanceof SmtpSendError && err.authFailure) {
         runtime.needsReauth = true
@@ -1142,8 +1261,9 @@ export class MailService {
       }
       throw err
     }
-    // Gmail and Microsoft save sent mail automatically; the demo server does not.
-    if (account.provider === 'demo' && (await this.ensureConnected(runtime))) {
+    // Gmail and Microsoft save sent mail automatically. Demo and generic IMAP
+    // servers do not, so append to the Sent folder for those.
+    if ((account.provider === 'demo' || account.provider === 'imap') && (await this.ensureConnected(runtime))) {
       try {
         const sentFolder = findSpecialUse(this.deps.repo.listFolders(accountId), 'sent')?.path ?? 'Sent'
         await runtime.provider.append(sentFolder, sent.raw, ['\\Seen'])

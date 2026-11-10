@@ -26,6 +26,7 @@ export function SettingsModal() {
   const checkForUpdates = useStore((s) => s.checkForUpdates)
   const refreshAll = useStore((s) => s.refreshAll)
   const removeAccount = useStore((s) => s.removeAccount)
+  const reauth = useStore((s) => s.reauth)
   const accounts = useStore((s) => s.accounts)
   const [draft, setDraft] = useState<AppSettings>(settings)
   const [apiKey, setApiKey] = useState('')
@@ -257,26 +258,36 @@ export function SettingsModal() {
 
           <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Storage disclosure</h3>
           <ul className="mb-2 list-disc pl-5 text-[10.5px] leading-relaxed text-slate-600 dark:text-slate-300">
-            <li>OAuth tokens are protected by Windows DPAPI via Electron safeStorage. {vaultAvailable ? 'Available on this device.' : 'Unavailable: tokens stay in memory for this session only.'}</li>
+            <li>OAuth tokens and mailbox passwords are protected by Windows DPAPI via Electron safeStorage. {vaultAvailable ? 'Available on this device.' : 'Unavailable: secrets stay in memory for this session only.'}</li>
             <li>DPAPI protects tokens from other Windows users, not from malware running as you.</li>
             <li>The local message cache and imported PST archives are stored unencrypted on this PC.</li>
             <li>Clear local cache never deletes imported archives; use “Remove archive” for those.</li>
           </ul>
 
-          <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Remove an account</h3>
+          <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Accounts</h3>
           {accounts.map((account) => (
             <div key={account.id} className="mb-1 flex items-center justify-between text-[12px]">
               <span>{account.email}</span>
-              <button
-                className="rounded border border-red-300 px-2 py-0.5 text-[11px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
-                onClick={() => {
-                  if (!window.confirm(`Remove ${account.email}? Its tokens, cache and queued actions will be deleted.`)) return
-                  void removeAccount(account.id)
-                  void refreshAll()
-                }}
-              >
-                Remove
-              </button>
+              <span className="flex gap-2">
+                {account.provider === 'imap' && (
+                  <button
+                    className="rounded border px-2 py-0.5 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                    onClick={() => void reauth(account.id)}
+                  >
+                    Update password
+                  </button>
+                )}
+                <button
+                  className="rounded border border-red-300 px-2 py-0.5 text-[11px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
+                  onClick={() => {
+                    if (!window.confirm(`Remove ${account.email}? Its tokens, cache and queued actions will be deleted.`)) return
+                    void removeAccount(account.id)
+                    void refreshAll()
+                  }}
+                >
+                  Remove
+                </button>
+              </span>
             </div>
           ))}
         </div>

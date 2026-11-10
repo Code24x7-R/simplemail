@@ -1,6 +1,6 @@
 import { Issuer, type Client } from 'openid-client'
 import type { Account, Clock, Logger, RandomSource, TokenSet } from '@shared/types'
-import type { ProviderId } from '@shared/types'
+import type { OAuthProviderId } from '@shared/types'
 import type { ProviderConfig } from '@shared/oauth/providers'
 import { PROVIDERS } from '@shared/oauth/providers'
 import { buildAuthorizationUrl, createPkce, parseCallbackUrl } from '@shared/oauth/pkce'
@@ -10,7 +10,7 @@ import { startLoopbackServer } from './loopback'
 import type { SettingsStore } from '../settings-store'
 
 export interface ResolvedProvider {
-  id: Exclude<ProviderId, 'demo'>
+  id: OAuthProviderId
   label: string
   issuer: string
   scopes: string[]

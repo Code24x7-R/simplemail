@@ -36,6 +36,7 @@ export function Sidebar() {
   const pickPst = useStore((s) => s.pickPst)
   const requestRemoveArchive = useStore((s) => s.requestRemoveArchive)
   const openFolderDialog = useStore((s) => s.openFolderDialog)
+  const openImapDialog = useStore((s) => s.openImapDialog)
   const deleteFolder = useStore((s) => s.deleteFolder)
   const setView = useStore((s) => s.setView)
   const toast = useStore((s) => s.toast)
@@ -141,13 +142,24 @@ export function Sidebar() {
             <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('microsoft')}>
               Connect Microsoft
             </button>
+            <button
+              className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700"
+              disabled={busy}
+              onClick={() => {
+                setShowAdd(false)
+                openImapDialog('add')
+              }}
+            >
+              Other IMAP / SMTP…
+            </button>
             {useStore.getState().info?.demo && (
               <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('demo')}>
                 Use demo mailbox
               </button>
             )}
             <p className="pt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
-              OAuth client IDs are configured in Settings → Accounts.
+              OAuth client IDs are configured in Settings → Accounts. Other providers use a
+              password or app password over SSL/TLS.
             </p>
           </div>
         )}

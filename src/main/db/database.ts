@@ -171,6 +171,16 @@ export const migrations: Migration[] = [
         );
       `)
     }
+  },
+  {
+    version: 3,
+    up: (db) => {
+      const cols = db.prepare(`PRAGMA table_info(accounts)`).all() as Array<{ name: string }>
+      const names = new Set(cols.map((column) => column.name))
+      if (!names.has('username')) db.exec(`ALTER TABLE accounts ADD COLUMN username TEXT`)
+      if (!names.has('imap_json')) db.exec(`ALTER TABLE accounts ADD COLUMN imap_json TEXT`)
+      if (!names.has('smtp_json')) db.exec(`ALTER TABLE accounts ADD COLUMN smtp_json TEXT`)
+    }
   }
 ]
 

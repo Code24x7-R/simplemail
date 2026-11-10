@@ -1,11 +1,11 @@
-import type { Account } from '@shared/types'
+import type { Account, OAuthProviderId } from '@shared/types'
 import { PROVIDERS } from '@shared/oauth/providers'
 
 export interface Endpoint {
   host: string
   port: number
   secure: boolean
-  /** SMTP only: require STARTTLS (defaults to !secure). */
+  /** Require STARTTLS on a non-secure port (SMTP and IMAP). */
   requireTls?: boolean
 }
 
@@ -32,7 +32,14 @@ export function endpointsFor(account: Account, demo?: AccountEndpoints): Account
     if (!demo) throw new Error('Demo account endpoints are not available')
     return demo
   }
-  const config = PROVIDERS[account.provider]
+  if (account.provider === 'imap') {
+    if (!account.imap || !account.smtp) throw new Error('IMAP/SMTP server settings are missing')
+    return {
+      imap: { ...account.imap, requireTls: !account.imap.secure },
+      smtp: { ...account.smtp, requireTls: !account.smtp.secure }
+    }
+  }
+  const config = PROVIDERS[account.provider as OAuthProviderId]
   return {
     imap: {
       host: env('IMAP_HOST') ?? config.imapHost,

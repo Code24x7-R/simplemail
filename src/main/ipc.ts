@@ -124,14 +124,16 @@ export function registerIpc(deps: IpcDeps): void {
         return account
       }
 
-      case 'accounts:startAuth': {
-        const provider = (data as IpcRequestMap['accounts:startAuth']).provider
-        if (provider === 'demo') throw new Error('Use the demo account button instead')
-        return deps.mail.startOAuth(provider)
-      }
+      case 'accounts:startAuth':
+        return deps.mail.startOAuth((data as IpcRequestMap['accounts:startAuth']).provider)
 
-      case 'accounts:reauth':
-        return deps.mail.reauth((data as IpcRequestMap['accounts:reauth']).accountId)
+      case 'accounts:addImap':
+        return deps.mail.addImapAccount(data as IpcRequestMap['accounts:addImap'])
+
+      case 'accounts:reauth': {
+        const params = data as IpcRequestMap['accounts:reauth']
+        return deps.mail.reauth(params.accountId, params.password)
+      }
 
       case 'accounts:remove':
         await deps.mail.removeAccount((data as IpcRequestMap['accounts:remove']).accountId)

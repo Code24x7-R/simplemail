@@ -36,7 +36,7 @@ function fakeCrypto(available = true) {
 describe('database and repository', () => {
   it('runs all migrations and records the schema version', () => {
     const db = openDatabase(':memory:', { memory: true })
-    expect(Number(db.pragma('user_version', { simple: true }))).toBe(2)
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(3)
     db.close()
   })
 
@@ -54,7 +54,7 @@ describe('database and repository', () => {
       `INSERT INTO messages (account_id, folder_id, uid, uid_validity, message_id, subject, date, created_at)
        VALUES ('old', 1, 1, 1, 'm1', 'Hello', 0, 0)`
     ).run()
-    expect(migrate(db)).toBe(2)
+    expect(migrate(db)).toBe(3)
     const columns = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
     expect(columns.some((c) => c.name === 'suspicious_json')).toBe(true)
     expect(db.prepare(`SELECT COUNT(*) AS n FROM accounts`).get()).toEqual({ n: 1 })
@@ -153,6 +153,30 @@ describe('database and repository', () => {
     const contacts = repo.recentContacts('a1')
     expect(contacts.some((c) => c.address === 'alice@test.test')).toBe(true)
     expect(contacts.some((c) => c.address === 'zed@test.test')).toBe(true)
+    db.close()
+  })
+
+  it('stores IMAP server settings and username for password accounts', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    const imapAccount: Account = {
+      id: 'imap1',
+      provider: 'imap',
+      email: 'user@example.test',
+      displayName: 'Example Mail',
+      createdAt: 10,
+      username: 'login@example.test',
+      imap: { host: 'imap.example.test', port: 993, secure: true },
+      smtp: { host: 'smtp.example.test', port: 587, secure: false }
+    }
+    repo.upsertAccount(imapAccount)
+    expect(repo.getAccount('imap1')).toMatchObject({
+      provider: 'imap',
+      username: 'login@example.test',
+      imap: { host: 'imap.example.test', port: 993, secure: true },
+      smtp: { host: 'smtp.example.test', port: 587, secure: false }
+    })
+    expect(repo.listAccounts().find((row) => row.id === 'imap1')?.imap?.secure).toBe(true)
     db.close()
   })
 

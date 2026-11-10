@@ -46,6 +46,7 @@ Commands used:
 | AUTH-07 | manual-pass | Settings/About text states DPAPI protects from other Windows users, not same-user malware. |
 | AUTH-08 | automated-pass | Revocation test against mock provider; account removal deletes tokens/cache/outbox/history (repository test + IPC). |
 | AUTH-09 | unverified-environment | `docs/provider-setup.md` written; registering clients, Google verification, tenant consent require the user. Web-application client misuse is detected and explained actionably (`client_secret is missing` → create a Desktop app client). |
+| AUTH-10 | automated-pass | Password/app-password accounts validate IMAP login/folders and SMTP authentication before persistence; credentials use the existing DPAPI vault (memory-only when unavailable); re-auth replaces the password and rebuilds the runtime. Mock-server integration covers wrong-password rejection, add/sync, and replacement password. Real provider app-password policies are `unverified-environment`. |
 
 ## Mail
 
@@ -56,7 +57,7 @@ Commands used:
 | MAIL-03 | automated-pass | Sync planner unit tests (initial bound, UIDVALIDITY reset, incremental, flag-only) + sync against the mock. |
 | MAIL-04 | failed | IDLE is started/stopped via imapflow’s automatic IDLE; no explicit reconnect/backoff or periodic re-issue loop. |
 | MAIL-05 | failed | Optimistic flags (including immediate read/unread state), chunked moves, outbox queue/replay and selection-mode batch Move/Delete/Archive/Junk (2+ selected, single action surface in the reading pane) exist; Move can create a folder and move into it; Empty Trash per provider (`emptyMailbox`) is tested; offline queue replay and “folder renamed / message gone” conflicts are not covered by tests. |
-| MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo only (Gmail/Microsoft auto-save recorded). |
+| MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo and generic IMAP (Gmail/Microsoft auto-save recorded). Password auth uses SMTP AUTH PLAIN/LOGIN through the same client. |
 | MAIL-07 | failed | Plain-text compose/reply/forward + local draft autosave work (component test); rich text and server-side draft sync are not built (Should). |
 | MAIL-08 | automated-pass | Attachment list/save via dialog, magic-byte sniffing and mismatch/executable warnings tested; inline styling images are classified separately from documents (unit, MIME integration, component tests, real-archive E2E). |
 | MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries and tokens tested; scope selector: This account / This archive / All archives / Everything, with per-archive FTS and results that open correctly. |
@@ -65,6 +66,7 @@ Commands used:
 | MAIL-12 | automated-pass | Daily workflow completion: Reply All (To/Cc/self-exclusion), star/unstar for message and batch, mark-all-read in folder, undo for Archive/Delete; optimistic read/star state; shortcut `u`/`s`/`a`. Component + integration + E2E; workflow review in `docs/WORKFLOW-REVIEW.md`. |
 | MAIL-13 | automated-pass | Second completion pass: server-side drafts (save/replace/edit/delete-after-send), forward document attachments by reference, recent-recipient autocomplete, quick list filters/sort, optional conversation threading, move-destination MRU. Unit + component + integration + E2E; limitations in WORKFLOW-REVIEW. |
 | MAIL-14 | automated-pass | Reading-pane sender line and list sender names carry a `title` with the full address, so truncated long addresses remain discoverable on hover. Component test. |
+| MAIL-15 | automated-pass | Generic IMAP/SMTP accounts: per-account hosts/ports/TLS mode, implicit TLS or mandatory STARTTLS, IMAP folder check and SMTP AUTH verification before save, password SMTP sending, and Sent-folder append. Unit endpoint tests + mock-server integration add/re-auth test. Real third-party providers remain `unverified-environment`. |
 
 ## Safe HTML rendering
 
