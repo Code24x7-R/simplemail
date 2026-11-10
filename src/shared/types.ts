@@ -204,6 +204,8 @@ export interface MailProvider {
   expungeUids(path: string, uids: number[]): Promise<void>
   /** Permanently delete every message in a mailbox; returns the deleted count. */
   emptyMailbox(path: string): Promise<number>
+  /** Marks every message in the mailbox as seen. */
+  markAllSeen(path: string): Promise<void>
   append(path: string, raw: Uint8Array, flags?: string[]): Promise<void>
   idle(path: string, onEvent: () => void): Promise<{ stop(): Promise<void> }>
   close(): Promise<void>

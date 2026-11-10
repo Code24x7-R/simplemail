@@ -28,7 +28,7 @@ export function ComposeModal() {
       <div className="flex h-[min(720px,92vh)] w-[min(880px,94vw)] flex-col rounded-xl bg-white shadow-2xl dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
           <h2 className="text-sm font-semibold">
-            {compose.mode === 'reply' ? 'Reply' : compose.mode === 'forward' ? 'Forward' : 'New message'}
+            {compose.mode === 'reply' ? 'Reply' : compose.mode === 'replyAll' ? 'Reply all' : compose.mode === 'forward' ? 'Forward' : 'New message'}
           </h2>
           <button className="rounded px-2 py-1 text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close} aria-label="Close">
             ✕

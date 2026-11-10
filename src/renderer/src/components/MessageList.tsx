@@ -130,6 +130,7 @@ export function MessageList() {
   const archives = useStore((s) => s.archives)
   const folders = useStore((s) => s.folders)
   const emptyTrash = useStore((s) => s.emptyTrash)
+  const markAllRead = useStore((s) => s.markAllRead)
   const runSearch = useStore((s) => s.runSearch)
   const clearSearch = useStore((s) => s.clearSearch)
   const [query, setQuery] = useState(search)
@@ -213,6 +214,16 @@ export function MessageList() {
             <h2 className="truncate text-sm font-semibold">{title}</h2>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {target?.kind === 'mail' && !search.trim() && (
+              <button
+                className="rounded border border-slate-300 px-1.5 py-0.5 text-[10.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                aria-label="Mark all messages in this folder as read"
+                disabled={total === 0}
+                onClick={() => void markAllRead()}
+              >
+                Mark all read
+              </button>
+            )}
             {isTrash && (
               <button
                 className="rounded border border-red-300 px-1.5 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 disabled:opacity-40 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"

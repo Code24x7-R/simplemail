@@ -92,6 +92,12 @@ export default function App() {
         case 'r':
           state.openCompose({ mode: 'reply' })
           break
+        case 'a':
+          state.openCompose({ mode: 'replyAll' })
+          break
+        case 's':
+          if (canSelect) void state.toggleStar()
+          break
         case 'e':
           void state.action('archive')
           break

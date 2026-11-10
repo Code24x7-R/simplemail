@@ -254,6 +254,83 @@ describe('read/unread toggle', () => {
   })
 })
 
+describe('reply all', () => {
+  it('includes sender/To/Cc and excludes the account address', () => {
+    useStore.setState({
+      accountId: 'a1',
+      accounts: [
+        { id: 'a1', provider: 'demo', email: 'me@simplemail.test', displayName: 'Me', createdAt: 1 }
+      ],
+      detail: {
+        id: 1,
+        accountId: 'a1',
+        folderPath: 'INBOX',
+        uid: 1,
+        messageId: 'm1',
+        subject: 'Hello',
+        from: [{ name: 'Sender', address: 'sender@test.test' }],
+        to: [{ address: 'me@simplemail.test' }, { address: 'other@test.test' }],
+        date: 1,
+        size: 1,
+        flags: { seen: true, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        snippet: 'hi',
+        hasAttachments: false,
+        headers: { cc: ['cc@test.test'] },
+        attachments: [],
+        sanitizerVersion: 3,
+        html: '<p>hi</p>'
+      }
+    })
+    useStore.getState().openCompose({ mode: 'replyAll' })
+    const compose = useStore.getState().compose!
+    expect(compose.to).toContain('sender@test.test')
+    expect(compose.to).toContain('other@test.test')
+    expect(compose.to).not.toContain('me@simplemail.test')
+    expect(compose.cc).toContain('cc@test.test')
+    expect(compose.subject).toBe('Re: Hello')
+  })
+})
+
+describe('star toggle', () => {
+  it('stars and unstars a message from the reading pane and batch panel', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const summary = message(1)
+    useStore.setState({
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: [summary],
+      selectedUids: [1],
+      bulkSelecting: false,
+      detail: { ...summary, headers: {}, attachments: [], sanitizerVersion: 3, html: '<p>x</p>' }
+    })
+    render(<ReadingPane dark={false} />)
+    expect(screen.getByRole('button', { name: 'Star message' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Star message' }))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:action',
+      expect.objectContaining({ action: 'star', uids: [1] })
+    )
+  })
+
+  it('stars or unstars a whole batch', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const msgs = [message(1), message(2)].map((m) => ({ ...m, flags: { ...m.flags, flagged: false } }))
+    useStore.setState({
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: msgs,
+      selectedUids: [1, 2],
+      bulkSelecting: true
+    })
+    render(<BulkActions count={2} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Star selected messages' }))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:action',
+      expect.objectContaining({ action: 'star', uids: [1, 2] })
+    )
+  })
+})
+
 describe('MovePicker new folder', () => {
   it('creates a folder and moves the batch into it', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>

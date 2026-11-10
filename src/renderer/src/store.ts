@@ -13,6 +13,7 @@ import type { EventChannel } from '@shared/api'
 import { invoke, errorMessage } from './lib/api'
 import { mergeSettings } from '@shared/settings'
 import { folderLeaf, isPathInside } from '@shared/mail/folders'
+import { dedupeAddresses, parseAddressList } from '@shared/mail/addresses'
 
 export interface AppInfo {
   version: string
@@ -97,7 +98,7 @@ export interface Toast {
 }
 
 export interface ComposeDraft {
-  mode: 'new' | 'reply' | 'forward'
+  mode: 'new' | 'reply' | 'replyAll' | 'forward'
   to: string
   cc: string
   subject: string
@@ -218,6 +219,8 @@ interface State {
   sendCompose(): Promise<boolean>
   action(action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive', uids?: number[]): Promise<void>
   toggleRead(uids?: number[]): Promise<void>
+  toggleStar(uids?: number[]): Promise<void>
+  markAllRead(): Promise<void>
   openMove(uids?: number[]): Promise<void>
   closeMove(): void
   performMove(to: string): Promise<void>
@@ -751,12 +754,32 @@ export const useStore = create<State>((set, get) => ({
       text: '',
       attachments: []
     }
-    if (draft?.mode === 'reply' && detail) {
+    if ((draft?.mode === 'reply' || draft?.mode === 'replyAll') && detail) {
+      const account = get().accounts.find((candidate) => candidate.id === get().accountId)
+      const me = account?.email.toLowerCase()
       const from = detail.from[0]?.address ?? ''
+      const ccAddresses = parseAddressList(detail.headers['cc']?.[0])
+      let to = from
+      let cc = ''
+      if (draft.mode === 'replyAll') {
+        const recipients = dedupeAddresses([...detail.from, ...detail.to]).filter(
+          (address) => address.address.toLowerCase() !== me
+        )
+        const ccOnly = dedupeAddresses(ccAddresses).filter(
+          (address) =>
+            address.address.toLowerCase() !== me &&
+            !recipients.some(
+              (toAddress) => toAddress.address.toLowerCase() === address.address.toLowerCase()
+            )
+        )
+        to = recipients.map((address) => address.address).join(', ')
+        cc = ccOnly.map((address) => address.address).join(', ')
+      }
       base = {
         ...base,
-        mode: 'reply',
-        to: from,
+        mode: draft.mode,
+        to,
+        cc,
         subject: detail.subject.toLowerCase().startsWith('re:') ? detail.subject : `Re: ${detail.subject}`,
         text: `\n\n---\nOn ${new Date(detail.date).toLocaleString()}, ${from} wrote:\n> ${(detail.text ?? detail.snippet).split('\n').join('\n> ')}`,
         inReplyTo: detail.messageId,
@@ -844,24 +867,31 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     try {
-      await invoke('mail:action', {
+      const result = (await invoke('mail:action', {
         accountId: target.accountId,
         folderPath: target.folderPath,
         uids: selected,
         action
-      })
+      })) as { moveId?: number; moved?: number; queued?: boolean }
       if (action === 'delete' || action === 'archive') {
         set({
           selectedUids: [],
           selectedUid: null,
           selectionAnchor: null,
           bulkSelecting: false,
-          detail: null
+          detail: null,
+          lastMoveId: result.moveId ?? null
         })
-        get().toast(
-          'success',
-          `${action === 'archive' ? 'Archived' : 'Deleted'} ${selected.length} message${selected.length === 1 ? '' : 's'}`
-        )
+        if (result.queued) {
+          get().toast('info', `Offline: ${selected.length} action${selected.length === 1 ? '' : 's'} queued`)
+        } else {
+          get().toast(
+            'success',
+            `${action === 'archive' ? 'Archived' : 'Deleted'} ${selected.length} message${selected.length === 1 ? '' : 's'}`,
+            result.moveId ? 'Undo' : undefined,
+            result.moveId ? () => void get().undoLastMove() : undefined
+          )
+        }
       } else {
         const flagPatch: Partial<MessageFlags> =
           action === 'markRead'
@@ -907,6 +937,43 @@ export const useStore = create<State>((set, get) => ({
         ? selectedMessages.every((message) => message.flags.seen)
         : Boolean(get().detail && selected.includes(get().detail!.uid) && get().detail!.flags.seen)
     await get().action(allRead ? 'markUnread' : 'markRead', selected)
+  },
+
+  async toggleStar(uids) {
+    const target = get().target
+    if (!target || target.kind !== 'mail') {
+      get().toast('info', 'Stars are read-only for imported archives')
+      return
+    }
+    const currentUid = get().selectedUid
+    const selected =
+      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
+    if (!selected.length) return
+    const selectedMessages = get().messages.filter((message) => selected.includes(message.uid))
+    const allFlagged =
+      selectedMessages.length > 0
+        ? selectedMessages.every((message) => message.flags.flagged)
+        : Boolean(get().detail && selected.includes(get().detail!.uid) && get().detail!.flags.flagged)
+    await get().action(allFlagged ? 'unstar' : 'star', selected)
+  },
+
+  async markAllRead() {
+    const target = get().target
+    if (!target || target.kind !== 'mail') return
+    try {
+      await invoke('mail:markAllRead', {
+        accountId: target.accountId,
+        folderPath: target.folderPath
+      })
+      set((state) => ({
+        messages: state.messages.map((message) => ({ ...message, flags: { ...message.flags, seen: true } })),
+        detail: state.detail ? { ...state.detail, flags: { ...state.detail.flags, seen: true } } : state.detail
+      }))
+      get().toast('success', 'Marked all messages in this folder as read')
+      await get().reloadMessages()
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
   },
 
   async reportJunk(uids) {

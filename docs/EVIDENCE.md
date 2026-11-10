@@ -62,6 +62,7 @@ Commands used:
 | MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries and tokens tested; scope selector: This account / This archive / All archives / Everything, with per-archive FTS and results that open correctly. |
 | MAIL-10 | failed | Threading is not built (Should). |
 | MAIL-11 | automated-pass | Folder/label CRUD: create (root and subfolder), rename with descendant path updates, delete with confirmation and children guard; system folders protected; pure name validation; mock IMAP CREATE/RENAME/DELETE; component + integration + E2E. Tags deferred. |
+| MAIL-12 | automated-pass | Daily workflow completion: Reply All (To/Cc/self-exclusion), star/unstar for message and batch, mark-all-read in folder, undo for Archive/Delete; optimistic read/star state; shortcut `u`/`s`/`a`. Component + integration + E2E; workflow review in `docs/WORKFLOW-REVIEW.md`. |
 
 ## Safe HTML rendering
 

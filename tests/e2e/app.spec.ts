@@ -95,6 +95,8 @@ test('multi-select archives several messages at once', async () => {
   await group.getByRole('button', { name: 'Archive selected messages' }).click()
   await expect(page.getByText('Archived 2 messages')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('group', { name: 'Bulk actions for selection' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).last().click()
+  await expect(page.getByText('Move undone')).toBeVisible({ timeout: 20_000 })
 })
 
 test('creates a folder from the move picker and moves the batch into it', async () => {
@@ -154,9 +156,18 @@ test('creates, renames and deletes a folder/label', async () => {
 
 test('toggles a message between read and unread', async () => {
   await page.locator('[role="option"]').first().click()
+  // Opening an unread message auto-marks it read; let that settle first.
+  await page.waitForTimeout(500)
   const toggle = page.getByRole('button', { name: /^Mark message (unread|read)$/ })
   const initial = await toggle.getAttribute('aria-label')
   await toggle.click()
   const expected = initial === 'Mark message unread' ? 'Mark message read' : 'Mark message unread'
   await expect(page.getByRole('button', { name: expected })).toBeVisible({ timeout: 20_000 })
+})
+
+test('marks every message in the folder as read', async () => {
+  await page.getByRole('button', { name: 'Mark all messages in this folder as read' }).click()
+  await expect(page.getByText('Marked all messages in this folder as read')).toBeVisible({
+    timeout: 20_000
+  })
 })

@@ -772,21 +772,21 @@ export class MailService {
     folderPath: string,
     uids: number[],
     action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive'
-  ): Promise<void> {
+  ): Promise<{ ok: true; moveId?: number; moved?: number; queued?: boolean }> {
     const account = this.deps.repo.getAccount(accountId)
     if (!account) throw new Error('Unknown account')
     const runtime = await this.runtimeFor(account)
     const folders = this.deps.repo.listFolders(accountId)
     if (action === 'delete') {
       const trash = findSpecialUse(folders, 'trash')?.path ?? 'Trash'
-      await this.moveMessages(accountId, folderPath, trash, uids, { confirm: true })
-      return
+      const result = await this.moveMessages(accountId, folderPath, trash, uids, { confirm: true })
+      return { ok: true, moveId: result.moveId || undefined, moved: result.count, queued: result.queued }
     }
     if (action === 'archive') {
       const archive = findSpecialUse(folders, 'archive')?.path
       if (!archive) throw new Error('This account has no Archive folder')
-      await this.moveMessages(accountId, folderPath, archive, uids, { confirm: true })
-      return
+      const result = await this.moveMessages(accountId, folderPath, archive, uids, { confirm: true })
+      return { ok: true, moveId: result.moveId || undefined, moved: result.count, queued: result.queued }
     }
     const flags: Partial<MessageFlags> =
       action === 'markRead'
@@ -810,6 +810,21 @@ export class MailService {
       this.deps.emit('mail:queued', { accountId, count: this.deps.repo.pendingCount(accountId) })
     }
     this.deps.emit('mail:updated', { accountId })
+    return { ok: true }
+  }
+
+  async markAllRead(accountId: string, folderPath: string): Promise<{ ok: true }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) {
+      throw new Error('Reconnect before marking messages as read')
+    }
+    await runtime.provider.markAllSeen(folderPath)
+    this.deps.repo.markFolderSeen(accountId, folderPath)
+    this.deps.repo.updateFolderState(accountId, folderPath, { unread: 0 })
+    this.deps.emit('mail:updated', { accountId })
+    return { ok: true }
   }
 
   async moveMessages(

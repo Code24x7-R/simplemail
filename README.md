@@ -16,7 +16,8 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Local FTS5 search with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:subscription`,
   `is:promo`, `before:`, `after:`, `in:archive`, `list:`; scope selector for this account,
   this archive, all archives, or everything.
-- Compose / reply / forward, attachments, local draft autosave, SMTP OAuth2 sending.
+- Compose / reply / reply-all / forward, attachments, local draft autosave, SMTP OAuth2 sending.
+- Read/unread and star toggles for one message or a batch, Mark all read, and Undo for archive/delete moves.
 - Document attachments separated from inline styling images (logos/backgrounds collapse behind a toggle).
 - Selection mode (Select button or Ctrl/Shift-click) reveals checkboxes; batch actions for move, archive, delete, junk and a read/unread toggle appear once two or more messages are selected (in the reading pane only). The reading pane also has a single-message read/unread toggle. Checking a row does not open or mark it read. Move can create a new folder and move into it.
 - Create, rename and delete folders/labels (system folders protected); tags are deferred.

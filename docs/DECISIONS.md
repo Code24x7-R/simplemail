@@ -552,3 +552,18 @@ and the E2E multi-select journey now enters selection mode first.
 - `u` uses the same toggle for the focused message or the current selection.
 - Flag changes update the list and the open message optimistically before the reload, so the
   button label flips immediately. Archives remain read-only and hide the toggle.
+
+## Workflow completion pass (CORE-04)
+
+Reviewed all implemented email workflows and closed the highest-value daily-use gaps:
+
+- **Reply all** prefills sender + To + Cc, excludes the account address, and has an `a` shortcut.
+- **Star/unstar** toggles a message or the whole selection; `s` shortcut; optimistic state.
+- **Mark all read** in the current folder (server `STORE 1:* \\Seen`, local cache and unread count).
+- **Undo for Archive/Delete** by returning the move id from the action and reusing the move-undo
+  path; moves made from the move picker already had undo.
+- Read/star/queue flag changes update the list and open message immediately.
+
+See `docs/WORKFLOW-REVIEW.md` for the full coverage table and remaining prioritised gaps. The main
+remaining daily-use gaps are server-side drafts, forwarding original attachments, recipient
+autocomplete, and quick list filters.

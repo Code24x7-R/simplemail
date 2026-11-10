@@ -698,6 +698,15 @@ export class Repository {
       .run(json, fid, uid)
   }
 
+  markFolderSeen(accountId: string, folderPath: string): void {
+    const folder = this.getFolder(accountId, folderPath)
+    if (!folder) return
+    const fid = this.folderId(accountId, folderPath)
+    this.db
+      .prepare(`UPDATE messages SET flags_json = json_set(flags_json, '$.seen', json('true')) WHERE folder_id = ?`)
+      .run(fid)
+  }
+
   setClassification(
     accountId: string,
     folderPath: string,

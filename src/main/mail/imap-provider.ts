@@ -300,6 +300,13 @@ export class ImapProvider implements MailProvider {
     await this.require().messageDelete(range, { uid: true })
   }
 
+  async markAllSeen(path: string): Promise<void> {
+    const state = await this.mailboxState(path)
+    if (state.exists === 0) return
+    await this.select(path)
+    await this.require().messageFlagsAdd('1:*', ['\\Seen'])
+  }
+
   async emptyMailbox(path: string): Promise<number> {
     const state = await this.mailboxState(path)
     if (state.exists === 0) return 0

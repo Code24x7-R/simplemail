@@ -277,3 +277,15 @@ describe('folder CRUD', () => {
     expect(imap.mailboxes.has('Work')).toBe(false)
   })
 })
+
+describe('mark all read', () => {
+  it('marks every message in the folder as seen', async () => {
+    await mail.markAllRead(account.id, 'INBOX')
+    const inbox = imap.mailboxes.get('INBOX')!
+    expect(inbox.messages.length).toBeGreaterThan(0)
+    expect(inbox.messages.every((message) => message.flags.has('\\Seen'))).toBe(true)
+    expect(
+      mail.listMessages({ accountId: account.id, folderPath: 'INBOX', unreadOnly: true })
+    ).toHaveLength(0)
+  })
+})

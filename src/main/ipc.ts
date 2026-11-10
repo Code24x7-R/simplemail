@@ -203,8 +203,12 @@ export function registerIpc(deps: IpcDeps): void {
 
       case 'mail:action': {
         const params = data as IpcRequestMap['mail:action']
-        await deps.mail.action(params.accountId, params.folderPath, params.uids, params.action)
-        return { ok: true }
+        return deps.mail.action(params.accountId, params.folderPath, params.uids, params.action)
+      }
+
+      case 'mail:markAllRead': {
+        const params = data as IpcRequestMap['mail:markAllRead']
+        return deps.mail.markAllRead(params.accountId, params.folderPath)
       }
 
       case 'mail:move': {
