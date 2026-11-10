@@ -20,6 +20,8 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Read/unread and star toggles for one message or a batch, Mark all read, and Undo for archive/delete moves.
 - Server-side drafts (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
 - Quick list filters (unread/starred/attachments), sorting (newest/oldest/sender/subject), optional conversation threads, and recent move folders.
+- Safe provider styling: colour/background declarations from email `<style>` blocks are filtered and
+  inlined, low-contrast text is corrected, and truncated sender addresses show a full-address tooltip.
 - Document attachments separated from inline styling images (logos/backgrounds collapse behind a toggle).
 - Selection mode (Select button or Ctrl/Shift-click) reveals checkboxes; batch actions for move, archive, delete, junk and a read/unread toggle appear once two or more messages are selected (in the reading pane only). The reading pane also has a single-message read/unread toggle. Checking a row does not open or mark it read. Move can create a new folder and move into it.
 - Create, rename and delete folders/labels (system folders protected); tags are deferred.
@@ -77,7 +79,7 @@ use only generated fixtures — never real accounts, real mail, real PST files, 
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, narrow contextBridge API.
 - Every IPC payload is zod-validated and the sender frame must be the app origin.
-- Message HTML goes through one pipeline (`cheerio` allowlists → DOMPurify) and is injected into
+- Message HTML goes through one pipeline (`cheerio` allowlists → safe CSS hoisting → DOMPurify) and is injected into
   a sandboxed iframe (`sandbox="allow-popups"`, no scripts, no same-origin) with a strict CSP.
 - Remote images are blocked by default and fetched only through `simplemail-img:` with the
   SSRF guard (HTTPS, public addresses only, no cookies/referrer, size and time limits).

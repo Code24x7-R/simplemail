@@ -1,19 +1,19 @@
 import { load } from 'cheerio'
+import { applyStyleSheet, enforceContrast, filterInlineStyle } from './css'
 import type { HtmlSanitizer, SanitizeMetadata, SanitizeResult, SanitizerConfig } from '../types'
 import {
   ALLOWED_ATTR,
-  ALLOWED_DISPLAY_VALUES,
-  ALLOWED_STYLE_PROPERTIES,
   ALLOWED_TAGS,
-  DANGEROUS_STYLE_PATTERNS,
   FORBID_ATTR,
   FORBID_TAGS,
   MAX_DATA_IMAGE_BYTES,
   MAX_HTML_BYTES,
-  MAX_STYLE_VALUE_LENGTH,
   SANITIZER_VERSION,
   VIEWER_CSP
 } from './policy'
+
+/** Filters an inline style attribute. Returns '' when nothing survives. */
+export { filterInlineStyle }
 
 export interface SanitizeOptions {
   allowRemoteImages: boolean
@@ -112,26 +112,6 @@ export function rewriteImageSrc(
   return null
 }
 
-/** Filters an inline style attribute. Returns '' when nothing survives. */
-export function filterInlineStyle(style: string): string {
-  const out: string[] = []
-  for (const rawDecl of style.split(';')) {
-    const idx = rawDecl.indexOf(':')
-    if (idx < 0) continue
-    const prop = rawDecl.slice(0, idx).trim().toLowerCase()
-    const value = rawDecl.slice(idx + 1).trim()
-    if (!ALLOWED_STYLE_PROPERTIES.has(prop)) continue
-    if (!value || value.length > MAX_STYLE_VALUE_LENGTH) continue
-    const lower = value.toLowerCase().replace(/\s+/g, ' ')
-    if (DANGEROUS_STYLE_PATTERNS.some((p) => lower.includes(p))) continue
-    if (lower.includes('position')) continue
-    if (/[<>\\]/.test(value)) continue
-    if (prop === 'display' && !ALLOWED_DISPLAY_VALUES.has(lower)) continue
-    out.push(`${prop}: ${value}`)
-  }
-  return out.join('; ')
-}
-
 function hostOf(url: string): string | null {
   try {
     const parsed = new URL(url)
@@ -208,6 +188,11 @@ export function sanitizeMessageHtml(input: string, options: SanitizeOptions): Sa
 
   try {
     const $ = load(source, {}, false)
+    const styleBlocks: string[] = []
+    $('style').each((_, el) => {
+      styleBlocks.push($(el).text())
+    })
+    const inlineStyles = new Map<unknown, Map<string, string>>()
 
     $(DROP_SELECTOR).each((_, el) => {
       const name = (el as { tagName?: string }).tagName ?? 'unknown'
@@ -218,9 +203,20 @@ export function sanitizeMessageHtml(input: string, options: SanitizeOptions): Sa
     $('[style]').each((_, el) => {
       const $el = $(el)
       const filtered = filterInlineStyle($el.attr('style') ?? '')
+      const declarations = new Map<string, string>()
+      for (const declaration of filtered.split(';')) {
+        const colon = declaration.indexOf(':')
+        if (colon < 0) continue
+        declarations.set(
+          declaration.slice(0, colon).trim().toLowerCase(),
+          declaration.slice(colon + 1).trim()
+        )
+      }
+      inlineStyles.set(el, declarations)
       if (filtered) $el.attr('style', filtered)
       else $el.removeAttr('style')
     })
+    if (styleBlocks.length) applyStyleSheet($, styleBlocks.join('\n'), inlineStyles)
 
     $('a[href]').each((_, el) => {
       const $el = $(el)
@@ -264,6 +260,7 @@ export function sanitizeMessageHtml(input: string, options: SanitizeOptions): Sa
       }
     })
 
+    enforceContrast($)
     const cleaned = $.root().html() ?? ''
     const config = buildSanitizerConfig()
     const sanitized = options.sanitizer.sanitize(cleaned, config)
@@ -290,9 +287,12 @@ export interface ViewerDocumentOptions {
 
 /** Wraps sanitized markup in the sandboxed viewer document with a CSP (HTML-06). */
 export function buildViewerDocument(bodyHtml: string, options: ViewerDocumentOptions = {}): string {
-  const bg = options.dark ? '#14161a' : '#ffffff'
-  const fg = options.dark ? '#e6e8eb' : '#1a1c1f'
-  const link = options.dark ? '#7fb3ff' : '#0b57d0'
+  void options
+  // Message content keeps a light canvas so colours and contrast stay faithful
+  // in both app themes; the surrounding chrome still follows the theme.
+  const bg = '#ffffff'
+  const fg = '#1a1c1f'
+  const link = '#0b57d0'
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${VIEWER_CSP}">
 <meta name="referrer" content="no-referrer">

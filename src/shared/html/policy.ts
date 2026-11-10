@@ -39,7 +39,7 @@ export const FORBID_ATTR = [
 
 /** Inline CSS properties that survive the cheerio pass. */
 export const ALLOWED_STYLE_PROPERTIES = new Set([
-  'color', 'background-color', 'font-family', 'font-size', 'font-weight', 'font-style',
+  'color', 'background', 'background-color', 'font-family', 'font-size', 'font-weight', 'font-style',
   'text-decoration', 'text-align', 'text-transform', 'line-height', 'letter-spacing',
   'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
   'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
@@ -52,6 +52,9 @@ export const ALLOWED_STYLE_PROPERTIES = new Set([
 /** Property values with any of these substrings are dropped outright. */
 export const DANGEROUS_STYLE_PATTERNS = [
   'url(',
+  'image-set(',
+  'cross-fade(',
+  'element(',
   'expression(',
   '@import',
   'javascript:',

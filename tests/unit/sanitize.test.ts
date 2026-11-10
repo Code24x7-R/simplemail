@@ -159,12 +159,59 @@ describe('link, style and text helpers', () => {
     expect(html).toContain('<a href="https://example.com/"')
   })
 
+  it('hoists safe class-based colours from style blocks', () => {
+    const result = sanitizeMessageHtml(
+      '<style>.alert{background-color:#202124;color:#ffffff}.plain{color:#333333}</style><table class="alert"><tr><td class="plain">Security alert</td></tr></table>',
+      { allowRemoteImages: false, sanitizer }
+    )
+    expect(result.html).not.toContain('<style')
+    expect(result.html).toMatch(/background-color:\s*#202124/i)
+    expect(result.html).toMatch(/color:\s*#ffffff/i)
+    expect(result.metadata.removedTags).toContain('style')
+  })
+
+  it('enforces readable contrast on dark backgrounds', () => {
+    const result = sanitizeMessageHtml(
+      '<table bgcolor="#202124"><tr><td style="color:#000000">Black on charcoal</td></tr></table>',
+      { allowRemoteImages: false, sanitizer }
+    )
+    expect(result.html).toContain('Black on charcoal')
+    expect(result.html).toMatch(/color:\s*#ffffff/i)
+  })
+
+  it('keeps deliberately readable text colours', () => {
+    const result = sanitizeMessageHtml('<p style="background:#ffffff;color:#333333">Readable</p>', {
+      allowRemoteImages: false,
+      sanitizer
+    })
+    expect(result.html).toMatch(/color:\s*#333333/i)
+  })
+
+  it('leaves intentional muted text on the default white surface alone', () => {
+    const result = sanitizeMessageHtml('<p style="color:#b0b0b0">Muted footer</p>', {
+      allowRemoteImages: false,
+      sanitizer
+    })
+    expect(result.html).toMatch(/color:\s*#b0b0b0/i)
+  })
+
+  it('does not hoist dangerous style block declarations', () => {
+    const result = sanitizeMessageHtml(
+      '<style>@import url(https://evil.test/a.css); .x{background:url(javascript:alert(1));color:#ff0000}</style><p class="x">Safe</p>',
+      { allowRemoteImages: false, sanitizer }
+    )
+    expect(result.html).not.toContain('<style')
+    expect(result.html.toLowerCase()).not.toContain('javascript:')
+    expect(result.html.toLowerCase()).not.toContain('evil.test')
+  })
+
   it('builds a viewer document with a strict CSP', () => {
     const doc = buildViewerDocument('<p>x</p>', { dark: true })
     expect(doc).toContain('Content-Security-Policy')
     expect(doc).toContain("default-src 'none'")
     expect(doc).toContain('simplemail-img:')
     expect(doc).toContain("script-src 'none'")
-    expect(doc).toContain('#14161a')
+    expect(doc).toContain('background:#ffffff')
+    expect(doc).toContain('color:#1a1c1f')
   })
 })

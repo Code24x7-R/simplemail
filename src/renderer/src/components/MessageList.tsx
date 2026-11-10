@@ -89,7 +89,7 @@ function Row({
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-2">
-          <span className={`truncate text-[13px] ${unread ? 'font-semibold' : 'font-normal'}`}>{name}</span>
+          <span className={`truncate text-[13px] ${unread ? 'font-semibold' : 'font-normal'}`} title={sender?.address ?? name}>{name}</span>
           <span className="flex shrink-0 items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
             {threadCount && threadCount > 1 ? (
               <span className="rounded-full bg-slate-200 px-1.5 text-[9.5px] font-medium text-slate-700 dark:bg-slate-700 dark:text-slate-200">

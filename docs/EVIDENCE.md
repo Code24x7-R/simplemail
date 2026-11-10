@@ -64,6 +64,7 @@ Commands used:
 | MAIL-11 | automated-pass | Folder/label CRUD: create (root and subfolder), rename with descendant path updates, delete with confirmation and children guard; system folders protected; pure name validation; mock IMAP CREATE/RENAME/DELETE; component + integration + E2E. Tags deferred. |
 | MAIL-12 | automated-pass | Daily workflow completion: Reply All (To/Cc/self-exclusion), star/unstar for message and batch, mark-all-read in folder, undo for Archive/Delete; optimistic read/star state; shortcut `u`/`s`/`a`. Component + integration + E2E; workflow review in `docs/WORKFLOW-REVIEW.md`. |
 | MAIL-13 | automated-pass | Second completion pass: server-side drafts (save/replace/edit/delete-after-send), forward document attachments by reference, recent-recipient autocomplete, quick list filters/sort, optional conversation threading, move-destination MRU. Unit + component + integration + E2E; limitations in WORKFLOW-REVIEW. |
+| MAIL-14 | automated-pass | Reading-pane sender line and list sender names carry a `title` with the full address, so truncated long addresses remain discoverable on hover. Component test. |
 
 ## Safe HTML rendering
 
@@ -80,6 +81,7 @@ Commands used:
 | HTML-09 | automated-pass | Idempotence + mXSS re-parse test; sanitizer version stored with messages and re-sanitized on read. |
 | HTML-10 | automated-pass | Full XSS corpus asserted in unit tests through the same DOMPurify config used by main and renderer. |
 | HTML-11 | automated-pass | Oversized (9 MB) and deeply nested input degrade without throwing; malformed MIME parsing tests. Very-many-attachment case not separately measured. |
+| HTML-12 | automated-pass | Provider `<style>` blocks are reduced to allowlisted declarations (colour, background, typography, spacing), inlined onto matching elements with original inline styles winning; `@import`/`@media`/`@font-face`, `url()`, `image-set()`, `expression` and scripts are dropped. A contrast pass corrects text below WCAG 3.5 only on explicitly coloured surfaces. Viewer content uses a light canvas in both themes. Unit tests cover hoisting, inline precedence, contrast correction, muted-text preservation and dangerous CSS. A local render of a cached Google security alert was checked with computed styles (white body, white-on-blue action button); other providers remain an environment check. |
 
 ## Persistence and storage
 

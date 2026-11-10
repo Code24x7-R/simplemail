@@ -586,3 +586,18 @@ autocomplete, and quick list filters.
   conversation strip. Off by default, same-folder only, no per-thread collapse.
 - **Move MRU:** last five successful move destinations per account, stored in localStorage, shown
   as “Recent folders” in the picker.
+
+## Email rendering fidelity and contrast (CORE-06)
+
+- `<style>` blocks are no longer discarded wholesale. A small parser extracts plain rules, drops
+  at-rules (`@import`, `@media`, `@font-face`) and filters every declaration through the same
+  inline-style allowlist (no `url()`, `image-set()`, `expression`, positioning or scripts). Safe
+  declarations are inlined onto matching elements; original inline styles still win. This restores
+  provider class-based colours (for example Google security alerts) without keeping active CSS.
+- A contrast pass walks the sanitized tree and only when an element sits on an explicitly coloured
+  surface changes text below WCAG 3.5 to the higher-contrast of black/white. Intentional muted greys
+  on the default white surface are left alone.
+- Message bodies keep a light viewer canvas in both app themes, because email colours are authored
+  for light surfaces; the surrounding app chrome still follows the theme.
+- Long sender addresses expose their full value through a native `title` tooltip in the reading pane
+  and message list.

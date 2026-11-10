@@ -332,6 +332,15 @@ describe('forward attachments and drafts', () => {
     html: '<p>See attached</p>'
   }
 
+  it('shows the full sender address as a tooltip', () => {
+    useStore.setState({ detail })
+    render(<ReadingPane dark={false} />)
+    expect(screen.getByText('Sender 7 <s7@test.test>')).toHaveAttribute(
+      'title',
+      'Sender 7 <s7@test.test>'
+    )
+  })
+
   it('forward carries document attachments by reference', () => {
     useStore.setState({ detail })
     useStore.getState().openCompose({ mode: 'forward' })
