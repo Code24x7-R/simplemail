@@ -33,6 +33,8 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const bulkSelecting = useStore((s) => s.bulkSelecting)
   const openMessage = useStore((s) => s.openMessage)
   const clearSelection = useStore((s) => s.clearSelection)
+  const toggleRead = useStore((s) => s.toggleRead)
+  const messages = useStore((s) => s.messages)
   const [showInlineImages, setShowInlineImages] = useState(false)
 
   useEffect(() => {
@@ -53,12 +55,18 @@ export function ReadingPane({ dark }: { dark: boolean }) {
             or mark messages as read.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             className="rounded border border-slate-300 px-2.5 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
             onClick={() => void openMessage(uid)}
           >
             Open message
+          </button>
+          <button
+            className="rounded border border-slate-300 px-2.5 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            onClick={() => void toggleRead([uid])}
+          >
+            {messages.find((message) => message.uid === uid)?.flags.seen ? 'Mark unread' : 'Mark read'}
           </button>
           <button
             className="rounded border border-slate-300 px-2.5 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
@@ -167,6 +175,15 @@ export function ReadingPane({ dark }: { dark: boolean }) {
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap justify-end gap-1">
+            {!isArchive && (
+              <button
+                className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                aria-label={detail.flags.seen ? 'Mark message unread' : 'Mark message read'}
+                onClick={() => void toggleRead([detail.uid])}
+              >
+                {detail.flags.seen ? 'Mark unread' : 'Mark read'}
+              </button>
+            )}
             <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => openCompose({ mode: 'reply' })}>
               Reply
             </button>

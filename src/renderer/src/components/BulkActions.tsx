@@ -10,10 +10,15 @@ export function BulkActions({ count, compact = false }: { count: number; compact
   const action = useStore((s) => s.action)
   const openMove = useStore((s) => s.openMove)
   const reportJunk = useStore((s) => s.reportJunk)
+  const toggleRead = useStore((s) => s.toggleRead)
   const clearSelection = useStore((s) => s.clearSelection)
+  const messages = useStore((s) => s.messages)
+  const selectedUids = useStore((s) => s.selectedUids)
   if (count < 1) return null
 
   const readOnly = target?.kind !== 'mail'
+  const selectedMessages = messages.filter((message) => selectedUids.includes(message.uid))
+  const allRead = selectedMessages.length > 0 && selectedMessages.every((message) => message.flags.seen)
   const button = compact
     ? 'rounded border border-slate-300 px-1.5 py-0.5 text-[10.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
     : 'rounded border border-slate-300 px-2.5 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800'
@@ -54,11 +59,12 @@ export function BulkActions({ count, compact = false }: { count: number; compact
       <button className={button} aria-label="Mark selected messages as junk" onClick={() => void reportJunk()}>
         Junk
       </button>
-      <button className={button} aria-label="Mark selected messages as read" onClick={() => void action('markRead')}>
-        Mark read
-      </button>
-      <button className={button} aria-label="Mark selected messages as unread" onClick={() => void action('markUnread')}>
-        Mark unread
+      <button
+        className={button}
+        aria-label={allRead ? 'Mark selected messages as unread' : 'Mark selected messages as read'}
+        onClick={() => void toggleRead()}
+      >
+        {allRead ? 'Mark unread' : 'Mark read'}
       </button>
       <button className={button} aria-label="Clear selection" onClick={clearSelection}>
         Clear

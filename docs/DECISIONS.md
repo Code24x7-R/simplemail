@@ -541,3 +541,14 @@ and the E2E multi-select journey now enters selection mode first.
   confirmation before creating and moving.
 - Folder creation from the picker emits the normal `mail:updated`/folders refresh, so the new
   folder appears in the sidebar after the move.
+
+## Enhancement: read/unread toggle (READ-TOGGLE-01)
+
+- The reading pane has a single **Mark unread / Mark read** button that reflects the current
+  state and flips it. A single checked message in selection mode also has this button in its
+  panel.
+- Batch actions now expose one read toggle instead of two: if every selected message is read it
+  offers **Mark unread**, otherwise **Mark read** (mixed selections become read first).
+- `u` uses the same toggle for the focused message or the current selection.
+- Flag changes update the list and the open message optimistically before the reload, so the
+  button label flips immediately. Archives remain read-only and hide the toggle.

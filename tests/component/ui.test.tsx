@@ -8,6 +8,7 @@ import { RemoveArchiveModal } from '@renderer/components/RemoveArchiveModal'
 import { ReadingPane } from '@renderer/components/ReadingPane'
 import { FolderEditorModal } from '@renderer/components/FolderEditorModal'
 import { MovePicker } from '@renderer/components/MovePicker'
+import { BulkActions } from '@renderer/components/BulkActions'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -195,6 +196,61 @@ describe('MessageList multi-select', () => {
     await useStore.getState().openMove()
     const call = invoke.mock.calls.filter((c) => c[0] === 'sort:suggest').at(-1)
     expect(call?.[1]).toMatchObject({ uids: [1, 2, 3] })
+  })
+})
+
+describe('read/unread toggle', () => {
+  it('toggles a single message from the reading pane', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const summary = { ...message(1), flags: { ...message(1).flags, seen: true } }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:list') return { messages: [summary], total: 1 }
+      return {}
+    })
+    useStore.setState({
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: [summary],
+      selectedUid: 1,
+      selectedUids: [1],
+      detail: {
+        ...summary,
+        headers: {},
+        attachments: [],
+        sanitizerVersion: 3,
+        html: '<p>x</p>'
+      }
+    })
+    render(<ReadingPane dark={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Mark message unread' }))
+    await new Promise((r) => setTimeout(r, 40))
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:action',
+      expect.objectContaining({ action: 'markUnread', uids: [1] })
+    )
+    expect(useStore.getState().detail?.flags.seen).toBe(false)
+    expect(screen.getByRole('button', { name: 'Mark message read' })).toBeInTheDocument()
+  })
+
+  it('toggles the whole selection in batch actions', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const msgs = [message(1), message(2)].map((m) => ({
+      ...m,
+      flags: { ...m.flags, seen: true }
+    }))
+    useStore.setState({
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: msgs,
+      selectedUids: [1, 2],
+      bulkSelecting: true
+    })
+    render(<BulkActions count={2} />)
+    const toggle = screen.getByRole('button', { name: 'Mark selected messages as unread' })
+    fireEvent.click(toggle)
+    await new Promise((r) => setTimeout(r, 40))
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:action',
+      expect.objectContaining({ action: 'markUnread', uids: [1, 2] })
+    )
   })
 })
 

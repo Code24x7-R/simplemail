@@ -105,9 +105,7 @@ export default function App() {
           if (canSelect && state.selectedUid != null) state.toggleSelected(state.selectedUid)
           break
         case 'u':
-          if (state.detail) {
-            void state.action(state.detail.flags.seen ? 'markUnread' : 'markRead')
-          }
+          if (canSelect) void state.toggleRead()
           break
         case '/': {
           event.preventDefault()

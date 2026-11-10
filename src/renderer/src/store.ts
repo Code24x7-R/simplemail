@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type {
   Account,
+  MessageFlags,
   AppSettings,
   Category,
   Folder,
@@ -216,6 +217,7 @@ interface State {
   updateCompose(patch: Partial<ComposeDraft>): void
   sendCompose(): Promise<boolean>
   action(action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive', uids?: number[]): Promise<void>
+  toggleRead(uids?: number[]): Promise<void>
   openMove(uids?: number[]): Promise<void>
   closeMove(): void
   performMove(to: string): Promise<void>
@@ -860,11 +862,51 @@ export const useStore = create<State>((set, get) => ({
           'success',
           `${action === 'archive' ? 'Archived' : 'Deleted'} ${selected.length} message${selected.length === 1 ? '' : 's'}`
         )
+      } else {
+        const flagPatch: Partial<MessageFlags> =
+          action === 'markRead'
+            ? { seen: true }
+            : action === 'markUnread'
+              ? { seen: false }
+              : action === 'star'
+                ? { flagged: true }
+                : action === 'unstar'
+                  ? { flagged: false }
+                  : {}
+        set((state) => ({
+          messages: state.messages.map((message) =>
+            selected.includes(message.uid)
+              ? { ...message, flags: { ...message.flags, ...flagPatch } }
+              : message
+          ),
+          detail:
+            state.detail && selected.includes(state.detail.uid)
+              ? { ...state.detail, flags: { ...state.detail.flags, ...flagPatch } }
+              : state.detail
+        }))
       }
       await get().reloadMessages()
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
+  },
+
+  async toggleRead(uids) {
+    const target = get().target
+    if (!target || target.kind !== 'mail') {
+      get().toast('info', 'Read state is read-only for imported archives')
+      return
+    }
+    const currentUid = get().selectedUid
+    const selected =
+      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
+    if (!selected.length) return
+    const selectedMessages = get().messages.filter((message) => selected.includes(message.uid))
+    const allRead =
+      selectedMessages.length > 0
+        ? selectedMessages.every((message) => message.flags.seen)
+        : Boolean(get().detail && selected.includes(get().detail!.uid) && get().detail!.flags.seen)
+    await get().action(allRead ? 'markUnread' : 'markRead', selected)
   },
 
   async reportJunk(uids) {

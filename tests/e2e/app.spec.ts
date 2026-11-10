@@ -151,3 +151,12 @@ test('creates, renames and deletes a folder/label', async () => {
   await expect(page.getByText(/Deleted folder/)).toBeVisible({ timeout: 20_000 })
   await expect(nav.getByRole('button', { name: '▢ Projects 2025', exact: true })).toHaveCount(0)
 })
+
+test('toggles a message between read and unread', async () => {
+  await page.locator('[role="option"]').first().click()
+  const toggle = page.getByRole('button', { name: /^Mark message (unread|read)$/ })
+  const initial = await toggle.getAttribute('aria-label')
+  await toggle.click()
+  const expected = initial === 'Mark message unread' ? 'Mark message read' : 'Mark message unread'
+  await expect(page.getByRole('button', { name: expected })).toBeVisible({ timeout: 20_000 })
+})
