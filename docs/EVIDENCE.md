@@ -67,6 +67,7 @@ Commands used:
 | MAIL-13 | automated-pass | Second completion pass: server-side drafts (save/replace/edit/delete-after-send), forward document attachments by reference, recent-recipient autocomplete, quick list filters/sort, optional conversation threading, move-destination MRU. Unit + component + integration + E2E; limitations in WORKFLOW-REVIEW. |
 | MAIL-14 | automated-pass | Reading-pane sender line and list sender names carry a `title` with the full address, so truncated long addresses remain discoverable on hover. Component test. |
 | MAIL-15 | automated-pass | Generic IMAP/SMTP accounts: per-account hosts/ports/TLS mode, implicit TLS or mandatory STARTTLS, IMAP folder check and SMTP AUTH verification before save, password SMTP sending, and Sent-folder append. Unit endpoint tests + mock-server integration add/re-auth test. Real third-party providers remain `unverified-environment`. |
+| MAIL-16 | automated-pass | Account isolation and cache coalescing: compose drafts are keyed by account and switching accounts saves/closes the owner’s draft; send/server-draft use the compose owner, not the selected account. Folder trees are cached per account and only replaced when their signature changes; cross-account sync events and stale message-list responses are ignored. Main-process full syncs coalesce for 60 s and manual Sync forces; non-selectable containers (Gmail's [Gmail]) are skipped. Unit/component + integration tests. |
 
 ## Safe HTML rendering
 

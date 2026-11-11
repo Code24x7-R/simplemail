@@ -43,7 +43,7 @@ export const ipcRequest = {
   'accounts:reauth': z.object({ accountId: id, password: z.string().min(1).max(1024).optional() }),
   'mail:folders': z.object({ accountId: id }),
   'contacts:recent': z.object({ accountId: id, limit: z.number().int().min(1).max(200).default(50) }),
-  'mail:sync': z.object({ accountId: id }),
+  'mail:sync': z.object({ accountId: id, force: z.boolean().optional() }),
   'folders:create': z.object({
     accountId: id,
     parentPath: folderPath.optional(),

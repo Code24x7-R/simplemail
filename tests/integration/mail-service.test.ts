@@ -211,6 +211,16 @@ describe('password IMAP accounts', () => {
   })
 })
 
+describe('sync caching', () => {
+  it('coalesces repeat full syncs but a manual sync bypasses the cooldown', async () => {
+    const skipped = await mail.syncAccount(account.id)
+    expect(skipped).toEqual({ ok: true, folders: 0 })
+    const forced = await mail.syncAccount(account.id, undefined, { force: true })
+    expect(forced.ok).toBe(true)
+    expect(forced.folders).toBeGreaterThan(0)
+  })
+})
+
 describe('classification and subscriptions', () => {
   it('classifies cached mail locally and conservatively', async () => {
     await mail.classifyInBackground(account.id)

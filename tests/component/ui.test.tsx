@@ -59,6 +59,7 @@ beforeEach(() => {
     searching: false,
     settings: { ...useStore.getState().settings, threading: false, hidePromotions: false },
     folderDialog: null,
+    foldersByAccount: {},
     imapDialog: null,
     listFilter: 'all',
     listSort: 'newest',
@@ -83,6 +84,157 @@ describe('SafeMessageHtml', () => {
     expect(document).toContain("script-src 'none'")
     expect(document).toContain('simplemail-img:')
     expect(document).toContain('<p>Hello</p>')
+  })
+})
+
+describe('account-scoped compose and folder cache', () => {
+  const accountA = {
+    id: 'a1',
+    provider: 'google' as const,
+    email: 'a@example.test',
+    displayName: 'Account A',
+    createdAt: 1
+  }
+  const accountB = {
+    id: 'a2',
+    provider: 'imap' as const,
+    email: 'b@example.test',
+    displayName: 'Account B',
+    createdAt: 2
+  }
+  const folder = {
+    accountId: 'a1',
+    path: 'INBOX',
+    name: 'Inbox',
+    delimiter: '/',
+    specialUse: 'inbox' as const,
+    attributes: ['\\Inbox']
+  }
+
+  it('keeps reply drafts with their account and closes compose on switch', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:folders') return []
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accounts: [accountA, accountB],
+      accountId: 'a1',
+      detail: { ...message(7), accountId: 'a1', headers: {}, attachments: [], sanitizerVersion: 3 }
+    })
+    useStore.getState().openCompose({ mode: 'reply' })
+    expect(useStore.getState().compose).toMatchObject({ accountId: 'a1', mode: 'reply' })
+    useStore.getState().updateCompose({ text: 'reply draft for A' })
+
+    await useStore.getState().selectAccount('a2')
+    expect(useStore.getState().compose).toBeNull()
+    expect(localStorage.getItem('simplemail:draft:a1')).toContain('reply draft for A')
+    expect(localStorage.getItem('simplemail:draft:a2')).toBeNull()
+
+    useStore.getState().openCompose()
+    expect(useStore.getState().compose).toMatchObject({
+      accountId: 'a2',
+      mode: 'new',
+      text: ''
+    })
+
+    await useStore.getState().selectAccount('a1')
+    useStore.getState().openCompose()
+    expect(useStore.getState().compose).toMatchObject({
+      accountId: 'a1',
+      mode: 'reply',
+      text: 'reply draft for A'
+    })
+  })
+
+  it('does not load a legacy global draft for another account', () => {
+    localStorage.setItem(
+      'simplemail:draft',
+      JSON.stringify({ mode: 'reply', to: 'old@example.test', text: 'old account reply' })
+    )
+    useStore.setState({ accounts: [accountA, accountB], accountId: 'a2', compose: null })
+    useStore.getState().openCompose()
+    expect(useStore.getState().compose).toMatchObject({ accountId: 'a2', mode: 'new', text: '' })
+  })
+
+  it('keeps the same folder array when a sync refreshes an unchanged tree', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:folders') return [folder]
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({ accounts: [accountA], accountId: 'a1', folders: [] })
+    await useStore.getState().selectAccount('a1')
+    const tree = useStore.getState().folders
+    expect(tree).toHaveLength(1)
+
+    useStore.getState().handleEvent('mail:updated', { accountId: 'a1' })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(useStore.getState().folders).toBe(tree)
+  })
+
+  it('restores the cached tree immediately when switching back', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:folders') return [folder]
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accounts: [accountA, accountB],
+      accountId: 'a2',
+      foldersByAccount: { a1: [folder] }
+    })
+    const switching = useStore.getState().selectAccount('a1')
+    expect(useStore.getState().folders).toEqual([folder])
+    await switching
+  })
+
+  it('ignores a stale message-list response after an account switch', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    let resolveOld: ((value: unknown) => void) | undefined
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'mail:list') {
+        return new Promise((resolve) => {
+          resolveOld = resolve
+        })
+      }
+      return Promise.resolve({})
+    })
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' }
+    })
+    const oldLoad = useStore.getState().reloadMessages()
+
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:list') {
+        return { messages: [{ ...message(2), accountId: 'a2' }], total: 1 }
+      }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a2',
+      target: { kind: 'mail', accountId: 'a2', folderPath: 'INBOX', name: 'Inbox' }
+    })
+    await useStore.getState().reloadMessages()
+    resolveOld?.({ messages: [message(1)], total: 1 })
+    await oldLoad
+
+    expect(useStore.getState().messages.map((row) => row.accountId)).toEqual(['a2'])
+  })
+
+  it('ignores sync progress from a different account', () => {
+    useStore.setState({ accountId: 'a2', syncProgress: null })
+    useStore.getState().handleEvent('mail:sync-progress', {
+      accountId: 'a1',
+      folder: 'INBOX',
+      done: 1,
+      total: 2
+    })
+    expect(useStore.getState().syncProgress).toBeNull()
   })
 })
 
@@ -388,6 +540,7 @@ describe('recipient autocomplete', () => {
     useStore.setState({
       accountId: 'a1',
       compose: {
+        accountId: 'a1',
         mode: 'new',
         to: '',
         cc: '',
@@ -427,7 +580,7 @@ describe('forward attachments and drafts', () => {
   })
 
   it('forward carries document attachments by reference', () => {
-    useStore.setState({ detail })
+    useStore.setState({ detail, accountId: 'a1' })
     useStore.getState().openCompose({ mode: 'forward' })
     const compose = useStore.getState().compose!
     expect(compose.remoteAttachments).toHaveLength(1)
@@ -447,6 +600,7 @@ describe('forward attachments and drafts', () => {
     useStore.setState({
       accountId: 'a1',
       compose: {
+        accountId: 'a1',
         mode: 'new',
         to: 'alice@friend.test',
         cc: '',
@@ -980,6 +1134,7 @@ describe('ComposeModal', () => {
   it('autosaves the draft locally and sends exactly once', async () => {
     useStore.setState({
       compose: {
+        accountId: 'a1',
         mode: 'new',
         to: '',
         cc: '',
@@ -994,20 +1149,45 @@ describe('ComposeModal', () => {
     fireEvent.change(screen.getByLabelText('To'), { target: { value: 'alice@friend.test' } })
     fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Hello' } })
     fireEvent.change(screen.getByLabelText('Message body'), { target: { value: 'Draft body' } })
-    expect(localStorage.getItem('simplemail:draft')).toContain('Draft body')
+    expect(localStorage.getItem('simplemail:draft:a1')).toContain('Draft body')
 
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await new Promise((r) => setTimeout(r, 20))
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
     const sendCalls = invoke.mock.calls.filter((call) => call[0] === 'mail:send')
     expect(sendCalls).toHaveLength(1)
-    expect(localStorage.getItem('simplemail:draft')).toBeNull()
+    expect(localStorage.getItem('simplemail:draft:a1')).toBeNull()
+  })
+
+  it('sends from the compose owner even if selection changed', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:send') return { messageId: 'sent' }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a2',
+      compose: {
+        accountId: 'a1',
+        mode: 'new',
+        to: 'alice@friend.test',
+        cc: '',
+        subject: 'Owner',
+        text: 'Body',
+        attachments: [],
+        remoteAttachments: []
+      }
+    })
+    await useStore.getState().sendCompose()
+    const send = invoke.mock.calls.find((call) => call[0] === 'mail:send')
+    expect(send?.[1]).toMatchObject({ accountId: 'a1' })
   })
 
   it('restores a saved local draft when opening a new message', () => {
     localStorage.setItem(
-      'simplemail:draft',
+      'simplemail:draft:a1',
       JSON.stringify({
+        accountId: 'a1',
         mode: 'new',
         to: '',
         cc: '',
@@ -1017,7 +1197,7 @@ describe('ComposeModal', () => {
         remoteAttachments: []
       })
     )
-    useStore.setState({ compose: null })
+    useStore.setState({ compose: null, accountId: 'a1' })
     useStore.getState().openCompose()
     expect(useStore.getState().compose?.text).toBe('Restored body')
   })

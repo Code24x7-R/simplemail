@@ -10,15 +10,18 @@ export function ComposeModal() {
   const saveDraftToServer = useStore((s) => s.saveDraftToServer)
   const toast = useStore((s) => s.toast)
   const accountId = useStore((s) => s.accountId)
+  const accounts = useStore((s) => s.accounts)
   const [busy, setBusy] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
   const [contacts, setContacts] = useState<Array<{ address: string; name: string }>>([])
   const composeOpen = Boolean(compose)
+  const composeAccountId = compose?.accountId ?? accountId
+  const fromAccount = accounts.find((account) => account.id === composeAccountId)
 
   useEffect(() => {
-    if (!composeOpen || !accountId) return
+    if (!composeOpen || !composeAccountId) return
     let active = true
-    void invoke('contacts:recent', { accountId, limit: 100 })
+    void invoke('contacts:recent', { accountId: composeAccountId, limit: 100 })
       .then((result) => {
         if (active && Array.isArray(result)) setContacts(result as Array<{ address: string; name: string }>)
       })
@@ -26,7 +29,7 @@ export function ComposeModal() {
     return () => {
       active = false
     }
-  }, [composeOpen, accountId])
+  }, [composeOpen, composeAccountId])
 
   if (!compose) return null
 
@@ -45,9 +48,16 @@ export function ComposeModal() {
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6" role="dialog" aria-modal="true" aria-label="Compose message">
       <div className="flex h-[min(720px,92vh)] w-[min(880px,94vw)] flex-col rounded-xl bg-white shadow-2xl dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-          <h2 className="text-sm font-semibold">
-            {compose.mode === 'reply' ? 'Reply' : compose.mode === 'replyAll' ? 'Reply all' : compose.mode === 'forward' ? 'Forward' : 'New message'}
-          </h2>
+          <div>
+            <h2 className="text-sm font-semibold">
+              {compose.mode === 'reply' ? 'Reply' : compose.mode === 'replyAll' ? 'Reply all' : compose.mode === 'forward' ? 'Forward' : 'New message'}
+            </h2>
+            {fromAccount && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                From {fromAccount.displayName} &lt;{fromAccount.email}&gt;
+              </p>
+            )}
+          </div>
           <button className="rounded px-2 py-1 text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close} aria-label="Close">
             ✕
           </button>

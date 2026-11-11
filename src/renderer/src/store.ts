@@ -102,6 +102,8 @@ export interface Toast {
 }
 
 export interface ComposeDraft {
+  /** Account that owns this compose window and its local draft. */
+  accountId: string
   mode: 'new' | 'reply' | 'replyAll' | 'forward'
   to: string
   cc: string
@@ -161,6 +163,8 @@ interface State {
   accounts: Account[]
   accountId: string | null
   folders: Folder[]
+  /** Last known folder tree per account, used to avoid a blank/flash on switch. */
+  foldersByAccount: Record<string, Folder[]>
   archives: ArchiveInfo[]
   target: Target | null
   messages: MessageSummary[]
@@ -201,6 +205,7 @@ interface State {
   init(): Promise<void>
   refreshAll(): Promise<void>
   selectAccount(id: string): Promise<void>
+  setFolders(folders: Folder[]): void
   selectTarget(target: Target): Promise<void>
   openMessage(uid: number): Promise<void>
   closeMessage(): void
@@ -279,28 +284,52 @@ const emptyImport: ImportState = {
   error: null
 }
 let toastId = 1
-const DRAFT_KEY = 'simplemail:draft'
+let reloadSequence = 0
+const DRAFT_KEY_PREFIX = 'simplemail:draft:'
 
-function saveDraft(draft: ComposeDraft | null): void {
+function saveDraft(accountId: string, draft: ComposeDraft | null): void {
   try {
-    if (draft) localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
-    else localStorage.removeItem(DRAFT_KEY)
+    const key = `${DRAFT_KEY_PREFIX}${accountId}`
+    if (draft) localStorage.setItem(key, JSON.stringify(draft))
+    else localStorage.removeItem(key)
   } catch {
     /* storage may be unavailable */
   }
 }
 
-function loadDraft(): ComposeDraft | null {
+function loadDraft(accountId: string): ComposeDraft | null {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY)
+    const raw = localStorage.getItem(`${DRAFT_KEY_PREFIX}${accountId}`)
     if (!raw) return null
     const parsed = JSON.parse(raw) as ComposeDraft
     return parsed && typeof parsed.text === 'string'
-      ? { ...parsed, attachments: parsed.attachments ?? [], remoteAttachments: parsed.remoteAttachments ?? [] }
+      ? {
+          ...parsed,
+          accountId,
+          attachments: parsed.attachments ?? [],
+          remoteAttachments: parsed.remoteAttachments ?? []
+        }
       : null
   } catch {
     return null
   }
+}
+
+/** Cheap structural comparison so sync updates do not re-render the folder tree. */
+function folderSignature(folders: Folder[]): string {
+  return folders
+    .map((folder) =>
+      [
+        folder.path,
+        folder.delimiter,
+        folder.specialUse,
+        [...folder.attributes].sort().join(','),
+        folder.total ?? '',
+        folder.unread ?? ''
+      ].join('\u0000')
+    )
+    .sort()
+    .join('\u0001')
 }
 
 const MRU_LIMIT = 5
@@ -333,6 +362,7 @@ export const useStore = create<State>((set, get) => ({
   accounts: [],
   accountId: null,
   folders: [],
+  foldersByAccount: {},
   archives: [],
   target: null,
   messages: [],
@@ -412,14 +442,48 @@ export const useStore = create<State>((set, get) => ({
     set({ accounts, archives })
     if (accountId) {
       const folders = ((await invoke('mail:folders', { accountId })) as Folder[]) ?? []
-      set({ folders })
+      if (get().accountId === accountId) get().setFolders(folders)
     }
     if (target) await get().reloadMessages()
   },
 
+  setFolders(folders) {
+    const accountId = get().accountId
+    if (!accountId) {
+      set({ folders })
+      return
+    }
+    const cached = get().foldersByAccount[accountId]
+    if (cached && folderSignature(cached) === folderSignature(folders)) {
+      if (get().folders !== cached) set({ folders: cached })
+      return
+    }
+    const current = get().folders
+    if (folderSignature(current) === folderSignature(folders)) {
+      set((state) => ({
+        folders: current,
+        foldersByAccount: { ...state.foldersByAccount, [accountId]: current }
+      }))
+      return
+    }
+    set((state) => ({
+      folders,
+      foldersByAccount: { ...state.foldersByAccount, [accountId]: folders }
+    }))
+  },
+
   async selectAccount(id) {
+    const previous = get()
+    reloadSequence += 1
+    const openCompose = previous.compose
+    if (openCompose && (openCompose.accountId ?? previous.accountId) !== id) {
+      const owner = openCompose.accountId ?? previous.accountId
+      if (owner) saveDraft(owner, openCompose)
+      set({ compose: null })
+    }
     set({
       accountId: id,
+      folders: previous.foldersByAccount[id] ?? [],
       target: null,
       messages: [],
       detail: null,
@@ -428,15 +492,21 @@ export const useStore = create<State>((set, get) => ({
       selectionAnchor: null,
       bulkSelecting: false,
       mruFolders: loadMru(id),
+      syncProgress: null,
       view: 'mail'
     })
     try {
-      const folders = ((await invoke('mail:folders', { accountId: id })) as Folder[]) ?? []
-      set({ folders })
+      let folders = previous.foldersByAccount[id] ?? []
+      if (!folders.length) {
+        folders = ((await invoke('mail:folders', { accountId: id })) as Folder[]) ?? []
+        if (get().accountId !== id) return
+        get().setFolders(folders)
+      }
       const inbox = folders.find((f) => f.specialUse === 'inbox') ?? folders[0]
       if (inbox) {
         await get().selectTarget({ kind: 'mail', accountId: id, folderPath: inbox.path, name: inbox.name })
       }
+      if (get().accountId !== id) return
       // Kick off a background sync; events refresh the list.
       void invoke('mail:sync', { accountId: id }).catch((err) =>
         get().toast('error', `Sync failed: ${errorMessage(err)}`)
@@ -478,7 +548,11 @@ export const useStore = create<State>((set, get) => ({
 
   async reloadMessages() {
     const { target, search } = get()
-    if (!target || target.kind === 'virtual') return
+    const sequence = ++reloadSequence
+    if (!target || target.kind === 'virtual') {
+      set({ loadingMessages: false })
+      return
+    }
     set({ loadingMessages: true })
     try {
       if (search.trim()) {
@@ -486,6 +560,7 @@ export const useStore = create<State>((set, get) => ({
           'mail:search',
           searchParams(target, get().searchScope, search, get().accountId)
         )) as { messages: MessageSummary[] }
+        if (sequence !== reloadSequence) return
         set({ messages: result.messages, total: result.messages.length, loadingMessages: false })
         get().clearSelection()
         return
@@ -509,6 +584,7 @@ export const useStore = create<State>((set, get) => ({
               sort: 'newest' as const
             }
       const result = (await invoke('mail:list', payload)) as { messages: MessageSummary[]; total: number }
+      if (sequence !== reloadSequence) return
       const available = new Set(result.messages.map((m) => m.uid))
       const selectedUids = get().selectedUids.filter((uid) => available.has(uid))
       const currentUid = get().selectedUid
@@ -523,8 +599,10 @@ export const useStore = create<State>((set, get) => ({
         loadingMessages: false
       })
     } catch (err) {
-      set({ loadingMessages: false })
-      get().toast('error', errorMessage(err))
+      if (sequence === reloadSequence) {
+        set({ loadingMessages: false })
+        get().toast('error', errorMessage(err))
+      }
     }
   },
 
@@ -698,7 +776,8 @@ export const useStore = create<State>((set, get) => ({
           parentPath: dialog.parentPath,
           name
         })) as { folders: Folder[]; path: string }
-        set({ folders: result.folders, folderDialog: null })
+        get().setFolders(result.folders)
+        set({ folderDialog: null })
         const folder = result.folders.find((candidate) => candidate.path === result.path)
         await get().selectTarget({
           kind: 'mail',
@@ -720,7 +799,8 @@ export const useStore = create<State>((set, get) => ({
           get().folders[0]?.delimiter ??
           '/'
         const target = get().target
-        set({ folders: result.folders, folderDialog: null })
+        get().setFolders(result.folders)
+        set({ folderDialog: null })
         if (target?.kind === 'mail' && isPathInside(target.folderPath, path, delimiter)) {
           const suffix = target.folderPath === path ? '' : target.folderPath.slice(path.length)
           const newFolderPath = `${result.path}${suffix}`
@@ -766,7 +846,7 @@ export const useStore = create<State>((set, get) => ({
         confirm: true
       })) as { folders: Folder[]; deletedMessages: number }
       const target = get().target
-      set({ folders: result.folders })
+      get().setFolders(result.folders)
       get().toast('success', `Deleted folder “${name}”`)
       if (target?.kind === 'mail' && isPathInside(target.folderPath, path, delimiter)) {
         await get().selectAccount(accountId)
@@ -816,7 +896,7 @@ export const useStore = create<State>((set, get) => ({
     const id = get().accountId
     if (!id) return
     try {
-      await invoke('mail:sync', { accountId: id })
+      await invoke('mail:sync', { accountId: id, force: true })
       await get().reloadMessages()
     } catch (err) {
       get().toast('error', `Sync failed: ${errorMessage(err)}`)
@@ -826,7 +906,10 @@ export const useStore = create<State>((set, get) => ({
   openCompose(draft) {
     const target = get().target
     const detail = get().detail
+    const accountId = draft?.accountId ?? get().accountId
+    if (!accountId) return
     let base: ComposeDraft = {
+      accountId,
       mode: 'new',
       to: '',
       cc: '',
@@ -836,7 +919,7 @@ export const useStore = create<State>((set, get) => ({
       remoteAttachments: []
     }
     if ((draft?.mode === 'reply' || draft?.mode === 'replyAll') && detail) {
-      const account = get().accounts.find((candidate) => candidate.id === get().accountId)
+      const account = get().accounts.find((candidate) => candidate.id === accountId)
       const me = account?.email.toLowerCase()
       const from = detail.from[0]?.address ?? ''
       const ccAddresses = parseAddressList(detail.headers['cc']?.[0])
@@ -888,20 +971,20 @@ export const useStore = create<State>((set, get) => ({
     }
     void target
     if (!draft && base.mode === 'new') {
-      const saved = loadDraft()
+      const saved = loadDraft(accountId)
       if (saved && saved.text.trim()) {
         set({ compose: saved })
         return
       }
     }
-    const next = { ...base, ...draft }
+    const next = { ...base, accountId, ...draft }
     set({ compose: next })
-    saveDraft(next)
+    saveDraft(accountId, next)
   },
 
   closeCompose() {
     const compose = get().compose
-    if (compose) saveDraft(compose)
+    if (compose) saveDraft(compose.accountId ?? '', compose)
     set({ compose: null })
   },
 
@@ -910,13 +993,13 @@ export const useStore = create<State>((set, get) => ({
     if (compose) {
       const next = { ...compose, ...patch }
       set({ compose: next })
-      saveDraft(next)
+      saveDraft(compose.accountId, next)
     }
   },
 
   async saveDraftToServer() {
     const compose = get().compose
-    const accountId = get().accountId
+    const accountId = compose?.accountId ?? get().accountId
     if (!compose || !accountId) return
     try {
       const result = (await invoke('mail:saveDraft', {
@@ -961,6 +1044,7 @@ export const useStore = create<State>((set, get) => ({
       mimeType: attachment.mimeType
     }))
     const compose: ComposeDraft = {
+      accountId,
       mode: 'new',
       to: detail.to.map((address) => address.address).join(', '),
       cc: cc.map((address) => address.address).join(', '),
@@ -973,12 +1057,12 @@ export const useStore = create<State>((set, get) => ({
       source: detail
     }
     set({ compose })
-    saveDraft(compose)
+    saveDraft(accountId, compose)
   },
 
   async sendCompose() {
     const compose = get().compose
-    const accountId = get().accountId
+    const accountId = compose?.accountId ?? get().accountId
     if (!compose || !accountId) return false
     try {
       await invoke('mail:send', {
@@ -995,7 +1079,7 @@ export const useStore = create<State>((set, get) => ({
         draftFolderPath: compose.draftFolderPath
       })
       set({ compose: null })
-      saveDraft(null)
+      saveDraft(accountId, null)
       get().toast('success', 'Message sent')
       void get().syncNow()
       return true
@@ -1204,7 +1288,7 @@ export const useStore = create<State>((set, get) => ({
       const accountId = get().accountId
       if (accountId) {
         const folders = ((await invoke('mail:folders', { accountId })) as Folder[]) ?? []
-        set({ folders })
+        get().setFolders(folders)
       }
     } catch (err) {
       get().toast('error', errorMessage(err))
@@ -1543,9 +1627,22 @@ export const useStore = create<State>((set, get) => ({
 
   async removeAccount(accountId) {
     try {
+      const compose = get().compose
+      saveDraft(accountId, null)
+      if (compose?.accountId === accountId) set({ compose: null })
       await invoke('accounts:remove', { accountId })
       const accounts = get().accounts.filter((a) => a.id !== accountId)
-      set({ accounts, accountId: null, target: null, messages: [], detail: null, folders: [] })
+      const foldersByAccount = { ...get().foldersByAccount }
+      delete foldersByAccount[accountId]
+      set({
+        accounts,
+        accountId: null,
+        target: null,
+        messages: [],
+        detail: null,
+        folders: [],
+        foldersByAccount
+      })
       if (accounts.length) await get().selectAccount(accounts[0].id)
     } catch (err) {
       get().toast('error', errorMessage(err))
@@ -1571,17 +1668,25 @@ export const useStore = create<State>((set, get) => ({
   handleEvent(channel, payload) {
     const state = get()
     switch (channel) {
-      case 'mail:updated':
+      case 'mail:updated': {
+        const eventAccount = payload?.accountId as string | undefined
+        if (eventAccount && state.accountId && eventAccount !== state.accountId) break
         void state.reloadMessages()
         if (state.accountId) {
-          void invoke('mail:folders', { accountId: state.accountId }).then((folders) =>
-            set({ folders: folders as Folder[] })
-          )
+          void invoke('mail:folders', { accountId: state.accountId }).then((folders) => {
+            if (get().accountId === state.accountId) get().setFolders((folders as Folder[]) ?? [])
+          })
         }
         break
-      case 'mail:sync-progress':
-        set({ syncProgress: payload })
+      }
+      case 'mail:sync-progress': {
+        const eventAccount = payload?.accountId as string | undefined
+        if (eventAccount && state.accountId && eventAccount !== state.accountId) break
+        const done = Number(payload?.done ?? 0)
+        const total = Number(payload?.total ?? 0)
+        set({ syncProgress: total > 0 && done >= total ? null : payload })
         break
+      }
       case 'mail:queued':
         set({ queueCount: payload?.count ?? 0 })
         break
@@ -1589,6 +1694,7 @@ export const useStore = create<State>((set, get) => ({
         state.toast('error', `Queued action failed: ${payload?.error ?? 'unknown error'}`)
         break
       case 'mail:sync-error':
+        set({ syncProgress: null })
         state.toast('error', payload?.message ?? 'Could not sync mail')
         break
       case 'mail:classification-progress':

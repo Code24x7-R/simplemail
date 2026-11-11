@@ -618,3 +618,21 @@ autocomplete, and quick list filters.
 - Generic IMAP servers do not save sent mail automatically, so SimpleMail appends the raw sent
   message to the Sent folder for `imap` (and demo); Gmail/Microsoft keep their server-side copy.
 - Per-account server settings require schema migration 3 (`username`, `imap_json`, `smtp_json`).
+
+## Account isolation and cache normalisation (CORE-08)
+
+- A compose window now carries its owning `accountId`. Replies, forwards, local autosaves,
+  server-draft saves and sends all use that owner. Switching accounts saves the open draft under
+  that account's local key and closes compose; it never reopens another account's reply context.
+  Legacy unscoped `simplemail:draft` entries are ignored to avoid cross-account leakage.
+- Folder trees are cached per account in the renderer. A switch paints the cached tree immediately and
+  skips the folder IPC entirely when a non-empty cache exists. Refreshes compare path/special-use/count signatures and keep the same array when nothing changed.
+  `mail:updated` and `mail:sync-progress` are ignored when their `accountId` is not selected.
+- `reloadMessages` carries a sequence number so a slow response from a previous account/folder
+  cannot overwrite the current list.
+- Full account syncs are coalesced for 60 seconds per account; `mail:sync` accepts `force` and the
+  **Sync now** button always forces. Folder-filtered/IDLE syncs are never coalesced. Non-selectable
+  containers (Noselect, for example Gmail's `[Gmail]`) are listed but skipped for STATUS/sync.
+- Imported PST archives already use a local SQLite store; attached PSTs keep an open reader and the
+  sidebar caches each archive's folder list after first expansion. No per-account-switch PST query
+  is performed.

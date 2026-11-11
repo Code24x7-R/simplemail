@@ -23,6 +23,8 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
   over SSL/TLS or STARTTLS; both servers are checked before the account is saved.
 - Server-side drafts (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
 - Quick list filters (unread/starred/attachments), sorting (newest/oldest/sender/subject), optional conversation threads, and recent move folders.
+- Compose drafts are scoped to their account; switching accounts closes compose and never reuses another account’s reply context.
+- Folder trees are cached per account; repeat full syncs are coalesced, while **Sync now** always forces a refresh.
 - Safe provider styling: colour/background declarations from email `<style>` blocks are filtered and
   inlined, low-contrast text is corrected, and truncated sender addresses show a full-address tooltip.
 - Document attachments separated from inline styling images (logos/backgrounds collapse behind a toggle).

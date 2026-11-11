@@ -147,8 +147,10 @@ export function registerIpc(deps: IpcDeps): void {
         return deps.mail.recentContacts(params.accountId, params.limit)
       }
 
-      case 'mail:sync':
-        return deps.mail.syncAccount((data as IpcRequestMap['mail:sync']).accountId)
+      case 'mail:sync': {
+        const params = data as IpcRequestMap['mail:sync']
+        return deps.mail.syncAccount(params.accountId, undefined, { force: params.force })
+      }
 
       case 'folders:create': {
         const params = data as IpcRequestMap['folders:create']

@@ -92,9 +92,15 @@ export interface ImapAccountInput {
 }
 
 const PASSWORD_TOKEN_TTL = 10 * 365 * 86_400_000
+const FULL_SYNC_COOLDOWN_MS = 60_000
 
 function passwordToken(password: string, now: number): TokenSet {
   return { accessToken: password, expiresAt: now + PASSWORD_TOKEN_TTL }
+}
+
+/** Parent containers such as Gmail's [Gmail] carry \Noselect and cannot be opened. */
+function isSelectableFolder(folder: RemoteFolder): boolean {
+  return !folder.attributes.some((attribute) => attribute.toLowerCase() === '\\noselect')
 }
 
 const MAX_INITIAL = 500
@@ -135,6 +141,7 @@ function flagsFromJson(json: string): MessageFlags {
  */
 export class MailService {
   private readonly runtimes = new Map<string, Runtime>()
+  private readonly lastFullSync = new Map<string, number>()
 
   constructor(private readonly deps: MailServiceDeps) {}
 
@@ -306,6 +313,7 @@ export class MailService {
           throw err
         }
       }
+      this.lastFullSync.delete(account.id)
       const passwordRuntime = this.runtimes.get(account.id)
       if (passwordRuntime) {
         await this.stopIdle(passwordRuntime)
@@ -318,6 +326,7 @@ export class MailService {
     if (!this.deps.oauth) throw new Error('OAuth is not configured')
     const { tokens } = await this.deps.oauth.startAuth(account.provider)
     await this.deps.vault.save(account.id, tokens)
+    this.lastFullSync.delete(account.id)
     const runtime = this.runtimes.get(account.id)
     if (runtime) {
       await runtime.provider.close()
@@ -347,6 +356,7 @@ export class MailService {
       const tokens = await this.deps.vault.load(account.id)
       if (tokens?.refreshToken) await this.deps.oauth.revoke(account.provider, tokens.refreshToken)
     }
+    this.lastFullSync.delete(accountId)
     await this.deps.vault.clear(accountId)
     this.deps.repo.removeAccount(accountId)
     this.deps.emit('accounts:changed', {})
@@ -576,20 +586,31 @@ export class MailService {
     return { folders: updated, deletedMessages }
   }
 
-  async syncAccount(accountId: string, folders?: string[]): Promise<{ ok: boolean; folders: number }> {
+  async syncAccount(
+    accountId: string,
+    folders?: string[],
+    options: { force?: boolean } = {}
+  ): Promise<{ ok: boolean; folders: number }> {
     const account = this.deps.repo.getAccount(accountId)
     if (!account) throw new Error('Unknown account')
     const runtime = await this.runtimeFor(account)
     if (runtime.syncing) return { ok: true, folders: 0 }
+    if (!folders && !options.force) {
+      const last = this.lastFullSync.get(accountId)
+      if (last != null && this.deps.clock.now() - last < FULL_SYNC_COOLDOWN_MS) {
+        return { ok: true, folders: 0 }
+      }
+    }
     runtime.syncing = true
     try {
       if (!(await this.ensureConnected(runtime))) return { ok: false, folders: 0 }
       const remote = await runtime.provider.listFolders()
       const folderRecords: Folder[] = remote.map((f: RemoteFolder) => ({ ...f, accountId }))
       this.deps.repo.upsertFolders(accountId, folderRecords)
+      const syncable = remote.filter(isSelectableFolder)
+      const selectedFolders = syncable.filter((folder) => !folders || folders.includes(folder.path))
       let processed = 0
-      for (const folder of remote) {
-        if (folders && !folders.includes(folder.path)) continue
+      for (const folder of selectedFolders) {
         processed += 1
         try {
           await this.syncFolder(runtime, folder)
@@ -604,13 +625,14 @@ export class MailService {
           accountId,
           folder: folder.path,
           done: processed,
-          total: remote.filter((f) => !folders || folders.includes(f.path)).length
+          total: selectedFolders.length
         })
         await yieldToLoop()
       }
       await this.applyRules(accountId)
       await this.replayOutbox(accountId)
       void this.classifyInBackground(accountId)
+      if (!folders) this.lastFullSync.set(accountId, this.deps.clock.now())
       this.deps.emit('mail:updated', { accountId })
       await this.startIdle(runtime)
       return { ok: true, folders: processed }
