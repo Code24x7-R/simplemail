@@ -489,6 +489,7 @@ describe('offline queue inspection', () => {
       op: 'move'
     })
     expect(conflicted.find((item) => item.id === conflictId)?.error).toBeTruthy()
+    expect(repo.pendingCount(account.id)).toBe(1)
 
     const cancelled = mail.cancelOutboxItem(account.id, conflictId)
     expect(cancelled.find((item) => item.id === conflictId)).toBeUndefined()

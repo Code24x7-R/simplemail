@@ -959,7 +959,7 @@ export class Repository {
 
   pendingCount(accountId: string): number {
     const row = this.db
-      .prepare(`SELECT COUNT(*) AS n FROM outbox WHERE account_id = ? AND status = 'pending'`)
+      .prepare(`SELECT COUNT(*) AS n FROM outbox WHERE account_id = ? AND status != 'done'`)
       .get(accountId) as { n: number }
     return row.n
   }
