@@ -630,6 +630,10 @@ autocomplete, and quick list filters.
   `mail:updated` and `mail:sync-progress` are ignored when their `accountId` is not selected.
 - `reloadMessages` carries a sequence number so a slow response from a previous account/folder
   cannot overwrite the current list.
+- The renderer keeps a bounded (24-entry) message-window cache keyed by target + filter + sort.
+  Selecting an account/folder paints the cached window synchronously, then the SQLite/IPC read
+  reconciles it. Search results are never cached. Cache entries are replaced on every completed
+  reload, evicted least-recently-used, and cleared by Clear cache/account removal.
 - Full account syncs are coalesced for 60 seconds per account; `mail:sync` accepts `force` and the
   **Sync now** button always forces. Folder-filtered/IDLE syncs are never coalesced. Non-selectable
   containers (Noselect, for example Gmail's `[Gmail]`) are listed but skipped for STATUS/sync.

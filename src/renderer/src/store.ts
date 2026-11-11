@@ -70,6 +70,37 @@ export type SearchScope = 'this-account' | 'this-archive' | 'all-archives' | 'ev
 export type ListFilter = 'all' | 'unread' | 'starred' | 'attachments'
 export type ListSort = 'newest' | 'oldest' | 'sender' | 'subject'
 
+interface MessageCacheEntry {
+  messages: MessageSummary[]
+  total: number
+  updatedAt: number
+}
+
+const MESSAGE_CACHE_LIMIT = 24
+
+function messageCacheKey(target: Target | null, filter: ListFilter, sort: ListSort): string | null {
+  if (!target || target.kind === 'virtual') return null
+  if (target.kind === 'mail') {
+    return `mail\u0000${target.accountId}\u0000${target.folderPath}\u0000${filter}\u0000${sort}`
+  }
+  return `archive\u0000${target.archiveId}\u0000${target.folderPath}\u0000all\u0000newest`
+}
+
+function rememberMessages(
+  cache: Record<string, MessageCacheEntry>,
+  key: string,
+  entry: MessageCacheEntry
+): Record<string, MessageCacheEntry> {
+  const next = { ...cache, [key]: entry }
+  const keys = Object.keys(next)
+  if (keys.length <= MESSAGE_CACHE_LIMIT) return next
+  keys
+    .sort((a, b) => next[a].updatedAt - next[b].updatedAt)
+    .slice(0, keys.length - MESSAGE_CACHE_LIMIT)
+    .forEach((oldKey) => delete next[oldKey])
+  return next
+}
+
 function searchParams(
   target: Target | null,
   scope: SearchScope,
@@ -165,6 +196,8 @@ interface State {
   folders: Folder[]
   /** Last known folder tree per account, used to avoid a blank/flash on switch. */
   foldersByAccount: Record<string, Folder[]>
+  /** Bounded last-known message window per target/filter/sort. Search is never cached. */
+  messageCache: Record<string, MessageCacheEntry>
   archives: ArchiveInfo[]
   target: Target | null
   messages: MessageSummary[]
@@ -363,6 +396,7 @@ export const useStore = create<State>((set, get) => ({
   accountId: null,
   folders: [],
   foldersByAccount: {},
+  messageCache: {},
   archives: [],
   target: null,
   messages: [],
@@ -481,11 +515,19 @@ export const useStore = create<State>((set, get) => ({
       if (owner) saveDraft(owner, openCompose)
       set({ compose: null })
     }
+    const cachedFolders = previous.foldersByAccount[id] ?? []
+    const cachedInbox = cachedFolders.find((folder) => folder.specialUse === 'inbox') ?? cachedFolders[0]
+    const initialTarget: Target | null = cachedInbox
+      ? { kind: 'mail', accountId: id, folderPath: cachedInbox.path, name: cachedInbox.name }
+      : null
+    const initialKey = messageCacheKey(initialTarget, previous.listFilter, previous.listSort)
+    const cachedMessages = initialKey ? previous.messageCache[initialKey] : undefined
     set({
       accountId: id,
-      folders: previous.foldersByAccount[id] ?? [],
-      target: null,
-      messages: [],
+      folders: cachedFolders,
+      target: initialTarget,
+      messages: cachedMessages?.messages ?? [],
+      total: cachedMessages?.total ?? 0,
       detail: null,
       selectedUid: null,
       selectedUids: [],
@@ -527,6 +569,8 @@ export const useStore = create<State>((set, get) => ({
           ? 'everything'
           : 'this-archive'
         : 'this-account'
+    const cacheKey = messageCacheKey(target, get().listFilter, get().listSort)
+    const cached = cacheKey ? get().messageCache[cacheKey] : undefined
     set({
       target,
       selectedUid: null,
@@ -534,6 +578,8 @@ export const useStore = create<State>((set, get) => ({
       selectionAnchor: null,
       bulkSelecting: false,
       detail: null,
+      messages: cached?.messages ?? [],
+      total: cached?.total ?? 0,
       search: '',
       searchScope,
       searching: false,
@@ -548,11 +594,14 @@ export const useStore = create<State>((set, get) => ({
 
   async reloadMessages() {
     const { target, search } = get()
+    const filter = get().listFilter
+    const sort = get().listSort
     const sequence = ++reloadSequence
     if (!target || target.kind === 'virtual') {
       set({ loadingMessages: false })
       return
     }
+    const cacheKey = search.trim() ? null : messageCacheKey(target, filter, sort)
     set({ loadingMessages: true })
     try {
       if (search.trim()) {
@@ -572,8 +621,8 @@ export const useStore = create<State>((set, get) => ({
               folderPath: target.folderPath,
               offset: 0,
               limit: 300,
-              filter: get().listFilter,
-              sort: get().listSort
+              filter,
+              sort
             }
           : {
               archiveId: target.archiveId,
@@ -596,7 +645,16 @@ export const useStore = create<State>((set, get) => ({
         selectedUid,
         bulkSelecting: selectedUids.length > 0 && get().bulkSelecting,
         detail: selectedUid ? get().detail : null,
-        loadingMessages: false
+        loadingMessages: false,
+        ...(cacheKey
+          ? {
+              messageCache: rememberMessages(get().messageCache, cacheKey, {
+                messages: result.messages,
+                total: result.total,
+                updatedAt: Date.now()
+              })
+            }
+          : {})
       })
     } catch (err) {
       if (sequence === reloadSequence) {
@@ -1556,6 +1614,7 @@ export const useStore = create<State>((set, get) => ({
       set({
         archiveToRemove: null,
         archives: remaining,
+        messageCache: {},
         expandedArchiveId:
           get().expandedArchiveId === archive.id ? (remaining[0]?.id ?? null) : get().expandedArchiveId
       })
@@ -1577,6 +1636,7 @@ export const useStore = create<State>((set, get) => ({
   async clearCache() {
     try {
       await invoke('privacy:clearCache', {})
+      set({ messageCache: {} })
       get().toast('success', 'Local mail cache cleared. Imported archives were kept.')
       await get().refreshAll()
     } catch (err) {
@@ -1641,7 +1701,8 @@ export const useStore = create<State>((set, get) => ({
         messages: [],
         detail: null,
         folders: [],
-        foldersByAccount
+        foldersByAccount,
+        messageCache: {}
       })
       if (accounts.length) await get().selectAccount(accounts[0].id)
     } catch (err) {

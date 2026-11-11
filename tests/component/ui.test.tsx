@@ -60,6 +60,7 @@ beforeEach(() => {
     settings: { ...useStore.getState().settings, threading: false, hidePromotions: false },
     folderDialog: null,
     foldersByAccount: {},
+    messageCache: {},
     imapDialog: null,
     listFilter: 'all',
     listSort: 'newest',
@@ -189,6 +190,56 @@ describe('account-scoped compose and folder cache', () => {
     })
     const switching = useStore.getState().selectAccount('a1')
     expect(useStore.getState().folders).toEqual([folder])
+    await switching
+  })
+
+  it('paints a cached folder window while the refresh is in flight', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const inbox = {
+      kind: 'mail' as const,
+      accountId: 'a1',
+      folderPath: 'INBOX',
+      name: 'Inbox'
+    }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:list') return { messages: [message(1)], total: 1 }
+      return {}
+    })
+    useStore.setState({ accountId: 'a1', target: inbox, folders: [folder] })
+    await useStore.getState().reloadMessages()
+    expect(useStore.getState().messages.map((row) => row.uid)).toEqual([1])
+
+    let resolveRefresh: ((value: unknown) => void) | undefined
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'mail:list') {
+        return new Promise((resolve) => {
+          resolveRefresh = resolve
+        })
+      }
+      return Promise.resolve({})
+    })
+    const refresh = useStore.getState().selectTarget(inbox)
+    expect(useStore.getState().messages.map((row) => row.uid)).toEqual([1])
+    resolveRefresh?.({ messages: [message(2)], total: 1 })
+    await refresh
+    expect(useStore.getState().messages.map((row) => row.uid)).toEqual([2])
+  })
+
+  it('paints a cached inbox immediately when switching back to an account', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:folders') return [folder]
+      if (channel === 'mail:list') return { messages: [message(1)], total: 1 }
+      return {}
+    })
+    useStore.setState({ accounts: [accountA, accountB], accountId: 'a1' })
+    await useStore.getState().selectAccount('a1')
+    expect(useStore.getState().messages.map((row) => row.uid)).toEqual([1])
+
+    useStore.setState({ accountId: 'a2', target: null, messages: [], detail: null })
+    const switching = useStore.getState().selectAccount('a1')
+    expect(useStore.getState().target).toMatchObject({ kind: 'mail', folderPath: 'INBOX' })
+    expect(useStore.getState().messages.map((row) => row.uid)).toEqual([1])
     await switching
   })
 
