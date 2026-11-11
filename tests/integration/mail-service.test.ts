@@ -408,3 +408,89 @@ describe('drafts and forwarded attachments', () => {
     expect(raw).toContain('application/pdf')
   })
 })
+
+describe('confirmed rules', () => {
+  it('validates, lists, toggles, applies and deletes a sender rule', async () => {
+    const folders = await mail.folders(account.id)
+    const target = folders.find((folder) => folder.specialUse === 'archive')?.path
+    expect(target).toBeTruthy()
+
+    expect(() =>
+      mail.addRule(account.id, {
+        matchType: 'sender',
+        matchValue: 'not-an-address',
+        targetFolder: target!
+      })
+    ).toThrow(/complete email address/i)
+    expect(() =>
+      mail.addRule(account.id, {
+        matchType: 'sender',
+        matchValue: 'docs@work.test',
+        targetFolder: 'INBOX'
+      })
+    ).toThrow(/other than Inbox/i)
+
+    const rule = mail.addRule(account.id, {
+      matchType: 'sender',
+      matchValue: 'Docs@Work.Test',
+      targetFolder: target!
+    })
+    expect(rule).toMatchObject({
+      matchType: 'sender',
+      matchValue: 'docs@work.test',
+      targetFolder: target,
+      enabled: true
+    })
+    expect(mail.listRules(account.id)).toHaveLength(1)
+
+    const paused = mail.setRuleEnabled(account.id, rule.id, false)
+    expect(paused.enabled).toBe(false)
+    mail.setRuleEnabled(account.id, rule.id, true)
+
+    const inboxBefore = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })
+    expect(inboxBefore.some((message) => message.from.some((from) => from.address === 'docs@work.test'))).toBe(true)
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const result = await mail.syncAccount(account.id, undefined, { force: true })
+        if (result.folders > 0) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    const inboxAfter = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })
+    expect(inboxAfter.some((message) => message.from.some((from) => from.address === 'docs@work.test'))).toBe(false)
+    const archive = mail.listMessages({ accountId: account.id, folderPath: target!, limit: 100 })
+    expect(archive.some((message) => message.from.some((from) => from.address === 'docs@work.test'))).toBe(true)
+
+    mail.deleteRule(account.id, rule.id)
+    expect(mail.listRules(account.id)).toHaveLength(0)
+  })
+})
+
+describe('offline queue inspection', () => {
+  it('lists, retries, reports conflicts and cancels queued actions', async () => {
+    const flagsId = repo.addOutbox(
+      account.id,
+      'flags',
+      { folderPath: 'INBOX', uids: [3], flags: { seen: true } },
+      1
+    )
+    expect(mail.listOutbox(account.id).map((item) => item.id)).toContain(flagsId)
+    const afterRetry = await mail.retryOutboxItem(account.id, flagsId)
+    expect(afterRetry.map((item) => item.id)).not.toContain(flagsId)
+
+    const conflictId = repo.addOutbox(
+      account.id,
+      'move',
+      { from: 'INBOX', to: 'Folder That Does Not Exist', uids: [2] },
+      2
+    )
+    const conflicted = await mail.retryOutboxItem(account.id, conflictId)
+    expect(conflicted.find((item) => item.id === conflictId)).toMatchObject({
+      status: 'error',
+      op: 'move'
+    })
+    expect(conflicted.find((item) => item.id === conflictId)?.error).toBeTruthy()
+
+    const cancelled = mail.cancelOutboxItem(account.id, conflictId)
+    expect(cancelled.find((item) => item.id === conflictId)).toBeUndefined()
+  })
+})

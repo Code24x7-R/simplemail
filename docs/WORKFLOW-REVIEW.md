@@ -26,13 +26,13 @@ what was simplified, and what remains.
 | Conversation threads | Basic | Optional grouping + conversation strip; same-folder only |
 | Search | Complete | FTS grammar, scope selector, archive search |
 | Recipient autocomplete | Complete | Recent cached senders/recipients in Compose To/Cc |
-| Drafts | Complete | Save to Drafts, open/edit, replace on re-save, delete after send |
+| Drafts | Complete | Save to Drafts, debounced server autosync, open/edit, replace on re-save, delete after send |
 | Attachments | Complete | Document vs inline styling; save dialog; no auto-open |
 | Move destination MRU | Complete | Last five successful destinations per account |
 | Subscriptions / unsubscribe | Complete | Local aggregation, one-click/mailto/browser with confirmation |
 | PST import/attach | Complete (real-file caveat) | Import, attach, search, remove; real files unverified here |
 | LLM assistant | Complete (opt-in) | Summarize/reply/classify/draft; no tools; schema-validated |
-| Offline cache / outbox | Partial | Actions queue offline; replay conflicts and queue UI are thin |
+| Offline cache / outbox | Partial | Actions queue offline; inspector supports retry/retry-all/cancel and shows conflict errors; no automatic conflict resolution |
 
 ## Changes made in the completion passes
 
@@ -51,12 +51,15 @@ what was simplified, and what remains.
 10. **Conversation threading** (optional): grouped list rows plus a conversation strip.
 11. **Move-destination MRU** shown as “Recent folders”.
 12. Optimistic flag updates so read/star buttons respond immediately.
+13. Debounced server-draft autosync with serialized saves and visible status.
+14. Confirmed-rule management UI with explicit confirmation, pause/delete and sync application.
+15. Offline-queue inspector with retry, retry-all, cancel and conflict errors.
 
 ## Remaining gaps (prioritised)
 
 ### P1 — daily-use polish
 
-1. **Continuous server draft sync.** Drafts are saved manually; there is no autosync while typing.
+1. **Automatic rule offers.** Rules can be created manually, but the app does not yet prompt after three matching moves, blocks, or unsubscribes.
 2. **Address book / contact groups.** Autocomplete only uses cached mail history.
 3. **Thread controls.** No per-thread collapse/expand, cross-folder threading, or bulk actions on a
    collapsed thread.
@@ -66,9 +69,9 @@ what was simplified, and what remains.
 
 ### P2 — power-user / spec “Should”
 
-6. **Confirmed sender/list rules UI** (SORT-14). Backend rule application exists; no create/manage UI.
-7. **Offline queue inspector and conflict handling.** Queued actions are counted/replayed; no
-   list/retry/cancel UI and “folder renamed / message gone” conflicts are unhandled.
+6. **Automatic rule offers** (SORT-14 follow-up). Rules UI/application exists; triggering an offer from repeated moves or unsubscribe is still missing.
+7. **Automatic outbox conflict resolution.** The inspector exposes retry/cancel and error text,
+   but “folder renamed / message gone” still requires the user to decide.
 8. **Rich-text compose** and automatic draft sync.
 9. **Attachment preview** before saving.
 10. **PST local read/star**, detach/locate/index/upload flows.

@@ -10,6 +10,8 @@ import { FolderEditorModal } from '@renderer/components/FolderEditorModal'
 import { MovePicker } from '@renderer/components/MovePicker'
 import { BulkActions } from '@renderer/components/BulkActions'
 import { ImapAccountModal } from '@renderer/components/ImapAccountModal'
+import { RulesSettings } from '@renderer/components/RulesSettings'
+import { QueueModal } from '@renderer/components/QueueModal'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -32,6 +34,7 @@ function message(index: number): MessageSummary {
 }
 
 beforeEach(() => {
+  useStore.getState().closeCompose()
   localStorage.clear()
   const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
   invoke.mockReset()
@@ -85,6 +88,95 @@ describe('SafeMessageHtml', () => {
     expect(document).toContain("script-src 'none'")
     expect(document).toContain('simplemail-img:')
     expect(document).toContain('<p>Hello</p>')
+  })
+})
+
+describe('QueueModal', () => {
+  it('lists queued actions and retries one', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'outbox:list') {
+        return [
+          {
+            id: 7,
+            accountId: 'a1',
+            op: 'move',
+            payload: { from: 'INBOX', to: 'Archive', uids: [1, 2] },
+            status: 'error',
+            attempts: 2,
+            error: 'Folder renamed'
+          }
+        ]
+      }
+      if (channel === 'outbox:retry') return []
+      return {}
+    })
+    useStore.setState({ accountId: 'a1' })
+    render(<QueueModal onClose={() => {}} />)
+    expect(await screen.findByText(/Move 2 messages from INBOX to Archive/)).toBeInTheDocument()
+    expect(screen.getByText('Folder renamed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(invoke).toHaveBeenCalledWith('outbox:retry', { accountId: 'a1', id: 7 })
+    expect(screen.getByText('The queue is empty.')).toBeInTheDocument()
+  })
+})
+
+describe('RulesSettings', () => {
+  it('lists and creates a confirmed sender rule', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'rules:list') return []
+      if (channel === 'rules:create') {
+        return {
+          id: 1,
+          matchType: 'sender',
+          matchValue: 'news@example.test',
+          targetFolder: 'Archive',
+          enabled: true
+        }
+      }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      folders: [
+        {
+          accountId: 'a1',
+          path: 'INBOX',
+          name: 'Inbox',
+          delimiter: '/',
+          specialUse: 'inbox',
+          attributes: []
+        },
+        {
+          accountId: 'a1',
+          path: 'Archive',
+          name: 'Archive',
+          delimiter: '/',
+          specialUse: 'archive',
+          attributes: []
+        }
+      ]
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<RulesSettings />)
+    expect(screen.getByText('No rules yet.')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Rule match value'), {
+      target: { value: 'News@Example.Test' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add rule' }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Always move new Inbox mail/))
+    expect(invoke).toHaveBeenCalledWith('rules:create', {
+      accountId: 'a1',
+      matchType: 'sender',
+      matchValue: 'News@Example.Test',
+      targetFolder: 'Archive'
+    })
+    expect(screen.getByText(/news@example.test/)).toBeInTheDocument()
+    confirm.mockRestore()
   })
 })
 
@@ -1232,6 +1324,49 @@ describe('ComposeModal', () => {
     await useStore.getState().sendCompose()
     const send = invoke.mock.calls.find((call) => call[0] === 'mail:send')
     expect(send?.[1]).toMatchObject({ accountId: 'a1' })
+  })
+
+  it('autosyncs server drafts after a debounce and replaces the same draft', async () => {
+    vi.useFakeTimers()
+    try {
+      const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+      invoke.mockImplementation(async (channel: string) => {
+        if (channel === 'mail:saveDraft') return { uid: 5, folderPath: 'Drafts' }
+        return {}
+      })
+      useStore.setState({
+        accountId: 'a1',
+        compose: {
+          accountId: 'a1',
+          sessionId: 'draft-session',
+          dirty: false,
+          mode: 'new',
+          to: 'alice@friend.test',
+          cc: '',
+          subject: 'Hello',
+          text: '',
+          attachments: [],
+          remoteAttachments: []
+        }
+      })
+      useStore.getState().updateCompose({ text: 'H' })
+      useStore.getState().updateCompose({ text: 'Hello there' })
+      expect(invoke.mock.calls.filter((call) => call[0] === 'mail:saveDraft')).toHaveLength(0)
+
+      await vi.advanceTimersByTimeAsync(1600)
+      const saves = invoke.mock.calls.filter((call) => call[0] === 'mail:saveDraft')
+      expect(saves).toHaveLength(1)
+      expect(saves[0][1]).toMatchObject({ accountId: 'a1', text: 'Hello there' })
+      expect(useStore.getState().compose).toMatchObject({ draftUid: 5, dirty: false })
+
+      useStore.getState().updateCompose({ text: 'Hello again' })
+      await vi.advanceTimersByTimeAsync(1600)
+      const nextSaves = invoke.mock.calls.filter((call) => call[0] === 'mail:saveDraft')
+      expect(nextSaves).toHaveLength(2)
+      expect(nextSaves[1][1]).toMatchObject({ draftUid: 5, text: 'Hello again' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('restores a saved local draft when opening a new message', () => {

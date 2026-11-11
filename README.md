@@ -21,9 +21,11 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Read/unread and star toggles for one message or a batch, Mark all read, and Undo for archive/delete moves.
 - Add Google/Microsoft by OAuth, or any standard IMAP/SMTP mailbox with a password/app password
   over SSL/TLS or STARTTLS; both servers are checked before the account is saved.
-- Server-side drafts (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
+- Server-side drafts with debounced autosync (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
+- Confirmed sender/domain rules in Settings with pause/delete and explicit move confirmation.
 - Quick list filters (unread/starred/attachments), sorting (newest/oldest/sender/subject), optional conversation threads, and recent move folders.
 - Compose drafts are scoped to their account; switching accounts closes compose and never reuses another account’s reply context.
+- Offline queue inspector with retry, retry-all, conflict messages and cancel.
 - Folder trees and up to 24 message windows (target + filter + sort) are cached in the renderer;
   revisiting a folder or account paints the last window immediately while SQLite refreshes it.
   Repeat full syncs are coalesced, while **Sync now** always forces a refresh.
@@ -97,7 +99,7 @@ use only generated fixtures — never real accounts, real mail, real PST files, 
 ## Known gaps
 
 See `docs/EVIDENCE.md` for every requirement ID. Notable *Should*-level or partial items:
-rich-text compose, continuous server-side draft sync, richer thread collapse, PST detach/index/upload, confirmed sender
-rules, unsubscribe follow-up, mailto: handler registration, Electron fuses, and a local updater
+rich-text compose, richer thread collapse, PST detach/index/upload, automatic rule offers,
+unsubscribe follow-up, mailto: handler registration, Electron fuses, and a local updater
 end-to-end test. Real-provider, real-PST, and CI-runner behavior is marked
 `unverified-environment`.

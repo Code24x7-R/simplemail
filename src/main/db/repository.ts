@@ -8,6 +8,8 @@ import type {
   MessageFlags,
   MessageSummary,
   MailServerConfig,
+  MailRule,
+  OutboxItem,
   MoveHistoryEntry,
   RemoteHeader,
   RemoteMessage
@@ -922,6 +924,39 @@ export class Repository {
       .run(status, error, now, id)
   }
 
+  listOutboxItems(accountId: string): OutboxItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM outbox WHERE account_id = ? AND status != 'done' ORDER BY id ASC`
+      )
+      .all(accountId) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      id: Number(r.id),
+      accountId: String(r.account_id),
+      op: String(r.op),
+      payload: parseJson<Record<string, unknown>>(r.payload_json as string, {}),
+      status: String(r.status) as OutboxItem['status'],
+      attempts: Number(r.attempts),
+      error: r.last_error == null ? undefined : String(r.last_error),
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at)
+    }))
+  }
+
+  getOutboxItem(accountId: string, id: number): OutboxItem | null {
+    return this.listOutboxItems(accountId).find((item) => item.id === id) ?? null
+  }
+
+  resetOutbox(id: number, now: number): void {
+    this.db
+      .prepare(`UPDATE outbox SET status = 'pending', last_error = NULL, updated_at = ? WHERE id = ?`)
+      .run(now, id)
+  }
+
+  deleteOutbox(id: number): void {
+    this.db.prepare(`DELETE FROM outbox WHERE id = ?`).run(id)
+  }
+
   pendingCount(accountId: string): number {
     const row = this.db
       .prepare(`SELECT COUNT(*) AS n FROM outbox WHERE account_id = ? AND status = 'pending'`)
@@ -1021,17 +1056,28 @@ export class Repository {
 
   // ------------------------------------------------------------------- rules
 
-  listRules(accountId: string): Array<{ id: number; matchType: string; matchValue: string; targetFolder: string; enabled: boolean }> {
+  listRules(accountId: string): MailRule[] {
     const rows = this.db
       .prepare(`SELECT * FROM rules WHERE account_id = ? ORDER BY id`)
       .all(accountId) as Array<Record<string, unknown>>
     return rows.map((r) => ({
       id: Number(r.id),
-      matchType: String(r.match_type),
+      matchType: String(r.match_type) === 'domain' ? 'domain' : 'sender',
       matchValue: String(r.match_value),
       targetFolder: String(r.target_folder),
-      enabled: Boolean(r.enabled)
+      enabled: Boolean(r.enabled),
+      createdAt: Number(r.created_at)
     }))
+  }
+
+  getRule(accountId: string, id: number): MailRule | null {
+    return this.listRules(accountId).find((rule) => rule.id === id) ?? null
+  }
+
+  setRuleEnabled(accountId: string, id: number, enabled: boolean): void {
+    this.db
+      .prepare(`UPDATE rules SET enabled = ? WHERE account_id = ? AND id = ?`)
+      .run(enabled ? 1 : 0, accountId, id)
   }
 
   addRule(accountId: string, matchType: string, matchValue: string, targetFolder: string, now: number): number {

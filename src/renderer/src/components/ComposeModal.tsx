@@ -8,6 +8,8 @@ export function ComposeModal() {
   const close = useStore((s) => s.closeCompose)
   const send = useStore((s) => s.sendCompose)
   const saveDraftToServer = useStore((s) => s.saveDraftToServer)
+  const draftSaving = useStore((s) => s.draftSaving)
+  const draftSyncError = useStore((s) => s.draftSyncError)
   const toast = useStore((s) => s.toast)
   const accountId = useStore((s) => s.accountId)
   const accounts = useStore((s) => s.accounts)
@@ -132,7 +134,7 @@ export function ComposeModal() {
             </button>
             <button
               className="rounded border px-2 py-1 text-[12px] hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
-              disabled={savingDraft}
+              disabled={savingDraft || draftSaving}
               onClick={async () => {
                 setSavingDraft(true)
                 await saveDraftToServer()
@@ -141,7 +143,17 @@ export function ComposeModal() {
             >
               {savingDraft ? 'Saving…' : 'Save draft'}
             </button>
-            <span className="self-center text-[10.5px] text-slate-500">Nothing is sent until you press Send.</span>
+            <span className="self-center text-[10.5px] text-slate-500" role="status">
+              {draftSaving || savingDraft
+                ? 'Syncing draft…'
+                : draftSyncError
+                  ? 'Draft sync failed; local copy is safe'
+                  : compose.dirty
+                    ? 'Local draft saved'
+                    : compose.draftUid
+                      ? 'Draft synced'
+                      : 'Local draft saved'}
+            </span>
           </div>
           <button
             className="rounded-md bg-blue-700 px-4 py-1.5 text-[12.5px] font-semibold text-white hover:bg-blue-800 disabled:opacity-50"

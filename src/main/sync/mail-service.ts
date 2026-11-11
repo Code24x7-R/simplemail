@@ -9,11 +9,13 @@ import type {
   Logger,
   MailAddress,
   MailProvider,
+  MailRule,
   MailServerConfig,
   MessageDetail,
   MessageFlags,
   OutgoingMessage,
   OAuthProviderId,
+  OutboxItem,
   RandomSource,
   RemoteFolder,
   TokenSet
@@ -31,6 +33,7 @@ import {
 } from '@shared/mail/folders'
 import { parseListUnsubscribe, listIdValue, type HeaderMap } from '@shared/mail/headers'
 import { emailDomain } from '@shared/mail/addresses'
+import { ruleMatches, validateRuleInput, type RuleInput } from '@shared/mail/rules'
 import { assessSender } from '@shared/sort/assess'
 import { classifyBulk, CLASSIFIER_VERSION } from '@shared/sort/classify'
 import { senderKey, suggestFolders } from '@shared/sort/suggest'
@@ -1095,12 +1098,49 @@ export class MailService {
     this.deps.emit('mail:updated', { accountId })
   }
 
-  private async replayOutbox(accountId: string): Promise<void> {
+  listOutbox(accountId: string): OutboxItem[] {
+    return this.deps.repo.listOutboxItems(accountId)
+  }
+
+  async retryOutboxItem(accountId: string, id: number): Promise<OutboxItem[]> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const item = this.deps.repo.getOutboxItem(accountId, id)
+    if (!item) throw new Error('Queued action not found')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Reconnect to retry queued actions')
+    this.deps.repo.resetOutbox(id, this.deps.clock.now())
+    await this.replayOutbox(accountId, id)
+    return this.deps.repo.listOutboxItems(accountId)
+  }
+
+  async retryAllOutbox(accountId: string): Promise<OutboxItem[]> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const runtime = await this.runtimeFor(account)
+    if (!(await this.ensureConnected(runtime))) throw new Error('Reconnect to retry queued actions')
+    const items = this.deps.repo.listOutboxItems(accountId)
+    for (const item of items) this.deps.repo.resetOutbox(item.id, this.deps.clock.now())
+    await this.replayOutbox(accountId)
+    return this.deps.repo.listOutboxItems(accountId)
+  }
+
+  cancelOutboxItem(accountId: string, id: number): OutboxItem[] {
+    const item = this.deps.repo.getOutboxItem(accountId, id)
+    if (!item) throw new Error('Queued action not found')
+    this.deps.repo.deleteOutbox(id)
+    this.deps.emit('mail:queued', { accountId, count: this.deps.repo.pendingCount(accountId) })
+    return this.deps.repo.listOutboxItems(accountId)
+  }
+
+  private async replayOutbox(accountId: string, onlyId?: number): Promise<void> {
     const account = this.deps.repo.getAccount(accountId)
     if (!account) return
     const runtime = await this.runtimeFor(account)
     if (!(await this.ensureConnected(runtime))) return
-    const pending = this.deps.repo.listOutbox(accountId)
+    const pending = this.deps.repo
+      .listOutbox(accountId)
+      .filter((item) => onlyId == null || item.id === onlyId)
     for (const item of pending) {
       try {
         const payload = item.payload as Record<string, unknown>
@@ -1507,6 +1547,62 @@ export class MailService {
 
   // ------------------------------------------------------------------- rules
 
+  listRules(accountId: string): MailRule[] {
+    return this.deps.repo.listRules(accountId)
+  }
+
+  addRule(accountId: string, input: RuleInput): MailRule {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const validation = validateRuleInput(input)
+    if (!validation.ok || !validation.value) throw new Error(validation.error ?? 'Invalid rule')
+    const folders = this.deps.repo.listFolders(accountId)
+    const target = folders.find((folder) => folder.path === input.targetFolder)
+    if (!target) throw new Error('Choose an existing destination folder')
+    if (target.specialUse === 'inbox') throw new Error('Rules must move mail to a folder other than Inbox')
+    const targetFolder = target.path
+    const existing = this.deps.repo
+      .listRules(accountId)
+      .find(
+        (rule) =>
+          rule.matchType === input.matchType &&
+          rule.matchValue === validation.value &&
+          rule.targetFolder === targetFolder
+      )
+    if (existing) throw new Error('That rule already exists')
+    const id = this.deps.repo.addRule(
+      accountId,
+      input.matchType,
+      validation.value,
+      targetFolder,
+      this.deps.clock.now()
+    )
+    this.deps.logger.info('rule created', {
+      accountId,
+      ruleId: id,
+      matchType: input.matchType,
+      targetFolder
+    })
+    const rule = this.deps.repo.getRule(accountId, id)
+    if (!rule) throw new Error('Could not save the rule')
+    return rule
+  }
+
+  setRuleEnabled(accountId: string, id: number, enabled: boolean): MailRule {
+    const rule = this.deps.repo.getRule(accountId, id)
+    if (!rule) throw new Error('Rule not found')
+    this.deps.repo.setRuleEnabled(accountId, id, enabled)
+    this.deps.logger.info('rule state changed', { accountId, ruleId: id, enabled })
+    return { ...rule, enabled }
+  }
+
+  deleteRule(accountId: string, id: number): void {
+    const rule = this.deps.repo.getRule(accountId, id)
+    if (!rule) throw new Error('Rule not found')
+    this.deps.repo.deleteRule(accountId, id)
+    this.deps.logger.info('rule deleted', { accountId, ruleId: id })
+  }
+
   private async applyRules(accountId: string): Promise<void> {
     const rules = this.deps.repo.listRules(accountId).filter((r) => r.enabled)
     if (!rules.length) return
@@ -1516,22 +1612,38 @@ export class MailService {
     if (!runtime.connected) return
     const folders = this.deps.repo.listFolders(accountId)
     const inbox = findSpecialUse(folders, 'inbox')?.path ?? 'INBOX'
-    const messages = this.deps.repo.listMessages({ accountId, folderPath: inbox, limit: 200 })
+    const messages = this.deps.repo.listMessages({ accountId, folderPath: inbox, limit: MAX_INITIAL })
+    const moved = new Set<number>()
     for (const rule of rules) {
-      const matches = messages.filter((m) => {
-        if (rule.matchType === 'sender') return m.from.some((f) => f.address.toLowerCase() === rule.matchValue)
-        if (rule.matchType === 'domain') return m.from.some((f) => emailDomain(f.address) === rule.matchValue)
-        return false
-      })
+      if (!folders.some((folder) => folder.path === rule.targetFolder)) {
+        this.deps.logger.warn('rule target folder is missing', {
+          ruleId: rule.id,
+          targetFolder: rule.targetFolder
+        })
+        continue
+      }
+      const matches = messages.filter(
+        (message) =>
+          !moved.has(message.uid) &&
+          message.from.some((sender) => ruleMatches(rule, sender.address, emailDomain))
+      )
       if (!matches.length) continue
       try {
-        await this.executeMove(
+        const result = await this.executeMove(
           runtime,
           inbox,
           rule.targetFolder,
-          matches.map((m) => m.uid),
+          matches.map((message) => message.uid),
           false
         )
+        for (const message of matches) moved.add(message.uid)
+        this.deps.logger.info('rule applied', {
+          accountId,
+          ruleId: rule.id,
+          targetFolder: rule.targetFolder,
+          count: result.count,
+          moveId: result.moveId
+        })
       } catch (err) {
         this.deps.logger.warn('rule could not be applied', {
           ruleId: rule.id,

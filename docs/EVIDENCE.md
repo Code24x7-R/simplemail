@@ -56,9 +56,9 @@ Commands used:
 | MAIL-02 | automated-pass | Folder special-use + name fallback unit tests; integration lists INBOX/Sent/Junk/Trash/Archive. |
 | MAIL-03 | automated-pass | Sync planner unit tests (initial bound, UIDVALIDITY reset, incremental, flag-only) + sync against the mock. |
 | MAIL-04 | failed | IDLE is started/stopped via imapflow’s automatic IDLE; no explicit reconnect/backoff or periodic re-issue loop. |
-| MAIL-05 | failed | Optimistic flags (including immediate read/unread state), chunked moves, outbox queue/replay and selection-mode batch Move/Delete/Archive/Junk (2+ selected, single action surface in the reading pane) exist; Move can create a folder and move into it; Empty Trash per provider (`emptyMailbox`) is tested; offline queue replay and “folder renamed / message gone” conflicts are not covered by tests. |
+| MAIL-05 | failed | Optimistic flags (including immediate read/unread state), chunked moves, outbox queue/replay and selection-mode batch Move/Delete/Archive/Junk (2+ selected, single action surface in the reading pane) exist; Move can create a folder and move into it; Empty Trash per provider (`emptyMailbox`) is tested; the queue inspector supports retry/retry-all/cancel and surfaces replay errors, but automatic “folder renamed / message gone” conflict resolution is still absent. |
 | MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo and generic IMAP (Gmail/Microsoft auto-save recorded). Password auth uses SMTP AUTH PLAIN/LOGIN through the same client. |
-| MAIL-07 | failed | Plain-text compose/reply/forward + local draft autosave work (component test); rich text and server-side draft sync are not built (Should). |
+| MAIL-07 | failed | Plain-text compose/reply/forward, local draft autosave and debounced serialized server-draft autosync work (component tests); rich text remains unbuilt (Should). |
 | MAIL-08 | automated-pass | Attachment list/save via dialog, magic-byte sniffing and mismatch/executable warnings tested; inline styling images are classified separately from documents (unit, MIME integration, component tests, real-archive E2E). |
 | MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries and tokens tested; scope selector: This account / This archive / All archives / Everything, with per-archive FTS and results that open correctly. |
 | MAIL-10 | failed | Threading is not built (Should). |
@@ -195,7 +195,7 @@ search/100k         : 1.2 ms (100 hits)
 | SORT-11 | failed | Subscription aggregation + unsubscribe exist; per-row move/archive/trash of existing mail and bulk rows are not implemented. |
 | SORT-12 | manual-pass | One-click (guarded POST), mailto (sends exactly once after confirmation, tested), browser flow; hidden for Junk/high severity. One-click success path is not exercised end-to-end (needs HTTPS). |
 | SORT-13 | automated-pass | Network guard: HTTPS only, credentials/private/loopback/link-local/metadata blocked, redirect re-checks, size/time limits, injectable DNS; tests. |
-| SORT-14 | failed | Rules backend + sync application exist, but no UI/confirmation flow creates them (Should). |
+| SORT-14 | failed | Rules backend, validation, Settings list/create/pause/delete, explicit confirmation, sync application and logging exist; automatic offers after repeated moves/blocks/unsubscribes and full edit-in-place remain missing (Should). |
 | SORT-15 | failed | Unsubscribe follow-up flagging not built (Should). |
 | SORT-16 | automated-pass | Reset sorting data deletes history/classifications; data stays local. |
 | SORT-17 | automated-pass | Server actions disabled for archives; no cross-account moves. |

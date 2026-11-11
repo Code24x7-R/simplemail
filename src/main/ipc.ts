@@ -241,6 +241,41 @@ export function registerIpc(deps: IpcDeps): void {
       case 'mail:emptyTrash':
         return deps.mail.emptyTrash((data as IpcRequestMap['mail:emptyTrash']).accountId)
 
+      case 'outbox:list':
+        return deps.mail.listOutbox((data as IpcRequestMap['outbox:list']).accountId)
+
+      case 'outbox:retry': {
+        const params = data as IpcRequestMap['outbox:retry']
+        return deps.mail.retryOutboxItem(params.accountId, params.id)
+      }
+
+      case 'outbox:retryAll':
+        return deps.mail.retryAllOutbox((data as IpcRequestMap['outbox:retryAll']).accountId)
+
+      case 'outbox:cancel': {
+        const params = data as IpcRequestMap['outbox:cancel']
+        return deps.mail.cancelOutboxItem(params.accountId, params.id)
+      }
+
+      case 'rules:list':
+        return deps.mail.listRules((data as IpcRequestMap['rules:list']).accountId)
+
+      case 'rules:create': {
+        const params = data as IpcRequestMap['rules:create']
+        return deps.mail.addRule(params.accountId, params)
+      }
+
+      case 'rules:setEnabled': {
+        const params = data as IpcRequestMap['rules:setEnabled']
+        return deps.mail.setRuleEnabled(params.accountId, params.id, params.enabled)
+      }
+
+      case 'rules:delete': {
+        const params = data as IpcRequestMap['rules:delete']
+        deps.mail.deleteRule(params.accountId, params.id)
+        return { ok: true }
+      }
+
       case 'mail:send': {
         const params = data as IpcRequestMap['mail:send']
         return deps.mail.sendMessage(params.accountId, params)

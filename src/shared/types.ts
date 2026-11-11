@@ -14,6 +14,27 @@ export interface MailAddress {
   address: string
 }
 
+export interface OutboxItem {
+  id: number
+  accountId: string
+  op: string
+  payload: Record<string, unknown>
+  status: 'pending' | 'done' | 'error'
+  attempts: number
+  error?: string
+  createdAt?: number
+  updatedAt?: number
+}
+
+export interface MailRule {
+  id: number
+  matchType: 'sender' | 'domain'
+  matchValue: string
+  targetFolder: string
+  enabled: boolean
+  createdAt?: number
+}
+
 export interface MailServerConfig {
   host: string
   port: number

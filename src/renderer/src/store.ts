@@ -135,6 +135,10 @@ export interface Toast {
 export interface ComposeDraft {
   /** Account that owns this compose window and its local draft. */
   accountId: string
+  /** Identifies this compose session so late saves cannot touch a newer window. */
+  sessionId?: string
+  /** True when there are changes not yet written to the server draft. */
+  dirty?: boolean
   mode: 'new' | 'reply' | 'replyAll' | 'forward'
   to: string
   cc: string
@@ -225,6 +229,8 @@ interface State {
   syncProgress: { folder: string; done: number; total: number } | null
   toasts: Toast[]
   compose: ComposeDraft | null
+  draftSaving: boolean
+  draftSyncError: string | null
   move: { from: string; uids: number[]; suggestions: FolderSuggestion[] } | null
   importState: ImportState
   llmBusy: boolean
@@ -272,7 +278,7 @@ interface State {
   closeCompose(): void
   updateCompose(patch: Partial<ComposeDraft>): void
   sendCompose(): Promise<boolean>
-  saveDraftToServer(): Promise<void>
+  saveDraftToServer(silent?: boolean): Promise<void>
   editDraft(detail: MessageDetail): void
   action(action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive', uids?: number[]): Promise<void>
   toggleRead(uids?: number[]): Promise<void>
@@ -386,6 +392,36 @@ function saveMru(accountId: string, folders: string[]): void {
   }
 }
 
+const DRAFT_SYNC_DEBOUNCE_MS = 1500
+let draftSyncTimer: ReturnType<typeof setTimeout> | null = null
+let draftSyncChain: Promise<void> = Promise.resolve()
+
+function clearDraftSyncTimer(): void {
+  if (draftSyncTimer) {
+    clearTimeout(draftSyncTimer)
+    draftSyncTimer = null
+  }
+}
+
+function hasDraftContent(draft: ComposeDraft): boolean {
+  return Boolean(
+    draft.to.trim() ||
+      draft.cc.trim() ||
+      draft.subject.trim() ||
+      draft.text.trim() ||
+      draft.attachments.length ||
+      draft.remoteAttachments.length
+  )
+}
+
+function newComposeSessionId(): string {
+  try {
+    return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  } catch {
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  }
+}
+
 export const useStore = create<State>((set, get) => ({
   ready: false,
   info: null,
@@ -422,6 +458,8 @@ export const useStore = create<State>((set, get) => ({
   syncProgress: null,
   toasts: [],
   compose: null,
+  draftSaving: false,
+  draftSyncError: null,
   move: null,
   importState: { ...emptyImport },
   llmBusy: false,
@@ -512,6 +550,8 @@ export const useStore = create<State>((set, get) => ({
     const openCompose = previous.compose
     if (openCompose && (openCompose.accountId ?? previous.accountId) !== id) {
       const owner = openCompose.accountId ?? previous.accountId
+      clearDraftSyncTimer()
+      if (openCompose.dirty && hasDraftContent(openCompose)) void get().saveDraftToServer(true)
       if (owner) saveDraft(owner, openCompose)
       set({ compose: null })
     }
@@ -962,12 +1002,15 @@ export const useStore = create<State>((set, get) => ({
   },
 
   openCompose(draft) {
+    clearDraftSyncTimer()
     const target = get().target
     const detail = get().detail
     const accountId = draft?.accountId ?? get().accountId
     if (!accountId) return
     let base: ComposeDraft = {
       accountId,
+      sessionId: newComposeSessionId(),
+      dirty: false,
       mode: 'new',
       to: '',
       cc: '',
@@ -1031,61 +1074,110 @@ export const useStore = create<State>((set, get) => ({
     if (!draft && base.mode === 'new') {
       const saved = loadDraft(accountId)
       if (saved && saved.text.trim()) {
-        set({ compose: saved })
+        const restored = { ...saved, sessionId: newComposeSessionId(), dirty: false }
+        set({ compose: restored, draftSaving: false, draftSyncError: null })
+        saveDraft(accountId, restored)
         return
       }
     }
-    const next = { ...base, accountId, ...draft }
-    set({ compose: next })
+    const next = {
+      ...base,
+      accountId,
+      ...draft,
+      sessionId: newComposeSessionId(),
+      dirty: false
+    }
+    set({ compose: next, draftSaving: false, draftSyncError: null })
     saveDraft(accountId, next)
   },
 
   closeCompose() {
     const compose = get().compose
+    clearDraftSyncTimer()
+    if (compose?.dirty && hasDraftContent(compose)) void get().saveDraftToServer(true)
     if (compose) saveDraft(compose.accountId ?? '', compose)
     set({ compose: null })
   },
 
   updateCompose(patch) {
     const compose = get().compose
-    if (compose) {
-      const next = { ...compose, ...patch }
-      set({ compose: next })
-      saveDraft(compose.accountId, next)
-    }
+    if (!compose) return
+    const next = { ...compose, ...patch, dirty: true }
+    set({ compose: next, draftSyncError: null })
+    saveDraft(compose.accountId, next)
+    clearDraftSyncTimer()
+    const sessionId = next.sessionId
+    if (!hasDraftContent(next)) return
+    draftSyncTimer = setTimeout(() => {
+      draftSyncTimer = null
+      if (get().compose?.sessionId === sessionId) void get().saveDraftToServer(true)
+    }, DRAFT_SYNC_DEBOUNCE_MS)
   },
 
-  async saveDraftToServer() {
-    const compose = get().compose
-    const accountId = compose?.accountId ?? get().accountId
-    if (!compose || !accountId) return
-    try {
-      const result = (await invoke('mail:saveDraft', {
-        accountId,
-        draftUid: compose.draftUid,
-        draftFolderPath: compose.draftFolderPath,
-        to: compose.to.split(/[,;]/).map((value) => value.trim()).filter(Boolean),
-        cc: compose.cc ? compose.cc.split(/[,;]/).map((value) => value.trim()).filter(Boolean) : undefined,
-        subject: compose.subject,
-        text: compose.text,
-        attachmentPaths: compose.attachments,
-        remoteAttachments: compose.remoteAttachments
-      })) as { uid?: number; folderPath: string }
-      set((state) =>
-        state.compose
-          ? {
-              compose: {
-                ...state.compose,
-                draftUid: result.uid,
-                draftFolderPath: result.folderPath
-              }
-            }
-          : {}
-      )
-      get().toast('success', 'Draft saved to the Drafts folder')
-    } catch (err) {
-      get().toast('error', `Could not save draft: ${errorMessage(err)}`)
+  async saveDraftToServer(silent = false) {
+    clearDraftSyncTimer()
+    const snapshot = get().compose
+    const accountId = snapshot?.accountId ?? get().accountId
+    if (!snapshot || !accountId) return
+    if (silent && !hasDraftContent(snapshot)) return
+    set({ draftSaving: true })
+    const task = async (): Promise<void> => {
+      try {
+        const pending = get().compose
+        const active =
+          pending && (pending.sessionId ?? '') === (snapshot.sessionId ?? '') ? pending : snapshot
+        const result = (await invoke('mail:saveDraft', {
+          accountId: active.accountId,
+          draftUid: active.draftUid,
+          draftFolderPath: active.draftFolderPath,
+          to: active.to.split(/[,;]/).map((value) => value.trim()).filter(Boolean),
+          cc: active.cc
+            ? active.cc.split(/[,;]/).map((value) => value.trim()).filter(Boolean)
+            : undefined,
+          subject: active.subject,
+          text: active.text,
+          attachmentPaths: active.attachments,
+          remoteAttachments: active.remoteAttachments
+        })) as { uid?: number; folderPath: string }
+        const current = get().compose
+        if (
+          current &&
+          (current.sessionId ?? '') === (snapshot.sessionId ?? '')
+        ) {
+          const unchanged = current === active
+          set((state) => ({
+            compose: state.compose
+              ? {
+                  ...state.compose,
+                  draftUid: result.uid,
+                  draftFolderPath: result.folderPath,
+                  dirty: unchanged ? false : state.compose.dirty
+                }
+              : null,
+            draftSyncError: null
+          }))
+          const updated = get().compose
+          if (updated) saveDraft(updated.accountId, updated)
+        } else if (!current) {
+          const saved = loadDraft(accountId)
+          if (saved && (saved.sessionId ?? '') === (snapshot.sessionId ?? '')) {
+            saveDraft(accountId, {
+              ...saved,
+              draftUid: result.uid,
+              draftFolderPath: result.folderPath
+            })
+          }
+        }
+        if (!silent) get().toast('success', 'Draft saved to the Drafts folder')
+      } catch (err) {
+        set({ draftSyncError: errorMessage(err) })
+        if (!silent) get().toast('error', `Could not save draft: ${errorMessage(err)}`)
+      } finally {
+        set({ draftSaving: false })
+      }
     }
+    draftSyncChain = draftSyncChain.then(task, task)
+    await draftSyncChain
   },
 
   editDraft(detail) {
@@ -1103,6 +1195,8 @@ export const useStore = create<State>((set, get) => ({
     }))
     const compose: ComposeDraft = {
       accountId,
+      sessionId: newComposeSessionId(),
+      dirty: false,
       mode: 'new',
       to: detail.to.map((address) => address.address).join(', '),
       cc: cc.map((address) => address.address).join(', '),
@@ -1114,11 +1208,13 @@ export const useStore = create<State>((set, get) => ({
       draftFolderPath: detail.folderPath,
       source: detail
     }
-    set({ compose })
+    set({ compose, draftSaving: false, draftSyncError: null })
     saveDraft(accountId, compose)
   },
 
   async sendCompose() {
+    clearDraftSyncTimer()
+    await draftSyncChain
     const compose = get().compose
     const accountId = compose?.accountId ?? get().accountId
     if (!compose || !accountId) return false
@@ -1136,7 +1232,7 @@ export const useStore = create<State>((set, get) => ({
         draftUid: compose.draftUid,
         draftFolderPath: compose.draftFolderPath
       })
-      set({ compose: null })
+      set({ compose: null, draftSaving: false, draftSyncError: null })
       saveDraft(accountId, null)
       get().toast('success', 'Message sent')
       void get().syncNow()
@@ -1687,6 +1783,7 @@ export const useStore = create<State>((set, get) => ({
 
   async removeAccount(accountId) {
     try {
+      clearDraftSyncTimer()
       const compose = get().compose
       saveDraft(accountId, null)
       if (compose?.accountId === accountId) set({ compose: null })

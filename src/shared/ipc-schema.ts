@@ -86,6 +86,19 @@ export const ipcRequest = {
   }),
   'mail:undoMove': z.object({ accountId: id, moveId: z.number().int().positive() }),
   'mail:emptyTrash': z.object({ accountId: id }),
+  'outbox:list': z.object({ accountId: id }),
+  'outbox:retry': z.object({ accountId: id, id: z.number().int().positive() }),
+  'outbox:retryAll': z.object({ accountId: id }),
+  'outbox:cancel': z.object({ accountId: id, id: z.number().int().positive() }),
+  'rules:list': z.object({ accountId: id }),
+  'rules:create': z.object({
+    accountId: id,
+    matchType: z.enum(['sender', 'domain']),
+    matchValue: z.string().trim().min(1).max(320),
+    targetFolder: folderPath
+  }),
+  'rules:setEnabled': z.object({ accountId: id, id: z.number().int().positive(), enabled: z.boolean() }),
+  'rules:delete': z.object({ accountId: id, id: z.number().int().positive() }),
   'mail:markAllRead': z.object({ accountId: id, folderPath }),
   'mail:send': z.object({
     accountId: id,

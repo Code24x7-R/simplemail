@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Folder } from '@shared/types'
 import { useStore } from '../store'
 import { invoke, errorMessage } from '../lib/api'
+import { QueueModal } from './QueueModal'
 
 const ORDER = ['inbox', 'sent', 'drafts', 'archive', 'junk', 'trash', 'none']
 const SPECIAL_LABEL: Record<string, string> = {
@@ -46,6 +47,7 @@ export function Sidebar() {
   const [folderMenu, setFolderMenu] = useState<string | null>(null)
   const expandedArchiveId = useStore((s) => s.expandedArchiveId)
   const [busy, setBusy] = useState(false)
+  const [showQueue, setShowQueue] = useState(false)
 
   useEffect(() => {
     if (expandedArchiveId) setOpenArchive(expandedArchiveId)
@@ -377,9 +379,12 @@ export function Sidebar() {
 
       <div className="border-t border-slate-200 p-2 text-[12px] dark:border-slate-800">
         {queueCount > 0 && (
-          <div className="mb-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-            Offline queue: {queueCount}
-          </div>
+          <button
+            className="mb-1 w-full rounded bg-amber-50 px-2 py-1 text-left text-[11px] text-amber-900 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-100 dark:hover:bg-amber-900"
+            onClick={() => setShowQueue(true)}
+          >
+            Offline queue: {queueCount} — review
+          </button>
         )}
         {syncProgress && (
           <div className="mb-1 truncate px-2 text-[10px] text-slate-500 dark:text-slate-400">
@@ -398,6 +403,7 @@ export function Sidebar() {
           </button>
         </div>
       </div>
+      {showQueue && <QueueModal onClose={() => setShowQueue(false)} />}
     </aside>
   )
 }

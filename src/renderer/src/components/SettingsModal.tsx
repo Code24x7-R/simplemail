@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { AppSettings } from '@shared/types'
 import { useStore } from '../store'
+import { RulesSettings } from './RulesSettings'
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -263,6 +264,11 @@ export function SettingsModal() {
             <li>The local message cache and imported PST archives are stored unencrypted on this PC.</li>
             <li>Clear local cache never deletes imported archives; use “Remove archive” for those.</li>
           </ul>
+
+          <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">
+            Confirmed rules
+          </h3>
+          <RulesSettings />
 
           <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Accounts</h3>
           {accounts.map((account) => (

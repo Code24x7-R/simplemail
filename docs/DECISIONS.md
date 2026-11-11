@@ -640,3 +640,17 @@ autocomplete, and quick list filters.
 - Imported PST archives already use a local SQLite store; attached PSTs keep an open reader and the
   sidebar caches each archive's folder list after first expansion. No per-account-switch PST query
   is performed.
+
+## Workflow completion pass 3 (CORE-10..CORE-12)
+
+- Server drafts now autosave 1.5 s after edits through a serialized queue. Saves read the latest
+  compose snapshot, reuse the returned draft UID, show syncing/synced/error status, are cancelled
+  before send, and are flushed on close/account switch while keeping a local copy. Explicit Save
+  keeps its success toast.
+- Confirmed rules are managed in Settings: sender/domain validation, existing non-Inbox target,
+  duplicate rejection, explicit move confirmation, enable/pause and delete. Application remains
+  limited to cached Inbox messages (first 500), logs matches/move IDs, records the move for undo,
+  and skips non-selectable/missing targets. Automatic rule offers are still future work.
+- The offline queue inspector lists pending/failed actions with payload summaries, attempt counts
+  and errors; supports retry one, retry all and cancel. Replay remains ordered; a failure marks the
+  item as error and leaves it for the user rather than guessing at renamed/missing targets.
