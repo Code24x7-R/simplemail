@@ -23,6 +23,7 @@ what was simplified, and what remains.
 | Empty Trash | Complete | Confirmed permanent delete of the Trash mailbox |
 | Multi-select / batch | Complete | Explicit selection mode; actions at 2+; single action surface |
 | Quick filters / sort | Complete | All/Unread/Starred/Attachments; Newest/Oldest/Sender/Subject |
+| Promotion grouping | Complete | AI/local promotion tags, sender groups across folders, bulk move/archive/delete/read |
 | Conversation threads | Basic | Optional grouping + conversation strip; same-folder only |
 | Search | Complete | FTS grammar, scope selector, archive search |
 | Recipient autocomplete | Complete | Recent cached senders/recipients in Compose To/Cc |
@@ -54,6 +55,7 @@ what was simplified, and what remains.
 13. Debounced server-draft autosync with serialized saves and visible status.
 14. Confirmed-rule management UI with explicit confirmation, pause/delete and sync application.
 15. Offline-queue inspector with retry, retry-all, cancel and conflict errors.
+16. Promotion tagging from AI Classify and a grouped Promotions smart view with cross-folder bulk actions.
 
 ## Remaining gaps (prioritised)
 

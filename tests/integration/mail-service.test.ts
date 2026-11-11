@@ -221,6 +221,17 @@ describe('sync caching', () => {
   })
 })
 
+describe('classification tagging', () => {
+  it('persists a user-triggered category and exposes it in the promotion group', () => {
+    mail.setCategory(account.id, 'INBOX', 1, 'promotion')
+    const promotions = mail.listMessages({ accountId: account.id, category: 'promotion', limit: 100 })
+    expect(promotions.some((message) => message.uid === 1 && message.category === 'promotion')).toBe(true)
+    expect(
+      mail.countMessages({ accountId: account.id, category: 'promotion' })
+    ).toBeGreaterThanOrEqual(1)
+  })
+})
+
 describe('classification and subscriptions', () => {
   it('classifies cached mail locally and conservatively', async () => {
     await mail.classifyInBackground(account.id)

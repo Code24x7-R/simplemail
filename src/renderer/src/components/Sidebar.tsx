@@ -299,13 +299,24 @@ export function Sidebar() {
         <button
           onClick={() => void setView('subscriptions')}
           className={`mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${
-            target?.kind === 'virtual'
+            target?.kind === 'virtual' && target.view === 'subscriptions'
               ? 'bg-blue-50 font-medium text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
               : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
           }`}
         >
           <span className="w-4 text-center text-[11px]">✉</span>
           <span className="flex-1 truncate">Subscriptions</span>
+        </button>
+        <button
+          onClick={() => void setView('promotions')}
+          className={`mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${
+            target?.kind === 'virtual' && target.view === 'promotions'
+              ? 'bg-blue-50 font-medium text-blue-900 dark:bg-blue-950/50 dark:text-blue-100'
+              : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+          }`}
+        >
+          <span className="w-4 text-center text-[11px]">%</span>
+          <span className="flex-1 truncate">Promotions</span>
         </button>
 
         {archives.length > 0 && (

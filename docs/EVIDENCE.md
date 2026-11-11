@@ -68,6 +68,7 @@ Commands used:
 | MAIL-14 | automated-pass | Reading-pane sender line and list sender names carry a `title` with the full address, so truncated long addresses remain discoverable on hover. Component test. |
 | MAIL-15 | automated-pass | Generic IMAP/SMTP accounts: per-account hosts/ports/TLS mode, implicit TLS or mandatory STARTTLS, IMAP folder check and SMTP AUTH verification before save, password SMTP sending, and Sent-folder append. Unit endpoint tests + mock-server integration add/re-auth test. Real third-party providers remain `unverified-environment`. |
 | MAIL-16 | automated-pass | Account isolation and cache coalescing: compose drafts are keyed by account and switching accounts saves/closes the owner’s draft; send/server-draft use the compose owner, not the selected account. Folder trees are cached per account and only replaced when their signature changes; cross-account sync events and stale message-list responses are ignored. Main-process full syncs coalesce for 60 s and manual Sync forces; non-selectable containers (Gmail's [Gmail]) are skipped. A bounded 24-window renderer cache paints folders/accounts before the SQLite refresh; search is uncached. Unit/component + integration tests. |
+| MAIL-17 | automated-pass | Promotion tagging: AI Classify persists the category in SQLite (LLM signals, classifier version), updates the open message and list badge, and offers a Promotions shortcut. The Promotions smart view groups all cached promotion mail across folders by sender and performs cross-folder bulk move/archive/delete/read with confirmation. Component + integration tests. |
 
 ## Safe HTML rendering
 
@@ -191,7 +192,7 @@ search/100k         : 1.2 ms (100 hits)
 | SORT-07 | failed | High-severity messages hide unsubscribe and show warnings; extra image confirmation specifically for Junk is not implemented. |
 | SORT-08 | failed | `assessSender` + banner tested (auth results, display-name/reply-to spoof, lookalikes, link mismatch, provider spam); “Not suspicious” dismissal memory is not implemented. |
 | SORT-09 | automated-pass | Labelled classifier fixtures, conservative fallback, transactional-never-promotion safety test, versioned reclassification. |
-| SORT-10 | automated-pass | Category badges, Subscriptions view, search tokens, hide-promotions setting (default off) with no moves. |
+| SORT-10 | automated-pass | Category badges, Subscriptions and Promotions smart views, search tokens, hide-promotions setting (default off) with no moves; promotions are grouped by sender and can be bulk-managed across folders. |
 | SORT-11 | failed | Subscription aggregation + unsubscribe exist; per-row move/archive/trash of existing mail and bulk rows are not implemented. |
 | SORT-12 | manual-pass | One-click (guarded POST), mailto (sends exactly once after confirmation, tested), browser flow; hidden for Junk/high severity. One-click success path is not exercised end-to-end (needs HTTPS). |
 | SORT-13 | automated-pass | Network guard: HTTPS only, credentials/private/loopback/link-local/metadata blocked, redirect re-checks, size/time limits, injectable DNS; tests. |

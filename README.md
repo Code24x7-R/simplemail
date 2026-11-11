@@ -24,6 +24,7 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Server-side drafts with debounced autosync (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
 - Confirmed sender/domain rules in Settings with pause/delete and explicit move confirmation.
 - Quick list filters (unread/starred/attachments), sorting (newest/oldest/sender/subject), optional conversation threads, and recent move folders.
+- Promotion tagging and a Promotions smart view grouped by sender, with cross-folder bulk move, archive, delete and read toggles.
 - Compose drafts are scoped to their account; switching accounts closes compose and never reuses another account’s reply context.
 - Offline queue inspector with retry, retry-all, conflict messages and cancel.
 - Folder trees and up to 24 message windows (target + filter + sort) are cached in the renderer;

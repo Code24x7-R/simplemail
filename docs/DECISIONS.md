@@ -669,3 +669,15 @@ autocomplete, and quick list filters.
   (429), server crash (5xx), timeout/model loading, empty output, and non-JSON model output.
 - Native mode does not stream deltas; OpenAI-compatible mode retains SSE streaming. Both paths
   retain schema validation, truncation and the no-tools safety prompt.
+
+## Promotion tagging and grouped bulk actions (CORE-14)
+
+- `Classify` with the assistant now persists the returned category in SQLite with confidence 1,
+  signals `["llm"]`, and the current classifier version, so background classification does not
+  overwrite it. The open message and visible list badge update immediately; imported archives stay
+  read-only and show a suggestion only.
+- The Promotions smart view queries category=promotion across the account (bypassing the optional
+  Inbox hide-promotions filter), groups messages by sender address, and shows folder membership.
+- Bulk actions operate on selected sender groups and group their UIDs by source folder before
+  calling the existing move/action APIs. Move/archive/delete are confirmed with a count; messages
+  already in the destination are skipped. No promotion is moved automatically.

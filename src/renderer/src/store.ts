@@ -219,12 +219,15 @@ interface State {
   listFilter: ListFilter
   listSort: ListSort
   searching: boolean
-  view: 'mail' | 'subscriptions' | 'settings' | 'about'
+  view: 'mail' | 'subscriptions' | 'promotions' | 'settings' | 'about'
   folderDialog: FolderDialog | null
   imapDialog: { mode: 'add' } | { mode: 'reauth'; accountId: string } | null
   /** Most recently used move destinations for the current account. */
   mruFolders: string[]
   subscriptions: SubscriptionRow[]
+  promotionMessages: MessageSummary[]
+  promotionTotal: number
+  promotionsLoading: boolean
   queueCount: number
   syncProgress: { folder: string; done: number; total: number } | null
   toasts: Toast[]
@@ -293,6 +296,7 @@ interface State {
   insertLlmReply(): void
   clearLlm(): void
   loadSubscriptions(): Promise<void>
+  loadPromotions(): Promise<void>
   unsubscribe(row: SubscriptionRow, method: 'oneClick' | 'mailto' | 'browser'): Promise<void>
   reportJunk(uids?: number[]): Promise<void>
   emptyTrash(): Promise<void>
@@ -454,6 +458,9 @@ export const useStore = create<State>((set, get) => ({
   mruFolders: [],
   view: 'mail',
   subscriptions: [],
+  promotionMessages: [],
+  promotionTotal: 0,
+  promotionsLoading: false,
   queueCount: 0,
   syncProgress: null,
   toasts: [],
@@ -968,6 +975,10 @@ export const useStore = create<State>((set, get) => ({
     if (view === 'subscriptions') {
       set({ target: { kind: 'virtual', view: 'subscriptions' } })
       await get().loadSubscriptions()
+    }
+    if (view === 'promotions') {
+      set({ target: { kind: 'virtual', view: 'promotions' } })
+      await get().loadPromotions()
     }
   },
 
@@ -1561,8 +1572,27 @@ export const useStore = create<State>((set, get) => ({
         uid: detail.uid
       })) as { kind: string; text?: string; category?: Category }
       if (result.category) {
-        set({ llmOutput: `Suggested category: ${result.category}`, llmBusy: false })
-        get().toast('info', 'AI classification is a suggestion only; nothing was moved.')
+        const category = result.category
+        set((state) => ({
+          llmOutput: `Tagged as ${category}`,
+          llmBusy: false,
+          detail: state.detail ? { ...state.detail, category } : null,
+          messages: state.messages.map((message) =>
+            message.uid === detail.uid && message.folderPath === detail.folderPath
+              ? { ...message, category }
+              : message
+          )
+        }))
+        if (target.kind === 'mail') {
+          get().toast(
+            'success',
+            `Tagged as ${category}. Nothing was moved.`,
+            category === 'promotion' ? 'View promotions' : undefined,
+            category === 'promotion' ? () => void get().setView('promotions') : undefined
+          )
+        } else {
+          get().toast('info', `Suggested category: ${category}. Imported archives are read-only.`)
+        }
       } else {
         set({ llmOutput: result.text ?? '', llmBusy: false })
       }
@@ -1595,6 +1625,35 @@ export const useStore = create<State>((set, get) => ({
       const rows = (await invoke('sort:subscriptions', { accountId })) as SubscriptionRow[]
       set({ subscriptions: rows, view: 'subscriptions' })
     } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async loadPromotions() {
+    const accountId = get().accountId
+    if (!accountId) {
+      set({ promotionMessages: [], promotionTotal: 0, promotionsLoading: false })
+      return
+    }
+    set({ promotionsLoading: true })
+    try {
+      const result = (await invoke('mail:list', {
+        accountId,
+        category: 'promotion',
+        offset: 0,
+        limit: 500,
+        filter: 'all',
+        sort: 'newest'
+      })) as { messages: MessageSummary[]; total: number }
+      if (get().accountId !== accountId) return
+      set({
+        promotionMessages: result.messages,
+        promotionTotal: result.total,
+        promotionsLoading: false,
+        view: 'promotions'
+      })
+    } catch (err) {
+      set({ promotionsLoading: false })
       get().toast('error', errorMessage(err))
     }
   },
@@ -1830,6 +1889,7 @@ export const useStore = create<State>((set, get) => ({
         const eventAccount = payload?.accountId as string | undefined
         if (eventAccount && state.accountId && eventAccount !== state.accountId) break
         void state.reloadMessages()
+        if (get().view === 'promotions') void get().loadPromotions()
         if (state.accountId) {
           void invoke('mail:folders', { accountId: state.accountId }).then((folders) => {
             if (get().accountId === state.accountId) get().setFolders((folders as Folder[]) ?? [])

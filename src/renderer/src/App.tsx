@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar'
 import { MessageList } from './components/MessageList'
 import { ReadingPane } from './components/ReadingPane'
 import { SubscriptionsView } from './components/SubscriptionsView'
+import { PromotionsView } from './components/PromotionsView'
 import { ComposeModal } from './components/ComposeModal'
 import { MovePicker } from './components/MovePicker'
 import { SettingsModal } from './components/SettingsModal'
@@ -161,6 +162,8 @@ export default function App() {
         <Sidebar />
         {view === 'subscriptions' ? (
           <SubscriptionsView />
+        ) : view === 'promotions' ? (
+          <PromotionsView />
         ) : (
           <>
             <MessageList />

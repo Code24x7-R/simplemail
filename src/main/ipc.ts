@@ -430,7 +430,11 @@ export function registerIpc(deps: IpcDeps): void {
         }
         if (params.kind === 'summarize') return { kind: params.kind, text: await deps.llm.summarize(input) }
         if (params.kind === 'suggestReply') return { kind: params.kind, text: await deps.llm.suggestReply(input) }
-        return { kind: params.kind, category: await deps.llm.classify(input) }
+        const category = await deps.llm.classify(input)
+        if (params.accountId && params.folderPath && params.uid) {
+          deps.mail.setCategory(params.accountId, params.folderPath, params.uid, category)
+        }
+        return { kind: params.kind, category }
       }
 
       case 'updates:check':

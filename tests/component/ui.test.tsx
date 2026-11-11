@@ -12,6 +12,7 @@ import { BulkActions } from '@renderer/components/BulkActions'
 import { ImapAccountModal } from '@renderer/components/ImapAccountModal'
 import { RulesSettings } from '@renderer/components/RulesSettings'
 import { QueueModal } from '@renderer/components/QueueModal'
+import { PromotionsView } from '@renderer/components/PromotionsView'
 import { useStore } from '@renderer/store'
 import type { MessageSummary } from '@shared/types'
 
@@ -119,6 +120,81 @@ describe('QueueModal', () => {
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(invoke).toHaveBeenCalledWith('outbox:retry', { accountId: 'a1', id: 7 })
     expect(screen.getByText('The queue is empty.')).toBeInTheDocument()
+  })
+})
+
+describe('promotion tagging', () => {
+  it('tags the open message after AI classification', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'llm:run') return { kind: 'classify', category: 'promotion' }
+      return {}
+    })
+    const summary = message(1)
+    const detail = { ...summary, headers: {}, attachments: [], sanitizerVersion: 3 }
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      detail,
+      messages: [summary],
+      llmOutput: '',
+      llmBusy: false
+    })
+    await useStore.getState().runLlm('classify')
+    expect(useStore.getState().detail?.category).toBe('promotion')
+    expect(useStore.getState().messages[0].category).toBe('promotion')
+    expect(useStore.getState().llmOutput).toContain('promotion')
+  })
+})
+
+describe('PromotionsView', () => {
+  it('groups promotions by sender and archives selected messages across folders', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:move') return { moveId: 1, count: 2, queued: false }
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    const first = {
+      ...message(1),
+      folderPath: 'INBOX',
+      from: [{ name: 'Deals', address: 'deals@shop.test' }],
+      category: 'promotion' as const
+    }
+    const second = { ...first, id: 2, uid: 2, folderPath: 'Archive' }
+    const third = {
+      ...message(3),
+      folderPath: 'INBOX',
+      from: [{ name: 'Offers', address: 'offers@shop.test' }],
+      category: 'promotion' as const
+    }
+    useStore.setState({
+      accountId: 'a1',
+      promotionMessages: [first, second, third],
+      promotionTotal: 3,
+      folders: [
+        { accountId: 'a1', path: 'INBOX', name: 'Inbox', delimiter: '/', specialUse: 'inbox', attributes: [] },
+        { accountId: 'a1', path: 'Archive', name: 'Archive', delimiter: '/', specialUse: 'archive', attributes: [] },
+        { accountId: 'a1', path: 'Trash', name: 'Trash', delimiter: '/', specialUse: 'trash', attributes: [] }
+      ]
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<PromotionsView />)
+    expect(screen.getByText('Deals')).toBeInTheDocument()
+    expect(screen.getByText('Offers')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Archive 3 promotions/))
+    expect(invoke).toHaveBeenCalledWith('mail:move', {
+      accountId: 'a1',
+      from: 'INBOX',
+      to: 'Archive',
+      uids: [1, 3],
+      confirm: true
+    })
+    confirm.mockRestore()
   })
 })
 

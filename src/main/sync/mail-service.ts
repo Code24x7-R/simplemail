@@ -750,7 +750,8 @@ export class MailService {
   }): ReturnType<Repository['listMessages']> {
     return this.deps.repo.listMessages({
       ...options,
-      hidePromotions: this.deps.settings.get().hidePromotions
+      hidePromotions:
+        options.category === 'promotion' ? false : this.deps.settings.get().hidePromotions
     })
   }
 
@@ -764,7 +765,8 @@ export class MailService {
   }): number {
     return this.deps.repo.countMessages({
       ...options,
-      hidePromotions: this.deps.settings.get().hidePromotions
+      hidePromotions:
+        options.category === 'promotion' ? false : this.deps.settings.get().hidePromotions
     })
   }
 
@@ -1400,6 +1402,23 @@ export class MailService {
       folders,
       now: this.deps.clock.now()
     })
+  }
+
+  /** Persists a user-triggered AI classification so the message can be regrouped. */
+  setCategory(accountId: string, folderPath: string, uid: number, category: Category): void {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    if (!this.deps.repo.getFolder(accountId, folderPath)) throw new Error('Message folder not found')
+    this.deps.repo.setClassification(
+      accountId,
+      folderPath,
+      uid,
+      category,
+      1,
+      ['llm'],
+      CLASSIFIER_VERSION
+    )
+    this.deps.emit('mail:updated', { accountId })
   }
 
   async classifyInBackground(accountId: string): Promise<void> {
