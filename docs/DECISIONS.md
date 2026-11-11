@@ -654,3 +654,18 @@ autocomplete, and quick list filters.
 - The offline queue inspector lists pending/failed actions with payload summaries, attempt counts
   and errors; supports retry one, retry all and cancel. Replay remains ordered; a failure marks the
   item as error and leaves it for the user rather than guessing at renamed/missing targets.
+
+## LM Studio native LLM endpoint and diagnostics (CORE-13)
+
+- The adapter detects LM Studio native paths ending in `/api/v1/chat` (or `/api/v1`, to which it
+  appends `/chat`) and uses `model`, `system_prompt`, `input`, `temperature`,
+  `max_output_tokens`, and `stream:false`. It parses the native `output[].content` message array.
+- OpenAI-compatible paths ending in `/v1` or `/chat/completions` keep the previous streaming
+  chat-completions behaviour. A bare loopback URL such as `http://localhost:1234` defaults to the
+  LM Studio native endpoint; use an explicit `/v1` for the OpenAI-compatible mode.
+- The Settings page documents both forms and offers **Test assistant**, which runs a tiny
+  end-to-end JSON probe. Failed probes surface status-specific hints: unreachable server/port,
+  wrong path (404/405), missing/unloaded model (400/422), rejected API key (401/403), busy model
+  (429), server crash (5xx), timeout/model loading, empty output, and non-JSON model output.
+- Native mode does not stream deltas; OpenAI-compatible mode retains SSE streaming. Both paths
+  retain schema validation, truncation and the no-tools safety prompt.

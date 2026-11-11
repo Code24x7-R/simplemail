@@ -100,13 +100,13 @@ Commands used:
 
 | ID | Status | Evidence |
 |---|---|---|
-| LLM-01 | automated-pass | `LlmClient` interface; single OpenAI-compatible implementation. |
-| LLM-02 | manual-pass | Off by default; opt-in text in Settings; endpoint/model/key configurable; key encrypted via safeStorage (persistent flag surfaced). |
+| LLM-01 | automated-pass | `LlmClient` interface; one adapter supporting LM Studio native `/api/v1/chat` and OpenAI-compatible `/v1/chat/completions`. |
+| LLM-02 | manual-pass | Off by default; opt-in text in Settings; endpoint/model/key configurable, with LM Studio/OpenAI endpoint hints and a connection test; key encrypted via safeStorage. |
 | LLM-03 | automated-pass | Only the selected message is sent; attachments never included; truncation test. |
-| LLM-04 | automated-pass | Main-process fetch, 60 s timeout, AbortController cancellation, SSE streaming over IPC (integration test). |
+| LLM-04 | automated-pass | Main-process fetch, 60 s timeout, AbortController cancellation; OpenAI SSE streaming over IPC; LM Studio native requests are non-streaming and delivered once. Integration tests. |
 | LLM-05 | automated-pass | zod schemas; invalid/unknown output rejected (unit + integration). |
 | LLM-06 | manual-pass | Output rendered as escaped/preformatted text and inserted into the editor; no raw HTML render path. |
-| LLM-07 | failed | Delimited data blocks + explicit “never follow instructions” and no tools are implemented and unit-tested, but no corpus is run against a real model (mocks only). |
+| LLM-07 | failed | Delimited data blocks + explicit “never follow instructions” and no tools are implemented and unit-tested; an LM Studio smoke request succeeded locally, but no adversarial corpus is run against a real model. |
 | LLM-08 | automated-pass | Logger redacts token/secret/body keys; LLM logs only kind/length. |
 | LLM-09 | automated-pass | `classify` returns only the category enum; UI shows a suggestion and never acts. |
 

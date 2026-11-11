@@ -205,6 +205,7 @@ export const ipcRequest = {
   'pst:remove': z.object({ archiveId: id, confirm: z.boolean() }),
   'archives:list': z.object({}),
   'archives:folders': z.object({ archiveId: id }),
+  'llm:test': z.object({}),
   'llm:run': z.object({
     kind: z.enum(['summarize', 'suggestReply', 'classify', 'draft']),
     accountId: id.optional(),

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { AppSettings } from '@shared/types'
 import { useStore } from '../store'
 import { RulesSettings } from './RulesSettings'
+import { invoke, errorMessage } from '../lib/api'
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -18,6 +19,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 export function SettingsModal() {
   const settings = useStore((s) => s.settings)
   const llmKeySet = useStore((s) => s.llmKeySet)
+  const toast = useStore((s) => s.toast)
   const oauthSecretsSet = useStore((s) => s.oauthSecretsSet)
   const vaultAvailable = useStore((s) => s.info?.vaultAvailable ?? false)
   const save = useStore((s) => s.setSettings)
@@ -34,6 +36,8 @@ export function SettingsModal() {
   const [clearKey, setClearKey] = useState(false)
   const [googleSecret, setGoogleSecret] = useState('')
   const [microsoftSecret, setMicrosoftSecret] = useState('')
+  const [llmTesting, setLlmTesting] = useState(false)
+  const [llmTestResult, setLlmTestResult] = useState<string | null>(null)
 
   function patch<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
     setDraft((d) => ({ ...d, [key]: value }))
@@ -190,7 +194,10 @@ export function SettingsModal() {
             <input type="checkbox" checked={draft.llmEnabled} onChange={(e) => patch('llmEnabled', e.target.checked)} />
             Enable the assistant
           </label>
-          <Field label="Endpoint (OpenAI-compatible)" hint="For example https://api.openai.com/v1 or http://127.0.0.1:11434/v1">
+          <Field
+            label="Endpoint (LM Studio or OpenAI-compatible)"
+            hint="LM Studio native: http://localhost:1234/api/v1/chat · OpenAI base: http://localhost:1234/v1 · Ollama: http://127.0.0.1:11434/v1"
+          >
             <input
               className="w-full rounded border border-slate-300 px-2 py-1 text-[12.5px] dark:border-slate-700 dark:bg-slate-950"
               value={draft.llmEndpoint}
@@ -238,6 +245,31 @@ export function SettingsModal() {
               />
               Remove stored key
             </label>
+          </div>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <button
+              className="rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              disabled={llmTesting || !draft.llmEnabled}
+              onClick={async () => {
+                setLlmTesting(true)
+                setLlmTestResult(null)
+                try {
+                  const result = (await invoke('llm:test', {})) as { text?: string }
+                  setLlmTestResult(`Connected — ${result.text || 'ok'}`)
+                  toast('success', 'Assistant connection works')
+                } catch (err) {
+                  setLlmTestResult(errorMessage(err))
+                  toast('error', errorMessage(err))
+                } finally {
+                  setLlmTesting(false)
+                }
+              }}
+            >
+              {llmTesting ? 'Testing…' : 'Test assistant'}
+            </button>
+            {llmTestResult && (
+              <span className="text-[10.5px] text-slate-500 dark:text-slate-400">{llmTestResult}</span>
+            )}
           </div>
 
           <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Updates</h3>

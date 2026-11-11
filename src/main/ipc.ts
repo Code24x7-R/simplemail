@@ -404,6 +404,9 @@ export function registerIpc(deps: IpcDeps): void {
       case 'archives:folders':
         return deps.pst.archiveFolders((data as IpcRequestMap['archives:folders']).archiveId)
 
+      case 'llm:test':
+        return { text: await deps.llm.testConnection() }
+
       case 'llm:run': {
         const params = data as IpcRequestMap['llm:run']
         deps.llm.cancel()

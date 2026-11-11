@@ -38,7 +38,7 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Smart move picker with local suggestions and reasons, undoable moves.
 - Local classification (receipts, lists, promotions, alerts), subscriptions view, unsubscribe.
 - Read-only Outlook PST attach and import (own `archive.db`, resumable, cancellable, deduplicated).
-- Optional OpenAI-compatible assistant (summarize, suggest reply, classify, draft), off by default.
+- Optional assistant (summarize, suggest reply, classify, draft) supporting LM Studio’s native API and OpenAI-compatible endpoints, off by default.
 
 ## Quick start (development)
 
