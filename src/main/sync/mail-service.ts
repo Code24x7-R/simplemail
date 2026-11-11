@@ -70,6 +70,8 @@ export interface MailServiceDeps {
   openExternal: (url: string) => Promise<void>
   inlineCache: InlineImageCache
   demoToken?: string
+  /** Injectable backoff for reconnect tests; production uses the defaults. */
+  reconnectDelaysMs?: number[]
 }
 
 interface Runtime {
@@ -81,6 +83,8 @@ interface Runtime {
   syncing: boolean
   idle?: { stop(): Promise<void> }
   idleTimer?: NodeJS.Timeout
+  reconnectTimer?: NodeJS.Timeout
+  reconnectAttempts: number
   classifierRunning: boolean
   lastError?: { message: string; at: number }
 }
@@ -96,6 +100,8 @@ export interface ImapAccountInput {
 
 const PASSWORD_TOKEN_TTL = 10 * 365 * 86_400_000
 const FULL_SYNC_COOLDOWN_MS = 60_000
+const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000
+const RECONNECT_DELAYS_MS = [5_000, 15_000, 60_000, 300_000]
 
 function passwordToken(password: string, now: number): TokenSet {
   return { accessToken: password, expiresAt: now + PASSWORD_TOKEN_TTL }
@@ -145,8 +151,107 @@ function flagsFromJson(json: string): MessageFlags {
 export class MailService {
   private readonly runtimes = new Map<string, Runtime>()
   private readonly lastFullSync = new Map<string, number>()
+  private pollTimer?: NodeJS.Timeout
+  private polling = false
+  private shuttingDown = false
 
   constructor(private readonly deps: MailServiceDeps) {}
+
+  /** Starts a low-frequency INBOX fallback for servers without reliable IDLE. */
+  startPolling(intervalMs = DEFAULT_POLL_INTERVAL_MS): void {
+    if (this.pollTimer) clearInterval(this.pollTimer)
+    this.pollTimer = setInterval(() => {
+      void this.pollNow()
+    }, intervalMs)
+  }
+
+  /** Poll every configured account's INBOX once. Also useful for diagnostics. */
+  async pollNow(): Promise<{ accounts: number; failures: number }> {
+    if (this.shuttingDown || this.polling) return { accounts: 0, failures: 0 }
+    this.polling = true
+    let accounts = 0
+    let failures = 0
+    try {
+      for (const account of this.deps.repo.listAccounts()) {
+        if (account.provider === 'demo') continue
+        const runtime = this.runtimes.get(account.id)
+        if (runtime?.needsReauth) continue
+        accounts += 1
+        try {
+          await this.syncAccount(account.id, ['INBOX'])
+        } catch (err) {
+          failures += 1
+          this.deps.logger.warn('periodic inbox poll failed', {
+            accountId: account.id,
+            reason: err instanceof Error ? err.message : 'unknown'
+          })
+        }
+      }
+    } finally {
+      this.polling = false
+    }
+    return { accounts, failures }
+  }
+
+  private clearReconnect(runtime: Runtime): void {
+    if (runtime.reconnectTimer) {
+      clearTimeout(runtime.reconnectTimer)
+      runtime.reconnectTimer = undefined
+    }
+    runtime.reconnectAttempts = 0
+  }
+
+  private handleConnectionLost(runtime: Runtime): void {
+    if (
+      this.shuttingDown ||
+      runtime.needsReauth ||
+      this.runtimes.get(runtime.account.id) !== runtime
+    ) {
+      return
+    }
+    runtime.connected = false
+    void this.stopIdle(runtime)
+    this.scheduleReconnect(runtime)
+  }
+
+  private scheduleReconnect(runtime: Runtime): void {
+    if (
+      this.shuttingDown ||
+      runtime.needsReauth ||
+      runtime.reconnectTimer ||
+      this.runtimes.get(runtime.account.id) !== runtime
+    ) {
+      return
+    }
+    const delays = this.deps.reconnectDelaysMs ?? RECONNECT_DELAYS_MS
+    const delay = delays[Math.min(runtime.reconnectAttempts, delays.length - 1)]
+    runtime.reconnectAttempts += 1
+    this.deps.logger.info('IMAP reconnect scheduled', {
+      accountId: runtime.account.id,
+      delay,
+      attempt: runtime.reconnectAttempts
+    })
+    runtime.reconnectTimer = setTimeout(() => {
+      runtime.reconnectTimer = undefined
+      void (async () => {
+        if (this.shuttingDown || this.runtimes.get(runtime.account.id) !== runtime) return
+        const connected = await this.ensureConnected(runtime)
+        if (!connected) {
+          if (!runtime.needsReauth) this.scheduleReconnect(runtime)
+          return
+        }
+        try {
+          await this.syncAccount(runtime.account.id, ['INBOX'])
+        } catch (err) {
+          this.deps.logger.warn('post-reconnect sync failed', {
+            accountId: runtime.account.id,
+            reason: err instanceof Error ? err.message : 'unknown'
+          })
+          this.scheduleReconnect(runtime)
+        }
+      })()
+    }, delay)
+  }
 
   // ------------------------------------------------------------------ runtime
 
@@ -173,15 +278,18 @@ export class MailService {
       logger: this.deps.logger
     })
     await manager.init()
+    const provider = this.deps.createProvider(account)
     const runtime: Runtime = {
       account,
       manager,
-      provider: this.deps.createProvider(account),
+      provider,
       connected: false,
       needsReauth: false,
       syncing: false,
+      reconnectAttempts: 0,
       classifierRunning: false
     }
+    provider.onConnectionLost?.(() => this.handleConnectionLost(runtime))
     this.runtimes.set(account.id, runtime)
     return runtime
   }
@@ -319,6 +427,7 @@ export class MailService {
       this.lastFullSync.delete(account.id)
       const passwordRuntime = this.runtimes.get(account.id)
       if (passwordRuntime) {
+        this.clearReconnect(passwordRuntime)
         await this.stopIdle(passwordRuntime)
         await passwordRuntime.provider.close().catch(() => {})
         this.runtimes.delete(account.id)
@@ -332,6 +441,7 @@ export class MailService {
     this.lastFullSync.delete(account.id)
     const runtime = this.runtimes.get(account.id)
     if (runtime) {
+      this.clearReconnect(runtime)
       await runtime.provider.close()
       runtime.connected = false
       runtime.needsReauth = false
@@ -346,6 +456,7 @@ export class MailService {
   async removeAccount(accountId: string): Promise<void> {
     const runtime = this.runtimes.get(accountId)
     if (runtime) {
+      this.clearReconnect(runtime)
       await this.stopIdle(runtime)
       await runtime.provider.close().catch(() => {})
       this.runtimes.delete(accountId)
@@ -436,6 +547,7 @@ export class MailService {
         runtime.connected = true
         runtime.needsReauth = false
         runtime.lastError = undefined
+        this.clearReconnect(runtime)
         return true
       } catch (err) {
         runtime.connected = false
@@ -454,6 +566,7 @@ export class MailService {
               runtime.connected = true
               runtime.needsReauth = false
               runtime.lastError = undefined
+              this.clearReconnect(runtime)
               return true
             } catch (retryErr) {
               // The terminal message below includes the provider reason; avoid a
@@ -1675,7 +1788,13 @@ export class MailService {
   // --------------------------------------------------------------- shutdown
 
   async shutdown(): Promise<void> {
+    this.shuttingDown = true
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = undefined
+    }
     for (const runtime of this.runtimes.values()) {
+      this.clearReconnect(runtime)
       await this.stopIdle(runtime)
       await runtime.provider.close().catch(() => {})
     }

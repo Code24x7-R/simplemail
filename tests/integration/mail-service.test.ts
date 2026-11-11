@@ -84,7 +84,8 @@ beforeAll(async () => {
     http: new GuardedHttpClient(),
     openExternal: async () => {},
     inlineCache,
-    demoToken: TOKEN
+    demoToken: TOKEN,
+    reconnectDelaysMs: [20]
   })
   account = await mail.ensureDemoAccount(EMAIL, TOKEN)
   const result = await mail.syncAccount(account.id)
@@ -208,6 +209,14 @@ describe('password IMAP accounts', () => {
     const account = repo.listAccounts().find((row) => row.provider === 'imap')!
     await expect(mail.reauth(account.id, 'wrong-password')).rejects.toThrow(/IMAP check failed/i)
     await expect(mail.reauth(account.id, TOKEN)).resolves.toMatchObject({ id: account.id })
+  })
+})
+
+describe('background polling', () => {
+  it('polls configured account inboxes on demand', async () => {
+    const result = await mail.pollNow()
+    expect(result.accounts).toBeGreaterThanOrEqual(1)
+    expect(result.failures).toBe(0)
   })
 })
 
@@ -504,5 +513,15 @@ describe('offline queue inspection', () => {
 
     const cancelled = mail.cancelOutboxItem(account.id, conflictId)
     expect(cancelled.find((item) => item.id === conflictId)).toBeUndefined()
+  })
+})
+
+describe('IDLE connection recovery', () => {
+  it('reconnects after an unexpected socket close and syncs INBOX', async () => {
+    const before = imap.connections
+    imap.disconnectClients()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(imap.connections).toBeGreaterThan(before)
+    await mail.syncAccount(account.id, ['INBOX'])
   })
 })

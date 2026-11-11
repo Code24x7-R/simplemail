@@ -681,3 +681,16 @@ autocomplete, and quick list filters.
 - Bulk actions operate on selected sender groups and group their UIDs by source folder before
   calling the existing move/action APIs. Move/archive/delete are confirmed with a count; messages
   already in the destination are skipped. No promotion is moved automatically.
+
+## Periodic polling and IDLE recovery (CORE-15)
+
+- `MailService.startPolling()` runs every 5 minutes, syncing only `INBOX` for every configured
+  account (demo excluded). It is a fallback for servers without IDLE, for silent IDLE failures and
+  for accounts that have not been selected in the current session. The selected account still gets
+  event-driven IDLE updates.
+- `ImapProvider` reports unexpected socket closes. MailService marks the runtime disconnected,
+  stops IDLE, and reconnects with bounded backoff (5 s, 15 s, 60 s, 300 s). Successful reconnect
+  immediately syncs INBOX and restarts IDLE. Intentional logout/re-auth/removal does not schedule a
+  reconnect.
+- Poll/reconnect work is per-account and skips accounts that need re-authentication; ordinary
+  full-sync cooldown does not suppress the INBOX poll.

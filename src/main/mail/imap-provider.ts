@@ -56,6 +56,8 @@ function dateValue(value: Date | string | undefined): number {
 export class ImapProvider implements MailProvider {
   private client: ImapFlow | null = null
   private selected: string | null = null
+  private closing = false
+  private connectionLost?: () => void
   private caps: Capabilities = {
     move: false,
     uidplus: false,
@@ -74,7 +76,12 @@ export class ImapProvider implements MailProvider {
     return { ...this.caps }
   }
 
+  onConnectionLost(handler: () => void): void {
+    this.connectionLost = handler
+  }
+
   async connect(auth: MailAuth): Promise<Capabilities> {
+    this.closing = false
     const client = new ImapFlow({
       host: this.endpoint.host,
       port: this.endpoint.port,
@@ -91,6 +98,9 @@ export class ImapProvider implements MailProvider {
       socketTimeout: 120_000
     })
     client.on('error', (err) => this.logger?.warn('IMAP connection error', { reason: String(err) }))
+    client.on('close', () => {
+      if (!this.closing && this.client === client) this.connectionLost?.()
+    })
     try {
       await client.connect()
     } catch (err) {
@@ -340,6 +350,7 @@ export class ImapProvider implements MailProvider {
   }
 
   async close(): Promise<void> {
+    this.closing = true
     const client = this.client
     this.client = null
     this.selected = null

@@ -109,6 +109,7 @@ async function bootstrap(): Promise<void> {
     inlineCache,
     demoToken: demo?.token
   })
+  mail.startPolling()
 
   const pst = new PstService({
     repo,

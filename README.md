@@ -12,7 +12,8 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 ## What works
 
 - Google / Microsoft OAuth2 (PKCE, loopback redirect) with encrypted token storage (`safeStorage`/DPAPI).
-- IMAP sync (UIDVALIDITY, UIDNEXT, CONDSTORE-aware planning), folder special-use mapping, IDLE refresh.
+- IMAP sync (UIDVALIDITY, UIDNEXT, CONDSTORE-aware planning), folder special-use mapping, IDLE refresh,
+  a 5-minute INBOX fallback poll for all accounts, and bounded IDLE reconnect/backoff.
 - Reading pane with a sandboxed, CSP-locked iframe, blocked remote images, suspicious-sender checks.
 - Local FTS5 search with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:subscription`,
   `is:promo`, `before:`, `after:`, `in:archive`, `list:`; scope selector for this account,

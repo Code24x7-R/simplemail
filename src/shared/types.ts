@@ -238,6 +238,8 @@ export interface TokenStore {
 
 export interface MailProvider {
   connect(auth: MailAuth): Promise<Capabilities>
+  /** Registers an unexpected connection-loss callback (IMAP IDLE/socket). */
+  onConnectionLost?(handler: () => void): void
   listFolders(): Promise<RemoteFolder[]>
   createFolder(path: string): Promise<void>
   renameFolder(path: string, newPath: string): Promise<void>

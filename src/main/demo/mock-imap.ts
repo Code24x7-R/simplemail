@@ -154,6 +154,7 @@ interface ConnectionState {
 export class MockImapServer {
   private server: Server | null = null
   private sockets = new Set<Socket>()
+  connections = 0
   readonly mailboxes = new Map<string, MockMailbox>()
   lastAuthPayload: string | null = null
   commandLog: string[] = []
@@ -216,6 +217,11 @@ export class MockImapServer {
     return { port: address.port }
   }
 
+  disconnectClients(): void {
+    for (const socket of this.sockets) socket.destroy()
+    this.sockets.clear()
+  }
+
   async stop(): Promise<void> {
     for (const socket of this.sockets) socket.destroy()
     this.sockets.clear()
@@ -227,6 +233,7 @@ export class MockImapServer {
   }
 
   private handleConnection(socket: Socket): void {
+    this.connections += 1
     this.sockets.add(socket)
     let buffer = Buffer.alloc(0)
     const state: ConnectionState = {

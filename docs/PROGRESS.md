@@ -19,7 +19,7 @@ Updated: 2026-11-08. This file is the resumable checklist for the build.
 | M0 | Env audit, scaffold, strict TS, ESLint boundary rules, native rebuild, fixtures, test harness | **done** | `npm run verify`; `better-sqlite3` loads in dev and packaged app |
 | M1 | `shared/` core: token state machine, PKCE URL builder, sanitization + XSS corpus, query grammar, IMAP builders/sync planner, PST mapping/planner, smart sorting, zod schemas | **done** | 115 unit/component tests; coverage 87% lines; lint boundary passes |
 | M2 | Mock OAuth/IMAP/SMTP, auth flows, vault | **done** | OAuth integration (4), SASL payload assertion, vault round-trip + no-plaintext test |
-| M3 | IMAP sync/cache, UIDVALIDITY, IDLE, actions, move + undo + fallback | **done (partial)** | MailService integration 13 tests; IDLE reconnect/backoff not implemented |
+| M3 | IMAP sync/cache, UIDVALIDITY, IDLE, actions, move + undo + fallback | **done** | MailService integration includes socket-drop reconnect and fallback polling |
 | M4 | UI shell, virtualized list, sandboxed viewer, image policy, search | **done** | Component + E2E; viewer has no Node/bridge/scripts; CSP asserted |
 | M5 | Compose, drafts, attachments, SMTP send | **done (partial)** | Send tested E2E + integration; local draft autosave; rich text/server draft sync not built |
 | M6 | PST attach/import, archive.db, utility process | **done (partial)** | 9 PST integration tests with fake reader; real-file parsing unverified; detach/index/upload missing |
@@ -48,8 +48,9 @@ npm run package      # NSIS installer in release/
 5. **Visual design** was verified in the running app but not with a formal design review.
 6. Message cache and imported archives are unencrypted at rest (documented decision).
 7. Real-PST import measured at ~20 messages/sec (5,772 messages in 4 m 48 s).
-7. IDLE uses imapflow’s automatic IDLE; there is no explicit reconnect/backoff loop.
-8. Bulk move and PST import cancellation are implemented for PST; bulk-move cancel is not.
+8. IDLE reconnect/backoff and a 5-minute INBOX fallback poll are implemented; real-provider socket
+   drops and long-running reconnect behavior remain `unverified-environment`.
+9. Bulk move and PST import cancellation are implemented for PST; bulk-move cancel is not.
 9. Generic IMAP/SMTP password accounts are verified against the local mock servers; real
    third-party provider hosts, app-password policies and STARTTLS quirks remain
    `unverified-environment`. Real provider certificates are always verified.
