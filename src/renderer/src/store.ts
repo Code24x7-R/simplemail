@@ -331,7 +331,7 @@ interface State {
   emptyTrash(): Promise<void>
   pickPst(): Promise<void>
   scanPst(path: string): Promise<void>
-  startImport(mode: 'import' | 'attach'): Promise<void>
+  startImport(mode: 'import' | 'attach', folders?: string[]): Promise<void>
   cancelImport(): Promise<void>
   locateArchive(archive: ArchiveInfo): Promise<void>
   requestRemoveArchive(archive: ArchiveInfo, closeImport?: boolean): void
@@ -1944,7 +1944,7 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async startImport(mode) {
+  async startImport(mode, folders) {
     const path = get().importState.path
     if (!path) return
     set({ importState: { ...get().importState, starting: true, error: null, progress: null } })
@@ -1965,7 +1965,10 @@ export const useStore = create<State>((set, get) => ({
         set({ importState: { ...emptyImport }, expandedArchiveId: result.archive.id })
         await get().refreshAll()
       } else {
-        const result = (await invoke('pst:import', { path })) as { archiveId: string; resume: boolean }
+        const result = (await invoke('pst:import', {
+          path,
+          ...(folders?.length ? { folders } : {})
+        })) as { archiveId: string; resume: boolean }
         set({ importState: { ...get().importState, starting: false, archiveId: result.archiveId } })
         if (result.resume) get().toast('info', 'Resuming the previous import')
       }

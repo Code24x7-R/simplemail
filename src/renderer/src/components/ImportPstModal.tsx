@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 
 export function ImportPstModal() {
@@ -9,6 +10,12 @@ export function ImportPstModal() {
   const locateArchive = useStore((s) => s.locateArchive)
   const close = useStore((s) => s.dismissToast)
   void close
+  const scanFolders = (state.scan?.folders ?? []).filter((folder) => folder.mailCount > 0)
+  const [selectedFolders, setSelectedFolders] = useState<string[]>([])
+
+  useEffect(() => {
+    setSelectedFolders((state.scan?.folders ?? []).filter((folder) => folder.mailCount > 0).map((folder) => folder.path))
+  }, [state.scan])
 
   if (!state.path && !state.archiveId) return null
 
@@ -113,17 +120,54 @@ export function ImportPstModal() {
                   </ul>
                 </div>
               )}
+              <div className="mb-2 flex items-center justify-between text-[10.5px] text-slate-500">
+                <span>
+                  Choose folders to import ({selectedFolders.length}/{scanFolders.length} selected)
+                </span>
+                <span className="flex gap-2">
+                  <button
+                    className="underline hover:no-underline"
+                    onClick={() => setSelectedFolders(scanFolders.map((folder) => folder.path))}
+                  >
+                    Select all
+                  </button>
+                  <button className="underline hover:no-underline" onClick={() => setSelectedFolders([])}>
+                    Select none
+                  </button>
+                </span>
+              </div>
               <div className="mb-3 max-h-40 overflow-y-auto rounded border border-slate-200 dark:border-slate-700">
                 {state.scan.folders.map((folder) => (
-                  <div key={folder.path} className="flex justify-between border-b border-slate-100 px-2 py-1 text-[11.5px] last:border-0 dark:border-slate-800">
-                    <span className="truncate">{folder.path}</span>
+                  <label
+                    key={folder.path}
+                    className="flex items-center justify-between gap-2 border-b border-slate-100 px-2 py-1 text-[11.5px] last:border-0 dark:border-slate-800"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        disabled={folder.mailCount === 0}
+                        checked={selectedFolders.includes(folder.path)}
+                        onChange={(event) =>
+                          setSelectedFolders((current) =>
+                            event.target.checked
+                              ? [...current, folder.path]
+                              : current.filter((path) => path !== folder.path)
+                          )
+                        }
+                      />
+                      <span className="truncate">{folder.path}</span>
+                    </span>
                     <span className="text-slate-500">{folder.mailCount}</span>
-                  </div>
+                  </label>
                 ))}
               </div>
               <div className="flex gap-2">
-                <button className="rounded bg-blue-700 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-blue-800" onClick={() => void startImport('import')}>
-                  Import into SimpleMail
+                <button
+                  className="rounded bg-blue-700 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                  disabled={!selectedFolders.length}
+                  onClick={() => void startImport('import', selectedFolders)}
+                >
+                  Import selected folders
                 </button>
                 <button className="rounded border px-3 py-1.5 text-[12px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void startImport('attach')}>
                   Attach read-only

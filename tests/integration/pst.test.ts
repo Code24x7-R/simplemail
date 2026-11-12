@@ -189,6 +189,18 @@ describe('PST import', () => {
     expect((await service.archiveMessages(archiveId, folders[0].path, 0, 10)).length).toBeGreaterThan(0)
   })
 
+  it('imports only the folder subset chosen in the import dialog', async () => {
+    current = harness({ total: 60 })
+    const { service, events } = current
+    const scan = await service.scan(pstFile(current.dir, 'subset.pst'))
+    const chosen = scan.folders.find((folder) => folder.mailCount > 0)!.path
+    const { archiveId } = await service.import(pstFile(current.dir, 'subset.pst'), [chosen])
+    await waitFor(() => events.some((e) => e.channel === 'pst:done' && e.payload.archiveId === archiveId))
+    const folders = await service.archiveFolders(archiveId)
+    expect(folders.map((folder) => folder.path)).toEqual([chosen])
+    expect((await service.archiveMessages(archiveId, chosen, 0, 500)).length).toBeGreaterThan(0)
+  })
+
   it('supports multiple imported archives and resolves messages per archive', async () => {
     current = harness({ total: 24 })
     const { service, events } = current
