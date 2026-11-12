@@ -6,6 +6,7 @@ export function ImportPstModal() {
   const cancelImport = useStore((s) => s.cancelImport)
   const archives = useStore((s) => s.archives)
   const requestRemoveArchive = useStore((s) => s.requestRemoveArchive)
+  const locateArchive = useStore((s) => s.locateArchive)
   const close = useStore((s) => s.dismissToast)
   void close
 
@@ -178,12 +179,22 @@ export function ImportPstModal() {
                     {archive.name} · {archive.mode} · {archive.mailMessages} mail
                     {archive.complete ? '' : ' · incomplete'}
                   </span>
-                  <button
-                    className="rounded border border-red-300 px-2 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
-                    onClick={() => requestRemoveArchive(archive)}
-                  >
-                    {archive.mode === 'attach' ? 'Detach' : 'Remove'}
-                  </button>
+                  <span className="flex gap-1">
+                    {archive.mode === 'attach' && !archive.available && (
+                      <button
+                        className="rounded border border-amber-300 px-2 py-0.5 text-[10.5px] text-amber-900 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-100 dark:hover:bg-amber-950"
+                        onClick={() => void locateArchive(archive)}
+                      >
+                        Locate…
+                      </button>
+                    )}
+                    <button
+                      className="rounded border border-red-300 px-2 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
+                      onClick={() => requestRemoveArchive(archive)}
+                    >
+                      {archive.mode === 'attach' ? 'Detach' : 'Remove'}
+                    </button>
+                  </span>
                 </div>
               ))}
             </div>

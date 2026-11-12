@@ -32,6 +32,7 @@ Commands used:
 | UX-04 | manual-pass | Empty/loading/offline-queue/auth-expired/error states present in UI + toasts. |
 | UX-05 | manual-pass | Compact light/dark design verified in the running app. |
 | UX-06 | manual-pass | Bounds persisted in `window-state.json`, min size enforced; multi-monitor clamping not exercised. |
+| UX-07 | automated-pass | Reading pane **Headers** toggle renders the stored internet headers sorted by name, with **Copy all**; component test asserts show/hide and values. Real-provider header sets remain `unverified-environment` (UV-HDR-01). |
 
 ## Accounts and authentication
 
@@ -68,6 +69,8 @@ Commands used:
 | MAIL-14 | automated-pass | Reading-pane sender line and list sender names carry a `title` with the full address, so truncated long addresses remain discoverable on hover. Component test. |
 | MAIL-15 | automated-pass | Generic IMAP/SMTP accounts: per-account hosts/ports/TLS mode, implicit TLS or mandatory STARTTLS, IMAP folder check and SMTP AUTH verification before save, password SMTP sending, and Sent-folder append. Unit endpoint tests + mock-server integration add/re-auth test. Real third-party providers remain `unverified-environment`. |
 | MAIL-16 | automated-pass | Account isolation and cache coalescing: compose drafts are keyed by account and switching accounts saves/closes the owner’s draft; send/server-draft use the compose owner, not the selected account. Folder trees are cached per account and only replaced when their signature changes; cross-account sync events and stale message-list responses are ignored. Main-process full syncs coalesce for 60 s and manual Sync forces; non-selectable containers (Gmail's [Gmail]) are skipped. A bounded 24-window renderer cache paints folders/accounts before the SQLite refresh; search is uncached. Unit/component + integration tests. |
+| MAIL-18 | automated-pass | Local tags independent of folders/labels: `message_tags` keyed by account + Message-ID (fallback `folder:uid`), zod-validated `tags:list/add/remove` IPC, sidebar tag index with counts, tag chips and add/remove in the reading pane, `tag:` search token, and AI Classify also records the category as a removable tag. Repository + service integration tests cover add/count/filter/remove and category tagging; real-provider label independence is `unverified-environment` (UV-TAG-01/02). |
+| MAIL-19 | automated-pass | Read receipts: Compose can add `Disposition-Notification-To`; incoming `Disposition-Notification-To` / `Return-Receipt-To` requests are detected; an explicit confirmation sends one RFC 8098 `multipart/report` back to the message From address and records it so it cannot be re-sent. Settings offer Ask / Never / Always. Unit + integration tests assert header parsing, MDN structure, one-send semantics and the request header on send. Real provider MDN handling is `unverified-environment` (UV-RCPT-01/02). |
 | MAIL-17 | automated-pass | Promotion tagging: AI Classify persists the category in SQLite (LLM signals, classifier version), updates the open message and list badge, and offers a Promotions shortcut. The Promotions smart view groups all cached promotion mail across folders by sender and performs cross-folder bulk move/archive/delete/read with confirmation. Component + integration tests. |
 
 ## Safe HTML rendering
@@ -168,7 +171,7 @@ search/100k         : 1.2 ms (100 hits)
 | PST-01 | automated-pass | File picker/filter, absolute `.pst` check, `!BDN` magic check, `.ost` rejection with explanation; tests for extension, magic and OST. |
 | PST-02 | automated-pass | Scan reports format (ANSI/Unicode), folders, counts, skipped classes, size, estimate, mail-folder warnings and skipped Outlook-internal search folders. Verified read-only against a real Unicode PST (5,791 items) and with synthetic folder nodes. |
 | PST-03 | automated-pass | Import is the default; attach opens read-only and stays in place. |
-| PST-04 | failed | Attach browsing works; Locate/Detach, “archive unavailable” recovery UI and “Index for search” are not implemented. |
+| PST-04 | failed | Attach browsing and Detach work. Linked archives now show “file missing” when the source disappears and offer **Locate…** (`archives:locate`), which re-reads the moved file; availability is derived from disk after restart. Automated test covers move + relocate. “Archive unavailable” recovery is therefore implemented, but “Index for search” is still absent (GAP-9). |
 | PST-05 | failed | Parsing runs in an Electron `utilityProcess` with zod-validated replies and crash rejection; no memory/time limits or heartbeat. |
 | PST-06 | automated-pass | Transport-header preference, SMTP/EX address resolution, date normalization, HTML/text/RTF selection, synthesized Message-ID, dedupe key, class filtering, code-page best effort. |
 | PST-07 | failed | Attachment metadata/blobs work; PST inline images carry `contentId` and are separated from documents (migration reclassifies old archives); embedded-message opening is not implemented. |
@@ -192,7 +195,7 @@ search/100k         : 1.2 ms (100 hits)
 | SORT-07 | failed | High-severity messages hide unsubscribe and show warnings; extra image confirmation specifically for Junk is not implemented. |
 | SORT-08 | failed | `assessSender` + banner tested (auth results, display-name/reply-to spoof, lookalikes, link mismatch, provider spam); “Not suspicious” dismissal memory is not implemented. |
 | SORT-09 | automated-pass | Labelled classifier fixtures, conservative fallback, transactional-never-promotion safety test, versioned reclassification. |
-| SORT-10 | automated-pass | Category badges, Subscriptions and Promotions smart views, search tokens, hide-promotions setting (default off) with no moves; promotions are grouped by sender and can be bulk-managed across folders. |
+| SORT-10 | automated-pass | Category badges, Subscriptions and Promotions smart views, search tokens, hide-promotions setting (default off) with no moves; promotions are grouped by sender and can be bulk-managed across folders. The Promotions view now adds unread-only filtering, sender/subject filtering, select-unread, per-sender drill-down with message opening, and live totals. Subscriptions adds text filter, sort by volume/recency/unread/rate and unsubscribe-request history badges. Component tests cover the new controls. |
 | SORT-11 | failed | Subscription aggregation + unsubscribe exist; per-row move/archive/trash of existing mail and bulk rows are not implemented. |
 | SORT-12 | manual-pass | One-click (guarded POST), mailto (sends exactly once after confirmation, tested), browser flow; hidden for Junk/high severity. One-click success path is not exercised end-to-end (needs HTTPS). |
 | SORT-13 | automated-pass | Network guard: HTTPS only, credentials/private/loopback/link-local/metadata blocked, redirect re-checks, size/time limits, injectable DNS; tests. |
@@ -219,6 +222,8 @@ search/100k         : 1.2 ms (100 hits)
 | Security E2E: no unblocked viewer requests | Pass for sandbox/CSP/Node checks; per-frame request log limitation noted |
 
 ## Manual checklist for the user (unverified environment)
+
+The maintained, ID-by-ID register is [`docs/UNVERIFIED.md`](UNVERIFIED.md). The short list below is the minimum release gate.
 
 1. Register Google/Microsoft desktop clients (`docs/provider-setup.md`) and sign in with a real account.
 2. Confirm IMAP folder mapping and send one real message; check Sent contains exactly one copy.

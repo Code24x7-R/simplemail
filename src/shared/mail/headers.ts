@@ -94,6 +94,34 @@ export function parseListUnsubscribe(headers: HeaderMap): UnsubscribeInfo {
   }
 }
 
+export interface ReadReceiptRequest {
+  requested: boolean
+  /** Address the sender asked the receipt to go to (may be absent). */
+  to?: string
+  /** True when only the non-standard Return-Receipt-To header was present. */
+  nonStandard?: boolean
+}
+
+const EMAIL_TOKEN = /[^\s,;<>"]+@[^\s,;<>"]+/g
+
+/**
+ * Detects a request for a read receipt (RFC 8098 / RFC 3798). Missing or
+ * malformed addresses never turn into a request; the UI can still send the
+ * receipt to the message's From address.
+ */
+export function parseReadReceiptRequest(headers: HeaderMap | undefined): ReadReceiptRequest {
+  const disposition = headerValue(headers, 'disposition-notification-to')
+  const returnReceipt = headerValue(headers, 'return-receipt-to')
+  const raw = disposition ?? returnReceipt
+  if (!raw) return { requested: false }
+  const email = raw.match(EMAIL_TOKEN)?.[0]?.replace(/[.,;:]+$/, '')
+  return {
+    requested: true,
+    ...(email ? { to: email } : {}),
+    ...(disposition ? {} : { nonStandard: true })
+  }
+}
+
 /** Extracts the domain list from List-Id, e.g. "<list.example.com>". */
 export function listIdValue(headers: HeaderMap): string | undefined {
   const raw = headerValue(headers, 'list-id')

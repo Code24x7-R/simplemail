@@ -18,6 +18,8 @@ export interface SearchQuery {
   isSubscription: boolean
   isPromo: boolean
   list?: string
+  /** All tags must match (AND). Tags are local only. */
+  tags: string[]
   raw: string
   errors: string[]
 }
@@ -31,7 +33,9 @@ const FIELD_ALIASES: Record<string, string> = {
   before: 'before',
   after: 'after',
   in: 'in',
-  list: 'list'
+  list: 'list',
+  tag: 'tag',
+  tags: 'tag'
 }
 
 export function parseDateToken(value: string, now = Date.now()): number | null {
@@ -95,12 +99,13 @@ export function tokenize(input: string): Array<{ kind: 'term' | 'field'; field?:
         continue
       }
       if (value.startsWith('"')) {
-        const end = input.indexOf('"', i - value.length)
+        const start = i - value.length
+        const end = input.indexOf('"', start + 1)
         if (end === -1) {
           tokens.push({ kind: 'term', value: token })
           continue
         }
-        value = input.slice(i - value.length + 1, end)
+        value = input.slice(start + 1, end)
         i = end + 1
       }
       if (!value) {
@@ -122,6 +127,7 @@ export function parseSearchQuery(input: string, now = Date.now()): SearchQuery {
     archiveOnly: false,
     isSubscription: false,
     isPromo: false,
+    tags: [],
     raw: input ?? '',
     errors: []
   }
@@ -157,6 +163,9 @@ export function parseSearchQuery(input: string, now = Date.now()): SearchQuery {
         case 'list':
           query.list = value
           break
+        case 'tag':
+          query.tags.push(value)
+          break
         case 'has':
           if (value.toLowerCase() === 'attachment') query.hasAttachment = true
           else query.terms.push(`${token.field}:${value}`)
@@ -172,13 +181,13 @@ export function parseSearchQuery(input: string, now = Date.now()): SearchQuery {
         }
         case 'before': {
           const ts = parseDateToken(value, now)
-          if (ts == null) query.terms.push(token.value)
+          if (ts == null) query.terms.push(`before:${value}`)
           else query.before = ts
           break
         }
         case 'after': {
           const ts = parseDateToken(value, now)
-          if (ts == null) query.terms.push(token.value)
+          if (ts == null) query.terms.push(`after:${value}`)
           else query.after = ts
           break
         }

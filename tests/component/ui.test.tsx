@@ -1464,3 +1464,114 @@ describe('ComposeModal', () => {
     expect(useStore.getState().compose?.text).toBe('Restored body')
   })
 })
+
+describe('condition toasts', () => {
+  it('replaces a keyed toast instead of stacking duplicates', () => {
+    const store = useStore.getState()
+    store.toast('error', 'Could not sync mail', undefined, undefined, { key: 'sync-error:a1' })
+    store.toast('error', 'Could not sync mail', undefined, undefined, { key: 'sync-error:a1' })
+    const toasts = useStore.getState().toasts.filter((toast) => toast.key === 'sync-error:a1')
+    expect(toasts).toHaveLength(1)
+  })
+
+  it('resolves the sign-in toast when authentication recovers', () => {
+    const store = useStore.getState()
+    store.handleEvent('auth:needs-reauth', { accountId: 'a1', message: 'Sign in again' })
+    expect(useStore.getState().toasts.some((toast) => toast.key === 'auth:a1')).toBe(true)
+    expect(useStore.getState().needsReauth.a1).toBe(true)
+    store.handleEvent('auth:resolved', { accountId: 'a1' })
+    expect(useStore.getState().toasts.some((toast) => toast.key === 'auth:a1')).toBe(false)
+    expect(useStore.getState().needsReauth.a1).toBe(false)
+  })
+
+  it('clears a sync failure toast when sync progress resumes', () => {
+    const store = useStore.getState()
+    store.handleEvent('mail:sync-error', { accountId: 'a1', message: 'Sync failed' })
+    expect(useStore.getState().toasts.some((toast) => toast.key === 'sync-error:a1')).toBe(true)
+    store.handleEvent('mail:sync-progress', { accountId: 'a1', folder: 'INBOX', done: 1, total: 4 })
+    expect(useStore.getState().toasts.some((toast) => toast.key === 'sync-error:a1')).toBe(false)
+  })
+})
+
+describe('tags, headers and read receipts', () => {
+  it('adds and removes a local tag from the reading pane', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const summary = message(1)
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: [summary],
+      tags: [{ tag: 'existing', count: 1 }],
+      detail: {
+        ...summary,
+        headers: {},
+        attachments: [],
+        sanitizerVersion: 3,
+        tags: ['existing']
+      }
+    })
+    render(<ReadingPane dark={false} />)
+    const input = screen.getByLabelText('Add a tag')
+    fireEvent.change(input, { target: { value: 'Needs reply' } })
+    fireEvent.submit(input.closest('form')!)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(invoke).toHaveBeenCalledWith(
+      'tags:add',
+      expect.objectContaining({ folderPath: 'INBOX', uid: 1, tags: ['Needs reply'] })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tag existing' }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(invoke).toHaveBeenCalledWith(
+      'tags:remove',
+      expect.objectContaining({ folderPath: 'INBOX', uid: 1, tag: 'existing' })
+    )
+  })
+
+  it('toggles the full internet header list', () => {
+    const summary = message(1)
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: [summary],
+      detail: {
+        ...summary,
+        headers: { 'x-test-header': ['visible-value'], subject: ['Message 1'] },
+        attachments: [],
+        sanitizerVersion: 3
+      }
+    })
+    render(<ReadingPane dark={false} />)
+    expect(screen.queryByText('visible-value')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show message headers' }))
+    expect(screen.getByText('visible-value')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide message headers' }))
+    expect(screen.queryByText('visible-value')).toBeNull()
+  })
+
+  it('sends a read receipt only after confirmation', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const summary = message(1)
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: [summary],
+      detail: {
+        ...summary,
+        headers: { 'disposition-notification-to': ['Sender 1 <s1@test.test>'] },
+        attachments: [],
+        sanitizerVersion: 3,
+        readReceipt: { requested: true, to: 's1@test.test', sent: false }
+      }
+    })
+    render(<ReadingPane dark={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send receipt' }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:sendReceipt',
+      expect.objectContaining({ folderPath: 'INBOX', uid: 1, confirm: true })
+    )
+    expect(useStore.getState().detail?.readReceipt?.sent).toBe(true)
+    confirm.mockRestore()
+  })
+})

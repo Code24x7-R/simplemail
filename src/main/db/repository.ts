@@ -17,6 +17,7 @@ import type {
 import { addressesToText } from '@shared/mail/addresses'
 import type { HeaderMap } from '@shared/mail/headers'
 import { threadKeyFor } from '@shared/mail/threading'
+import { normalizeTag, normalizeTags } from '@shared/mail/tags'
 
 const EMPTY_FLAGS: MessageFlags = {
   seen: false,
@@ -40,6 +41,7 @@ export interface ListOptions {
   hasAttachments?: boolean
   category?: Category
   hidePromotions?: boolean
+  tag?: string
   sort?: ListSort
 }
 
@@ -55,6 +57,7 @@ export interface SearchOptions {
   isSubscription?: boolean
   isPromo?: boolean
   list?: string
+  tags?: string[]
   limit?: number
 }
 
@@ -101,7 +104,11 @@ function parseJson<T>(value: string | null | undefined, fallback: T): T {
   }
 }
 
-function mapSummary(row: MessageRow): MessageSummary {
+function messageKeyOf(row: MessageRow): string {
+  return row.message_id || `${row.folder_path ?? ''}:${row.uid}`
+}
+
+function mapSummary(row: MessageRow, tags: string[] = []): MessageSummary {
   return {
     id: row.id,
     accountId: row.account_id,
@@ -118,6 +125,7 @@ function mapSummary(row: MessageRow): MessageSummary {
     hasAttachments: Boolean(row.has_attachments),
     category: (row.category as Category) ?? undefined,
     categoryConfidence: row.category_confidence ?? undefined,
+    ...(tags.length ? { tags } : {}),
     threadKey: threadKeyFor({
       messageId: row.message_id,
       inReplyTo: row.in_reply_to ?? undefined,
@@ -209,6 +217,8 @@ export class Repository {
       this.db.prepare(`DELETE FROM sender_history WHERE account_id = ?`).run(id)
       this.db.prepare(`DELETE FROM rules WHERE account_id = ?`).run(id)
       this.db.prepare(`DELETE FROM unsubscribes WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM message_tags WHERE account_id = ?`).run(id)
+      this.db.prepare(`DELETE FROM read_receipts WHERE account_id = ?`).run(id)
       this.db.prepare(`DELETE FROM accounts WHERE id = ?`).run(id)
     })
     tx()
@@ -549,6 +559,12 @@ export class Repository {
       params.category = options.category
     }
     if (options.hidePromotions) conditions.push(`(m.category IS NULL OR m.category != 'promotion')`)
+    if (options.tag) {
+      conditions.push(`EXISTS (SELECT 1 FROM message_tags mt WHERE mt.account_id = m.account_id
+        AND mt.message_key = CASE WHEN m.message_id != '' THEN m.message_id ELSE f.path || ':' || m.uid END
+        AND mt.tag = @tag COLLATE NOCASE)`)
+      params.tag = options.tag
+    }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
     const order =
       options.sort === 'oldest'
@@ -567,7 +583,41 @@ export class Repository {
          LIMIT @limit OFFSET @offset`
       )
       .all(params) as MessageRow[]
-    return rows.map(mapSummary)
+    return this.mapRows(rows)
+  }
+
+  private tagsForRows(rows: MessageRow[]): Map<string, string[]> {
+    const keysByAccount = new Map<string, Set<string>>()
+    for (const row of rows) {
+      const set = keysByAccount.get(row.account_id) ?? new Set<string>()
+      set.add(messageKeyOf(row))
+      keysByAccount.set(row.account_id, set)
+    }
+    const result = new Map<string, string[]>()
+    for (const [accountId, keys] of keysByAccount) {
+      const list = [...keys]
+      if (!list.length) continue
+      const placeholders = list.map(() => '?').join(',')
+      const tagRows = this.db
+        .prepare(
+          `SELECT message_key, tag FROM message_tags
+           WHERE account_id = ? AND message_key IN (${placeholders})
+           ORDER BY tag COLLATE NOCASE ASC`
+        )
+        .all(accountId, ...list) as Array<{ message_key: string; tag: string }>
+      for (const tagRow of tagRows) {
+        const key = `${accountId}::tag::${tagRow.message_key}`
+        const tags = result.get(key) ?? []
+        tags.push(tagRow.tag)
+        result.set(key, tags)
+      }
+    }
+    return result
+  }
+
+  private mapRows(rows: MessageRow[]): MessageSummary[] {
+    const tags = this.tagsForRows(rows)
+    return rows.map((row) => mapSummary(row, tags.get(`${row.account_id}::tag::${messageKeyOf(row)}`) ?? []))
   }
 
   countMessages(options: ListOptions): number {
@@ -589,6 +639,12 @@ export class Repository {
       params.category = options.category
     }
     if (options.hidePromotions) conditions.push(`(m.category IS NULL OR m.category != 'promotion')`)
+    if (options.tag) {
+      conditions.push(`EXISTS (SELECT 1 FROM message_tags mt WHERE mt.account_id = m.account_id
+        AND mt.message_key = CASE WHEN m.message_id != '' THEN m.message_id ELSE f.path || ':' || m.uid END
+        AND mt.tag = @tag COLLATE NOCASE)`)
+      params.tag = options.tag
+    }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
     const row = this.db
       .prepare(`SELECT COUNT(*) AS n FROM messages m JOIN folders f ON f.id = m.folder_id ${where}`)
@@ -615,7 +671,10 @@ export class Repository {
   getMessage(accountId: string, folderPath: string, uid: number): MessageDetail | null {
     const row = this.getMessageRow(accountId, folderPath, uid)
     if (!row) return null
-    const summary = mapSummary(row)
+    const summary = mapSummary(
+      row,
+      this.tagsForRows([row]).get(`${row.account_id}::tag::${messageKeyOf(row)}`) ?? []
+    )
     return {
       ...summary,
       html: row.sanitized_html ?? row.html ?? undefined,
@@ -625,6 +684,104 @@ export class Repository {
       sanitizerVersion: row.sanitizer_version ?? 0,
       suspicious: parseJson(row.suspicious_json, undefined)
     }
+  }
+
+  // ------------------------------------------------------------------- tags
+
+  private messageKey(accountId: string, folderPath: string, uid: number): string {
+    const row = this.db
+      .prepare(
+        `SELECT m.message_id, m.uid FROM messages m JOIN folders f ON f.id = m.folder_id
+         WHERE m.account_id = ? AND f.path = ? AND m.uid = ?
+         ORDER BY m.uid_validity DESC LIMIT 1`
+      )
+      .get(accountId, folderPath, uid) as { message_id: string; uid: number } | undefined
+    if (!row) throw new Error('Message not found in the local cache')
+    return row.message_id || `${folderPath}:${row.uid}`
+  }
+
+  tagsFor(accountId: string, folderPath: string, uid: number): string[] {
+    try {
+      const key = this.messageKey(accountId, folderPath, uid)
+      return (
+        this.db
+          .prepare(`SELECT tag FROM message_tags WHERE account_id = ? AND message_key = ? ORDER BY tag COLLATE NOCASE ASC`)
+          .all(accountId, key) as Array<{ tag: string }>
+      ).map((row) => row.tag)
+    } catch {
+      return []
+    }
+  }
+
+  /** Tag names with the number of cached messages that carry them. */
+  listTags(accountId: string): Array<{ tag: string; count: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT mt.tag AS tag, COUNT(*) AS count FROM message_tags mt
+         JOIN messages m ON m.account_id = mt.account_id
+         JOIN folders f ON f.id = m.folder_id
+          AND mt.message_key = CASE WHEN m.message_id != '' THEN m.message_id ELSE f.path || ':' || m.uid END
+         WHERE mt.account_id = ?
+         GROUP BY mt.tag COLLATE NOCASE
+         ORDER BY mt.tag COLLATE NOCASE ASC`
+      )
+      .all(accountId) as Array<{ tag: string; count: number }>
+    return rows.map((row) => ({ tag: row.tag, count: Number(row.count) }))
+  }
+
+  addTags(accountId: string, folderPath: string, uid: number, tags: string[], now: number): void {
+    const key = this.messageKey(accountId, folderPath, uid)
+    const clean = normalizeTags(tags)
+    if (!clean.length) return
+    const insert = this.db.prepare(
+      `INSERT INTO message_tags (account_id, message_key, tag, created_at)
+       VALUES (?, ?, ?, ?) ON CONFLICT(account_id, message_key, tag) DO NOTHING`
+    )
+    const tx = this.db.transaction(() => {
+      for (const tag of clean) insert.run(accountId, key, tag, now)
+    })
+    tx()
+  }
+
+  removeTag(accountId: string, folderPath: string, uid: number, tag: string): void {
+    const key = this.messageKey(accountId, folderPath, uid)
+    const clean = normalizeTag(tag)
+    if (!clean) return
+    this.db
+      .prepare(`DELETE FROM message_tags WHERE account_id = ? AND message_key = ? AND tag = ?`)
+      .run(accountId, key, clean)
+  }
+
+  /** Merges a classifier category into the local tag list (never removes user tags). */
+  addCategoryTag(accountId: string, folderPath: string, uid: number, category: string, now: number): void {
+    try {
+      this.addTags(accountId, folderPath, uid, [category], now)
+    } catch {
+      /* a category for an uncached message is not worth failing the request */
+    }
+  }
+
+  hasReadReceipt(accountId: string, folderPath: string, uid: number): boolean {
+    try {
+      const key = this.messageKey(accountId, folderPath, uid)
+      return Boolean(
+        this.db
+          .prepare(`SELECT 1 FROM read_receipts WHERE account_id = ? AND message_key = ?`)
+          .get(accountId, key)
+      )
+    } catch {
+      return false
+    }
+  }
+
+  markReadReceipt(accountId: string, folderPath: string, uid: number, now: number): void {
+    const key = this.messageKey(accountId, folderPath, uid)
+    this.db
+      .prepare(
+        `INSERT INTO read_receipts (account_id, message_key, sent_at) VALUES (?, ?, ?)
+         ON CONFLICT(account_id, message_key) DO UPDATE SET sent_at = excluded.sent_at`
+      )
+      .run(accountId, key, now)
   }
 
   setFlags(accountId: string, folderPath: string, uids: number[], flags: Partial<MessageFlags>): void {
@@ -864,6 +1021,15 @@ export class Repository {
       conditions.push(`m.headers_json LIKE @listLike`)
       params.listLike = `%${options.list}%`
     }
+    if (options.tags?.length) {
+      const names = options.tags.map((tag, index) => {
+        params[`tag${index}`] = tag
+        return `@tag${index}`
+      })
+      conditions.push(`EXISTS (SELECT 1 FROM message_tags mt WHERE mt.account_id = m.account_id
+        AND mt.message_key = CASE WHEN m.message_id != '' THEN m.message_id ELSE f.path || ':' || m.uid END
+        AND mt.tag IN (${names.join(', ')}) COLLATE NOCASE)`)
+    }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
     try {
       if (options.match) {
@@ -877,7 +1043,7 @@ export class Repository {
              ORDER BY m.date DESC LIMIT @limit`
           )
           .all(params) as MessageRow[]
-        return rows.map(mapSummary)
+        return this.mapRows(rows)
       }
       const rows = this.db
         .prepare(
@@ -886,7 +1052,7 @@ export class Repository {
            ${where} ORDER BY m.date DESC LIMIT @limit`
         )
         .all(params) as MessageRow[]
-      return rows.map(mapSummary)
+      return this.mapRows(rows)
     } catch {
       // Invalid FTS syntax never surfaces to the user (MAIL-09).
       return []
@@ -1159,6 +1325,24 @@ export class Repository {
         `INSERT INTO archives (id, name, source_path, mode, pst_format, total_messages, mail_messages, skipped_json, created_at)
          VALUES (@id, @name, @sourcePath, @mode, @pstFormat, @totalMessages, @mailMessages, @skippedJson, @createdAt)
          ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, source_path=excluded.source_path`
+      )
+      .run({ ...a, skippedJson: JSON.stringify(a.skipped) })
+  }
+
+  updateArchiveSource(a: {
+    id: string
+    name: string
+    sourcePath: string
+    pstFormat: string
+    totalMessages: number
+    mailMessages: number
+    skipped: Record<string, number>
+  }): void {
+    this.db
+      .prepare(
+        `UPDATE archives SET name = @name, source_path = @sourcePath, pst_format = @pstFormat,
+          total_messages = @totalMessages, mail_messages = @mailMessages, skipped_json = @skippedJson
+         WHERE id = @id`
       )
       .run({ ...a, skippedJson: JSON.stringify(a.skipped) })
   }

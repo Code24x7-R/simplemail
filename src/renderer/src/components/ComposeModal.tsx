@@ -97,6 +97,14 @@ export function ComposeModal() {
               onChange={(e) => update({ subject: e.target.value })}
             />
           </label>
+          <label className="ml-14 flex items-center gap-2 text-[11.5px] text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={Boolean(compose.requestReadReceipt)}
+              onChange={(e) => update({ requestReadReceipt: e.target.checked })}
+            />
+            Request a read receipt (the recipient may decline)
+          </label>
         </div>
         <datalist id="compose-contacts">
           {contacts.map((contact) => (

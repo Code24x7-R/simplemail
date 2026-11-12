@@ -51,6 +51,12 @@ npm run package      # NSIS installer in release/
 8. IDLE reconnect/backoff and a 5-minute INBOX fallback poll are implemented; real-provider socket
    drops and long-running reconnect behavior remain `unverified-environment`.
 9. Bulk move and PST import cancellation are implemented for PST; bulk-move cancel is not.
-9. Generic IMAP/SMTP password accounts are verified against the local mock servers; real
-   third-party provider hosts, app-password policies and STARTTLS quirks remain
-   `unverified-environment`. Real provider certificates are always verified.
+10. Generic IMAP/SMTP password accounts are verified against the local mock servers; real
+    third-party provider hosts, app-password policies and STARTTLS quirks remain
+    `unverified-environment`. Real provider certificates are always verified.
+11. The complete human-verification register is `docs/UNVERIFIED.md` (OAuth consent,
+    real PST files, updater feed, NSIS install, real IMAP/SMTP quirks, CI runner, perf
+    measurements) plus the new tags / read-receipt / header-toggle / smart-view checks.
+12. Local tags are implemented independently of folders/labels; AI Classify also adds the
+    category as a removable tag. Read receipts (request + RFC 8098 MDN) and a full header
+    toggle are implemented. Linked PSTs now expose a **Locate…** recovery path.

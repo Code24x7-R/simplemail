@@ -108,6 +108,17 @@ function Row({
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-slate-500 dark:text-slate-400">
             {message.snippet}
           </span>
+          {(message.tags ?? []).slice(0, 2).map((tag) => (
+            <span
+              key={tag}
+              className="shrink-0 rounded-full bg-blue-50 px-1.5 py-0.5 text-[9.5px] font-medium text-blue-900 dark:bg-blue-950/60 dark:text-blue-100"
+            >
+              {tag}
+            </span>
+          ))}
+          {(message.tags ?? []).length > 2 ? (
+            <span className="shrink-0 text-[9.5px] text-slate-400">+{(message.tags ?? []).length - 2}</span>
+          ) : null}
           {message.category && CATEGORY_LABEL[message.category] ? (
             <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               {CATEGORY_LABEL[message.category]}

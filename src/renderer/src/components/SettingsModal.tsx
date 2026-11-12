@@ -87,6 +87,20 @@ export function SettingsModal() {
             <input type="checkbox" checked={draft.threading} onChange={(e) => patch('threading', e.target.checked)} />
             Group messages by conversation (threads)
           </label>
+          <Field
+            label="Read receipts"
+            hint="A sender can ask for confirmation that you read a message. SimpleMail never sends one without your action unless you choose “Always” here."
+          >
+            <select
+              className="w-full rounded border border-slate-300 px-2 py-1 text-[12.5px] dark:border-slate-700 dark:bg-slate-950"
+              value={draft.readReceipts}
+              onChange={(e) => patch('readReceipts', e.target.value as AppSettings['readReceipts'])}
+            >
+              <option value="ask">Ask before sending a receipt (default)</option>
+              <option value="never">Never send read receipts</option>
+              <option value="always">Send automatically when requested</option>
+            </select>
+          </Field>
           <Field label="Local cache cap (MB)">
             <input
               type="number"

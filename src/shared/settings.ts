@@ -16,7 +16,8 @@ export const defaultSettings: AppSettings = {
   oauthTenant: 'common',
   threading: false,
   downloadFolder: '',
-  unsubFollowUpDays: 14
+  unsubFollowUpDays: 14,
+  readReceipts: 'ask'
 }
 
 export const settingsSchema = z.object({
@@ -34,7 +35,8 @@ export const settingsSchema = z.object({
   oauthTenant: z.string().default('common'),
   threading: z.boolean().default(false),
   downloadFolder: z.string().default(''),
-  unsubFollowUpDays: z.number().int().min(1).max(365).default(14)
+  unsubFollowUpDays: z.number().int().min(1).max(365).default(14),
+  readReceipts: z.enum(['ask', 'never', 'always']).default('ask')
 })
 
 export function mergeSettings(partial: Partial<AppSettings> | null | undefined): AppSettings {

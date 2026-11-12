@@ -22,10 +22,15 @@ export function PromotionsView() {
   const loading = useStore((s) => s.promotionsLoading)
   const folders = useStore((s) => s.folders)
   const loadPromotions = useStore((s) => s.loadPromotions)
+  const selectTarget = useStore((s) => s.selectTarget)
+  const openMessage = useStore((s) => s.openMessage)
   const toast = useStore((s) => s.toast)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [destination, setDestination] = useState('')
   const [busy, setBusy] = useState(false)
+  const [query, setQuery] = useState('')
+  const [unreadOnly, setUnreadOnly] = useState(false)
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const archive = folders.find((folder) => folder.specialUse === 'archive')
   const trash = folders.find((folder) => folder.specialUse === 'trash')
@@ -64,6 +69,31 @@ export function PromotionsView() {
     return [...map.values()].sort((a, b) => b.lastDate - a.lastDate)
   }, [messages])
 
+  const visibleGroups = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return groups.filter((group) => {
+      if (unreadOnly && group.unread === 0) return false
+      if (!needle) return true
+      return (
+        group.name.toLowerCase().includes(needle) ||
+        group.address.toLowerCase().includes(needle) ||
+        group.messages.some((message) => message.subject.toLowerCase().includes(needle))
+      )
+    })
+  }, [groups, query, unreadOnly])
+
+  const groupTotals = useMemo(
+    () =>
+      groups.reduce(
+        (sum, group) => ({
+          messages: sum.messages + group.messages.length,
+          unread: sum.unread + group.unread
+        }),
+        { messages: 0, unread: 0 }
+      ),
+    [groups]
+  )
+
   const selectedMessages = groups
     .filter((group) => selected.has(group.key))
     .flatMap((group) => group.messages)
@@ -79,8 +109,36 @@ export function PromotionsView() {
 
   function selectAll(): void {
     setSelected(
-      selected.size === groups.length ? new Set() : new Set(groups.map((group) => group.key))
+      selected.size === visibleGroups.length && visibleGroups.length > 0
+        ? new Set()
+        : new Set(visibleGroups.map((group) => group.key))
     )
+  }
+
+  function selectUnread(): void {
+    const keys = visibleGroups.filter((group) => group.unread > 0).map((group) => group.key)
+    const allSelected = keys.length > 0 && keys.every((key) => selected.has(key)) && keys.length === selected.size
+    setSelected(allSelected ? new Set() : new Set(keys))
+  }
+
+  function toggleExpanded(key: string): void {
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  async function openFromGroup(message: MessageSummary): Promise<void> {
+    if (!accountId) return
+    await selectTarget({
+      kind: 'mail',
+      accountId,
+      folderPath: message.folderPath,
+      name: message.folderPath
+    })
+    await openMessage(message.uid)
   }
 
   async function apply(action: BulkAction): Promise<void> {
@@ -175,16 +233,34 @@ export function PromotionsView() {
           <button
             className="rounded border px-2 py-1 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
             onClick={selectAll}
-            disabled={!groups.length}
+            disabled={!visibleGroups.length}
           >
-            {selected.size === groups.length && groups.length > 0 ? 'Clear selection' : 'Select all'}
+            {selected.size === visibleGroups.length && visibleGroups.length > 0 ? 'Clear selection' : 'Select all'}
+          </button>
+          <button
+            className="rounded border px-2 py-1 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
+            onClick={selectUnread}
+            disabled={!visibleGroups.some((group) => group.unread > 0)}
+          >
+            Select unread
           </button>
           <span className="text-slate-500 dark:text-slate-400">
             {selectedMessages.length
               ? `${selectedMessages.length} selected · ${selected.size} sender${selected.size === 1 ? '' : 's'}`
-              : `${groups.length} sender${groups.length === 1 ? '' : 's'}`}
+              : `${visibleGroups.length} of ${groups.length} sender${groups.length === 1 ? '' : 's'} · ${groupTotals.messages} messages · ${groupTotals.unread} unread`}
             {total > messages.length ? ` · showing first ${messages.length} of ${total}` : ''}
           </span>
+          <input
+            className="w-44 rounded border border-slate-300 px-2 py-1 text-[10.5px] dark:border-slate-700 dark:bg-slate-950"
+            aria-label="Filter promotions"
+            placeholder="Filter sender or subject…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <label className="flex items-center gap-1 text-slate-600 dark:text-slate-300">
+            <input type="checkbox" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)} />
+            Unread only
+          </label>
           <select
             aria-label="Promotion destination folder"
             className="rounded border border-slate-300 bg-white px-1 py-1 text-[10.5px] dark:border-slate-700 dark:bg-slate-950"
@@ -243,35 +319,71 @@ export function PromotionsView() {
             No promotions tagged yet. Use Classify on a message, or sync to let local
             classification populate this view.
           </p>
+        ) : visibleGroups.length === 0 ? (
+          <p className="p-6 text-center text-sm text-slate-500">No promotions match this filter.</p>
         ) : (
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-            {groups.map((group) => (
-              <li key={group.key} className="flex items-start gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                <input
-                  type="checkbox"
-                  checked={selected.has(group.key)}
-                  onChange={() => toggle(group.key)}
-                  aria-label={`Select promotions from ${group.name}`}
-                  className="mt-1 h-3.5 w-3.5 shrink-0 accent-blue-700"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="truncate text-[13px] font-medium">{group.name}</span>
-                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      {group.messages.length} message{group.messages.length === 1 ? '' : 's'}
-                      {group.unread ? ` · ${group.unread} unread` : ''}
-                    </span>
+            {visibleGroups.map((group) => {
+              const isOpen = expanded.has(group.key)
+              return (
+                <li key={group.key} className="px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <div className="flex items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(group.key)}
+                      onChange={() => toggle(group.key)}
+                      aria-label={`Select promotions from ${group.name}`}
+                      className="mt-1 h-3.5 w-3.5 shrink-0 accent-blue-700"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <button
+                          className="truncate text-left text-[13px] font-medium hover:underline"
+                          aria-expanded={isOpen}
+                          onClick={() => toggleExpanded(group.key)}
+                        >
+                          <span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>{' '}
+                          <span>{group.name}</span>
+                        </button>
+                        <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          {group.messages.length} message{group.messages.length === 1 ? '' : 's'}
+                          {group.unread ? ` · ${group.unread} unread` : ''}
+                        </span>
+                      </div>
+                      <div className="truncate text-[10.5px] text-slate-500 dark:text-slate-400">{group.address}</div>
+                      {!isOpen && (
+                        <div className="mt-1 truncate text-[11.5px] text-slate-700 dark:text-slate-300">
+                          Latest: {group.messages[0]?.subject || '(no subject)'}
+                        </div>
+                      )}
+                      <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                        In {group.folders.join(', ')} · {new Date(group.lastDate).toLocaleDateString()}
+                      </div>
+                      {isOpen && (
+                        <ul className="mt-2 space-y-1 border-l border-slate-200 pl-3 dark:border-slate-700">
+                          {group.messages.slice(0, 50).map((message) => (
+                            <li key={`${message.folderPath}-${message.uid}-${message.id}`} className="text-[11.5px]">
+                              <button
+                                className="block w-full truncate text-left hover:underline"
+                                onClick={() => void openFromGroup(message)}
+                                title={`${message.folderPath} · ${new Date(message.date).toLocaleString()}`}
+                              >
+                                {!message.flags.seen ? <span className="mr-1 text-blue-600">●</span> : null}
+                                {message.subject || '(no subject)'}
+                              </button>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                {message.folderPath} · {new Date(message.date).toLocaleDateString()}
+                                {message.tags?.length ? ` · ${message.tags.slice(0, 2).join(', ')}` : ''}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
                   </div>
-                  <div className="truncate text-[10.5px] text-slate-500 dark:text-slate-400">{group.address}</div>
-                  <div className="mt-1 truncate text-[11.5px] text-slate-700 dark:text-slate-300">
-                    Latest: {group.messages[0]?.subject || '(no subject)'}
-                  </div>
-                  <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-                    In {group.folders.join(', ')} · {new Date(group.lastDate).toLocaleDateString()}
-                  </div>
-                </div>
-              </li>
-            ))}
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>

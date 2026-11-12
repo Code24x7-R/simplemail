@@ -99,6 +99,8 @@ export interface MessageSummary {
   hasAttachments: boolean
   category?: Category
   categoryConfidence?: number
+  /** Local tags only. Distinct from IMAP keywords, Gmail labels and folders. */
+  tags?: string[]
   archiveId?: string
   threadKey?: string
   inReplyTo?: string
@@ -130,6 +132,7 @@ export interface MessageDetail extends MessageSummary {
   sanitizerVersion: number
   suspicious?: SenderAssessment
   hasBlockedImages?: boolean
+  readReceipt?: { requested: boolean; to?: string; sent: boolean }
 }
 
 export interface MailboxState {
@@ -278,7 +281,11 @@ export interface OutgoingMessage {
   html?: string
   inReplyTo?: string
   references?: string[]
+  /** Extra RFC 822 headers, e.g. Disposition-Notification-To. */
+  headers?: Record<string, string>
   attachments?: Array<{ filename: string; content: Uint8Array; contentType: string }>
+  /** Pre-built raw MIME (used for read-receipt reports). */
+  raw?: Uint8Array
 }
 
 export interface LlmClient {
@@ -391,6 +398,8 @@ export interface AppSettings {
   threading: boolean
   downloadFolder: string
   unsubFollowUpDays: number
+  /** Whether a sender's read-receipt request is answered. Default is to ask. */
+  readReceipts: 'ask' | 'never' | 'always'
 }
 
 export interface PstItemSummary {

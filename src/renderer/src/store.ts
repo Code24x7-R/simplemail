@@ -16,6 +16,7 @@ import { mergeSettings } from '@shared/settings'
 import { folderLeaf, isPathInside } from '@shared/mail/folders'
 import { dedupeAddresses, parseAddressList } from '@shared/mail/addresses'
 import { partitionAttachments } from '@shared/mail/attachments'
+import { normalizeTag } from '@shared/mail/tags'
 
 export interface AppInfo {
   version: string
@@ -59,6 +60,8 @@ export interface SubscriptionRow {
   hasHttps?: boolean
   folderPath: string
   uid: number
+  /** When this sender was last asked to unsubscribe (local history). */
+  requestedAt?: number
 }
 
 export type Target =
@@ -124,12 +127,25 @@ function searchParams(
   return { accountId, archiveId, query, scope, limit: 200 }
 }
 
+export interface ToastOptions {
+  /**
+   * Stable identity for a *condition* toast (auth needed, sync failed). A later
+   * toast with the same key replaces it instead of stacking a duplicate.
+   */
+  key?: string
+  /** Keep the toast until it is resolved or dismissed by the user. */
+  sticky?: boolean
+  durationMs?: number
+}
+
 export interface Toast {
   id: number
   kind: 'info' | 'error' | 'success'
   message: string
   actionLabel?: string
   action?: () => void
+  key?: string
+  sticky?: boolean
 }
 
 export interface ComposeDraft {
@@ -148,6 +164,8 @@ export interface ComposeDraft {
   references?: string[]
   attachments: string[]
   remoteAttachments: RemoteAttachmentRef[]
+  /** Adds Disposition-Notification-To so the recipient is asked to confirm reading. */
+  requestReadReceipt?: boolean
   draftUid?: number
   draftFolderPath?: string
   source?: MessageDetail
@@ -225,6 +243,8 @@ interface State {
   /** Most recently used move destinations for the current account. */
   mruFolders: string[]
   subscriptions: SubscriptionRow[]
+  /** Tag names for the current account with cached-message counts. */
+  tags: Array<{ tag: string; count: number }>
   promotionMessages: MessageSummary[]
   promotionTotal: number
   promotionsLoading: boolean
@@ -281,9 +301,14 @@ interface State {
   closeCompose(): void
   updateCompose(patch: Partial<ComposeDraft>): void
   sendCompose(): Promise<boolean>
+  sendReceipt(silent?: boolean): Promise<void>
   saveDraftToServer(silent?: boolean): Promise<void>
   editDraft(detail: MessageDetail): void
-  action(action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive', uids?: number[]): Promise<void>
+  action(
+    action: 'markRead' | 'markUnread' | 'star' | 'unstar' | 'delete' | 'archive',
+    uids?: number[],
+    folderPath?: string
+  ): Promise<void>
   toggleRead(uids?: number[]): Promise<void>
   toggleStar(uids?: number[]): Promise<void>
   markAllRead(): Promise<void>
@@ -296,6 +321,10 @@ interface State {
   insertLlmReply(): void
   clearLlm(): void
   loadSubscriptions(): Promise<void>
+  loadTags(): Promise<void>
+  addTag(tag: string): Promise<void>
+  removeTag(tag: string): Promise<void>
+  setTagFilter(tag: string | null): Promise<void>
   loadPromotions(): Promise<void>
   unsubscribe(row: SubscriptionRow, method: 'oneClick' | 'mailto' | 'browser'): Promise<void>
   reportJunk(uids?: number[]): Promise<void>
@@ -304,6 +333,7 @@ interface State {
   scanPst(path: string): Promise<void>
   startImport(mode: 'import' | 'attach'): Promise<void>
   cancelImport(): Promise<void>
+  locateArchive(archive: ArchiveInfo): Promise<void>
   requestRemoveArchive(archive: ArchiveInfo, closeImport?: boolean): void
   cancelRemoveArchive(): void
   confirmRemoveArchive(): Promise<void>
@@ -311,8 +341,15 @@ interface State {
   resetSortingData(): Promise<void>
   reauth(accountId: string, password?: string): Promise<void>
   removeAccount(accountId: string): Promise<void>
-  toast(kind: Toast['kind'], message: string, actionLabel?: string, action?: () => void): void
+  toast(
+    kind: Toast['kind'],
+    message: string,
+    actionLabel?: string,
+    action?: () => void,
+    options?: ToastOptions
+  ): void
   dismissToast(id: number): void
+  resolveToast(key: string): void
   handleEvent(channel: EventChannel, payload: any): void
   checkForUpdates(): Promise<void>
   downloadUpdate(): Promise<void>
@@ -327,6 +364,31 @@ const emptyImport: ImportState = {
   error: null
 }
 let toastId = 1
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
+
+function clearToastTimer(id: number): void {
+  const timer = toastTimers.get(id)
+  if (timer) clearTimeout(timer)
+  toastTimers.delete(id)
+}
+
+function scheduleToastDismiss(
+  id: number,
+  kind: Toast['kind'],
+  action: (() => void) | undefined,
+  options: ToastOptions
+): void {
+  clearToastTimer(id)
+  if (options.sticky || action) return
+  const duration = options.durationMs ?? (kind === 'error' ? 9000 : 5000)
+  toastTimers.set(
+    id,
+    setTimeout(() => {
+      toastTimers.delete(id)
+      useStore.getState().dismissToast(id)
+    }, duration)
+  )
+}
 let reloadSequence = 0
 const DRAFT_KEY_PREFIX = 'simplemail:draft:'
 
@@ -458,6 +520,7 @@ export const useStore = create<State>((set, get) => ({
   mruFolders: [],
   view: 'mail',
   subscriptions: [],
+  tags: [],
   promotionMessages: [],
   promotionTotal: 0,
   promotionsLoading: false,
@@ -477,17 +540,55 @@ export const useStore = create<State>((set, get) => ({
   expandedArchiveId: null,
   archiveToRemove: null,
 
-  toast(kind, message, actionLabel, action) {
-    if (!action && get().toasts.some((t) => t.kind === kind && t.message === message)) return
-    const id = toastId++
-    set((s) => ({ toasts: [...s.toasts, { id, kind, message, actionLabel, action }] }))
-    if (!action) {
-      setTimeout(() => get().dismissToast(id), kind === 'error' ? 9000 : 5000)
+  toast(kind, message, actionLabel, action, options = {}) {
+    const existing = options.key
+      ? get().toasts.find((t) => t.key === options.key)
+      : get().toasts.find((t) => !t.key && t.kind === kind && t.message === message && !t.sticky)
+    if (existing) {
+      // Replace the condition instead of stacking a second copy. The timer is
+      // restarted so the updated message gets the full reading time.
+      clearToastTimer(existing.id)
+      set((s) => ({
+        toasts: s.toasts.map((t) =>
+          t.id === existing.id
+            ? {
+                ...t,
+                kind,
+                message,
+                actionLabel,
+                action,
+                key: options.key ?? t.key,
+                sticky: options.sticky ?? t.sticky
+              }
+            : t
+        )
+      }))
+      scheduleToastDismiss(existing.id, kind, action, options)
+      return
     }
+    const id = toastId++
+    set((s) => ({
+      toasts: [
+        ...s.toasts,
+        { id, kind, message, actionLabel, action, key: options.key, sticky: options.sticky }
+      ]
+    }))
+    scheduleToastDismiss(id, kind, action, options)
   },
 
   dismissToast(id) {
+    clearToastTimer(id)
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
+
+  resolveToast(key) {
+    const ids = get()
+      .toasts.filter((t) => t.key === key)
+      .map((t) => t.id)
+    for (const id of ids) {
+      clearToastTimer(id)
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+    }
   },
 
   async init() {
@@ -522,6 +623,7 @@ export const useStore = create<State>((set, get) => ({
     if (accountId) {
       const folders = ((await invoke('mail:folders', { accountId })) as Folder[]) ?? []
       if (get().accountId === accountId) get().setFolders(folders)
+      await get().loadTags()
     }
     if (target) await get().reloadMessages()
   },
@@ -596,9 +698,12 @@ export const useStore = create<State>((set, get) => ({
         await get().selectTarget({ kind: 'mail', accountId: id, folderPath: inbox.path, name: inbox.name })
       }
       if (get().accountId !== id) return
+      void get().loadTags()
       // Kick off a background sync; events refresh the list.
       void invoke('mail:sync', { accountId: id }).catch((err) =>
-        get().toast('error', `Sync failed: ${errorMessage(err)}`)
+        get().toast('error', `Sync failed: ${errorMessage(err)}`, undefined, undefined, {
+          key: `sync-error:${id}`
+        })
       )
     } catch (err) {
       get().toast('error', errorMessage(err))
@@ -771,12 +876,24 @@ export const useStore = create<State>((set, get) => ({
       const payload = summary?.archiveId
         ? { archiveId: summary.archiveId, folderPath: summary.folderPath, uid }
         : target.kind === 'mail'
-          ? { accountId: target.accountId, folderPath: target.folderPath, uid }
+          ? {
+              // Search and tag views can span accounts/folders; prefer the row's own.
+              accountId: summary?.accountId || target.accountId,
+              folderPath: summary?.folderPath || target.folderPath,
+              uid
+            }
           : { archiveId: target.archiveId, folderPath: target.folderPath, uid }
       const detail = (await invoke('mail:get', payload)) as MessageDetail
       set({ detail, loadingDetail: false })
+      if (
+        get().settings.readReceipts === 'always' &&
+        detail.readReceipt?.requested &&
+        !detail.readReceipt.sent
+      ) {
+        void get().sendReceipt(true)
+      }
       if (summary && !summary.flags.seen && target.kind === 'mail' && !summary.archiveId) {
-        void get().action('markRead', [uid])
+        void get().action('markRead', [uid], summary.folderPath)
       }
     } catch (err) {
       set({ loadingDetail: false })
@@ -995,7 +1112,6 @@ export const useStore = create<State>((set, get) => ({
         llmKeySet: result.llmKeySet,
         ...(result.oauthSecretsSet ? { oauthSecretsSet: result.oauthSecretsSet } : {})
       })
-      get().toast('success', 'Settings saved')
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
@@ -1006,9 +1122,12 @@ export const useStore = create<State>((set, get) => ({
     if (!id) return
     try {
       await invoke('mail:sync', { accountId: id, force: true })
+      get().resolveToast(`sync-error:${id}`)
       await get().reloadMessages()
     } catch (err) {
-      get().toast('error', `Sync failed: ${errorMessage(err)}`)
+      get().toast('error', `Sync failed: ${errorMessage(err)}`, undefined, undefined, {
+        key: `sync-error:${id}`
+      })
     }
   },
 
@@ -1254,12 +1373,16 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async action(action, uids) {
+  async action(action, uids, folderPath) {
     const target = get().target
     if (!target || target.kind !== 'mail') {
       get().toast('info', 'This action is not available for imported archives')
       return
     }
+    const detail = get().detail
+    const effectiveFolder = folderPath ?? detail?.folderPath ?? target.folderPath
+    const effectiveAccount =
+      detail?.accountId && detail.accountId !== 'archive' ? detail.accountId : target.accountId
     const currentUid = get().selectedUid
     const selected =
       uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
@@ -1273,8 +1396,8 @@ export const useStore = create<State>((set, get) => ({
     }
     try {
       const result = (await invoke('mail:action', {
-        accountId: target.accountId,
-        folderPath: target.folderPath,
+        accountId: effectiveAccount,
+        folderPath: effectiveFolder,
         uids: selected,
         action
       })) as { moveId?: number; moved?: number; queued?: boolean }
@@ -1341,7 +1464,7 @@ export const useStore = create<State>((set, get) => ({
       selectedMessages.length > 0
         ? selectedMessages.every((message) => message.flags.seen)
         : Boolean(get().detail && selected.includes(get().detail!.uid) && get().detail!.flags.seen)
-    await get().action(allRead ? 'markUnread' : 'markRead', selected)
+    await get().action(allRead ? 'markUnread' : 'markRead', selected, get().detail?.folderPath)
   },
 
   async toggleStar(uids) {
@@ -1359,7 +1482,7 @@ export const useStore = create<State>((set, get) => ({
       selectedMessages.length > 0
         ? selectedMessages.every((message) => message.flags.flagged)
         : Boolean(get().detail && selected.includes(get().detail!.uid) && get().detail!.flags.flagged)
-    await get().action(allFlagged ? 'unstar' : 'star', selected)
+    await get().action(allFlagged ? 'unstar' : 'star', selected, get().detail?.folderPath)
   },
 
   async markAllRead() {
@@ -1576,13 +1699,24 @@ export const useStore = create<State>((set, get) => ({
         set((state) => ({
           llmOutput: `Tagged as ${category}`,
           llmBusy: false,
-          detail: state.detail ? { ...state.detail, category } : null,
+          detail: state.detail
+            ? {
+                ...state.detail,
+                category,
+                tags: [...new Set([...(state.detail.tags ?? []), category])]
+              }
+            : null,
           messages: state.messages.map((message) =>
             message.uid === detail.uid && message.folderPath === detail.folderPath
-              ? { ...message, category }
+              ? {
+                  ...message,
+                  category,
+                  tags: [...new Set([...(message.tags ?? []), category])]
+                }
               : message
           )
         }))
+        void get().loadTags()
         if (target.kind === 'mail') {
           get().toast(
             'success',
@@ -1599,6 +1733,32 @@ export const useStore = create<State>((set, get) => ({
     } catch (err) {
       set({ llmBusy: false })
       get().toast('error', errorMessage(err))
+    }
+  },
+
+  async sendReceipt(silent = false) {
+    const detail = get().detail
+    const target = get().target
+    if (!detail || detail.archiveId || !target || target.kind !== 'mail') return
+    if (!detail.readReceipt?.requested || detail.readReceipt.sent) return
+    const recipient = detail.from[0]?.address
+    if (!recipient) return
+    if (!silent && !window.confirm(`Send a read receipt to ${recipient}?`)) return
+    try {
+      await invoke('mail:sendReceipt', {
+        accountId: detail.accountId,
+        folderPath: detail.folderPath,
+        uid: detail.uid,
+        confirm: true
+      })
+      set((state) => ({
+        detail: state.detail?.readReceipt
+          ? { ...state.detail, readReceipt: { ...state.detail.readReceipt, sent: true } }
+          : state.detail
+      }))
+      get().toast('success', `Read receipt sent to ${recipient}`)
+    } catch (err) {
+      if (!silent) get().toast('error', errorMessage(err))
     }
   },
 
@@ -1627,6 +1787,94 @@ export const useStore = create<State>((set, get) => ({
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
+  },
+
+  async loadTags() {
+    const accountId = get().accountId
+    if (!accountId) {
+      set({ tags: [] })
+      return
+    }
+    try {
+      const tags = (await invoke('tags:list', { accountId })) as Array<{ tag: string; count: number }>
+      if (get().accountId === accountId) set({ tags: Array.isArray(tags) ? tags : [] })
+    } catch {
+      /* tag counts are cosmetic; never interrupt reading mail */
+    }
+  },
+
+  async addTag(tag) {
+    const detail = get().detail
+    const target = get().target
+    if (!detail || detail.archiveId || !target || target.kind !== 'mail') {
+      get().toast('info', 'Tags are available for cached mail, not imported archives')
+      return
+    }
+    const clean = normalizeTag(tag)
+    if (!clean) return
+    try {
+      await invoke('tags:add', {
+        accountId: detail.accountId,
+        folderPath: detail.folderPath,
+        uid: detail.uid,
+        tags: [clean]
+      })
+      set((state) => ({
+        detail: state.detail
+          ? { ...state.detail, tags: [...new Set([...(state.detail.tags ?? []), clean])] }
+          : null,
+        messages: state.messages.map((message) =>
+          message.folderPath === detail.folderPath && message.uid === detail.uid
+            ? { ...message, tags: [...new Set([...(message.tags ?? []), clean])] }
+            : message
+        )
+      }))
+      await get().loadTags()
+      if (get().search.trim()) await get().runSearch(get().search)
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async removeTag(tag) {
+    const detail = get().detail
+    const target = get().target
+    if (!detail || detail.archiveId || !target || target.kind !== 'mail') return
+    try {
+      await invoke('tags:remove', {
+        accountId: detail.accountId,
+        folderPath: detail.folderPath,
+        uid: detail.uid,
+        tag
+      })
+      const strip = (tags: string[] | undefined): string[] | undefined => {
+        const next = (tags ?? []).filter((value) => value.toLowerCase() !== tag.toLowerCase())
+        return next.length ? next : undefined
+      }
+      set((state) => ({
+        detail: state.detail ? { ...state.detail, tags: strip(state.detail.tags) } : null,
+        messages: state.messages.map((message) =>
+          message.folderPath === detail.folderPath && message.uid === detail.uid
+            ? { ...message, tags: strip(message.tags) }
+            : message
+        )
+      }))
+      await get().loadTags()
+      if (get().search.trim()) await get().runSearch(get().search)
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async setTagFilter(tag) {
+    if (!tag) {
+      await get().clearSearch()
+      return
+    }
+    set({ view: 'mail' })
+    const query = `tag:"${tag.replace(/"/g, '')}"`
+    set({ search: query })
+    await get().runSearch(query)
   },
 
   async loadPromotions() {
@@ -1736,6 +1984,21 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  async locateArchive(archive) {
+    try {
+      const result = (await invoke('archives:locate', { archiveId: archive.id })) as {
+        archive?: ArchiveInfo
+        cancelled?: boolean
+      }
+      if (result.cancelled) return
+      get().toast('success', `Linked ${result.archive?.name ?? archive.name}`)
+      const archives = (await invoke('archives:list', {})) as ArchiveInfo[]
+      set({ archives })
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
   requestRemoveArchive(archive, closeImport = false) {
     set({
       archiveToRemove: archive,
@@ -1834,6 +2097,8 @@ export const useStore = create<State>((set, get) => ({
         imapDialog: null
       }))
       get().toast('success', 'Signed in again')
+      get().resolveToast(`auth:${accountId}`)
+      get().resolveToast(`sync-error:${accountId}`)
       await get().syncNow()
     } catch (err) {
       get().toast('error', errorMessage(err))
@@ -1887,8 +2152,10 @@ export const useStore = create<State>((set, get) => ({
     switch (channel) {
       case 'mail:updated': {
         const eventAccount = payload?.accountId as string | undefined
+        if (eventAccount) get().resolveToast(`sync-error:${eventAccount}`)
         if (eventAccount && state.accountId && eventAccount !== state.accountId) break
         void state.reloadMessages()
+        void get().loadTags()
         if (get().view === 'promotions') void get().loadPromotions()
         if (state.accountId) {
           void invoke('mail:folders', { accountId: state.accountId }).then((folders) => {
@@ -1899,6 +2166,7 @@ export const useStore = create<State>((set, get) => ({
       }
       case 'mail:sync-progress': {
         const eventAccount = payload?.accountId as string | undefined
+        if (eventAccount) get().resolveToast(`sync-error:${eventAccount}`)
         if (eventAccount && state.accountId && eventAccount !== state.accountId) break
         const done = Number(payload?.done ?? 0)
         const total = Number(payload?.total ?? 0)
@@ -1907,13 +2175,26 @@ export const useStore = create<State>((set, get) => ({
       }
       case 'mail:queued':
         set({ queueCount: payload?.count ?? 0 })
+        if ((payload?.count ?? 0) === 0 && payload?.accountId) {
+          get().resolveToast(`outbox-error:${payload.accountId}`)
+        }
         break
       case 'mail:outbox-error':
-        state.toast('error', `Queued action failed: ${payload?.error ?? 'unknown error'}`)
+        state.toast(
+          'error',
+          `Queued action failed: ${payload?.error ?? 'unknown error'}`,
+          undefined,
+          undefined,
+          {
+            key: payload?.accountId ? `outbox-error:${payload.accountId}` : 'outbox-error'
+          }
+        )
         break
       case 'mail:sync-error':
         set({ syncProgress: null })
-        state.toast('error', payload?.message ?? 'Could not sync mail')
+        state.toast('error', payload?.message ?? 'Could not sync mail', undefined, undefined, {
+          key: payload?.accountId ? `sync-error:${payload.accountId}` : 'sync-error'
+        })
         break
       case 'mail:classification-progress':
         break
@@ -1921,10 +2202,21 @@ export const useStore = create<State>((set, get) => ({
         set((s) => ({ needsReauth: { ...s.needsReauth, [payload.accountId]: true } }))
         state.toast('error', payload.message ?? 'Sign in again', 'Re-sign in', () => {
           void get().reauth(payload.accountId)
-        })
+        }, { key: `auth:${payload.accountId}`, sticky: true })
+        break
+      case 'auth:resolved':
+        set((s) => ({ needsReauth: { ...s.needsReauth, [payload.accountId]: false } }))
+        get().resolveToast(`auth:${payload.accountId}`)
+        get().resolveToast(`sync-error:${payload.accountId}`)
         break
       case 'auth:vault-unavailable':
-        state.toast('error', payload?.message ?? 'Secure token storage is unavailable.')
+        state.toast(
+          'error',
+          payload?.message ?? 'Secure token storage is unavailable.',
+          undefined,
+          undefined,
+          { key: 'auth:vault-unavailable' }
+        )
         break
       case 'accounts:changed':
         void invoke('accounts:list', {}).then((accounts) => set({ accounts: accounts as Account[] }))

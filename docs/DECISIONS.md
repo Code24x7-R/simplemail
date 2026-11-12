@@ -58,6 +58,9 @@ Audited on 2026-11-08 (build host):
 - **Installer**: NSIS, per-user install (`perMachine: false`), `allowToChangeInstallationDirectory: true`.
 - **Updates**: `electron-updater`, generic provider, update URL from config/env; publishing disabled unless `--publish` is passed explicitly.
 - **Demo mode**: `SIMPLEMAIL_DEMO=1` starts in-process mock IMAP/SMTP servers with seeded fixtures and a `demo` account so the full UI can be exercised (and E2E tested) without real credentials. Demo mode is never enabled in a packaged production launch unless the environment variable is set.
+- **Tags are local metadata**: tags live in `message_tags` keyed by account + Message-ID (falling back to `folder:uid`), never written to IMAP keywords or Gmail labels. AI Classify adds the category as a removable tag as well as persisting `category`. Tags survive cache clearing and UIDVALIDITY resets where a Message-ID exists.
+- **Read receipts**: Compose can add `Disposition-Notification-To`. Incoming requests are parsed from `Disposition-Notification-To` / `Return-Receipt-To`; a receipt is only sent after explicit confirmation (or the user's opt-in “Always” setting), is addressed to the message From address rather than an arbitrary header-supplied third party, is recorded once per message, and is sent as an RFC 8098 `multipart/report`.
+- **Attached PST recovery**: `archives:locate` re-points a linked archive at a moved file and re-reads its folder list. Imported archives remain storage-owned and cannot be relocated. Availability is derived from the file on disk after a restart.
 - **Testing profile**: `SIMPLEMAIL_PROFILE` overrides `app.getPath('userData')`; every test run uses an isolated temp profile.
 
 ## Deviation / substitution log

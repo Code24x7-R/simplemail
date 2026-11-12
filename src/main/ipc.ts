@@ -189,6 +189,7 @@ export function registerIpc(deps: IpcDeps): void {
           starredOnly: params.filter === 'starred',
           hasAttachments: params.filter === 'attachments',
           category: params.category,
+          tag: params.tag,
           sort: params.sort
         })
         return {
@@ -199,9 +200,23 @@ export function registerIpc(deps: IpcDeps): void {
             unreadOnly: params.filter === 'unread',
             starredOnly: params.filter === 'starred',
             hasAttachments: params.filter === 'attachments',
-            category: params.category
+            category: params.category,
+            tag: params.tag
           })
         }
+      }
+
+      case 'tags:list':
+        return deps.mail.listTags((data as IpcRequestMap['tags:list']).accountId)
+
+      case 'tags:add': {
+        const params = data as IpcRequestMap['tags:add']
+        return deps.mail.addTag(params.accountId, params.folderPath, params.uid, params.tags)
+      }
+
+      case 'tags:remove': {
+        const params = data as IpcRequestMap['tags:remove']
+        return deps.mail.removeTag(params.accountId, params.folderPath, params.uid, params.tag)
       }
 
       case 'mail:get': {
@@ -279,6 +294,11 @@ export function registerIpc(deps: IpcDeps): void {
       case 'mail:send': {
         const params = data as IpcRequestMap['mail:send']
         return deps.mail.sendMessage(params.accountId, params)
+      }
+
+      case 'mail:sendReceipt': {
+        const params = data as IpcRequestMap['mail:sendReceipt']
+        return deps.mail.sendReadReceipt(params.accountId, params.folderPath, params.uid, params.confirm)
       }
 
       case 'mail:saveDraft': {
@@ -403,6 +423,9 @@ export function registerIpc(deps: IpcDeps): void {
 
       case 'archives:folders':
         return deps.pst.archiveFolders((data as IpcRequestMap['archives:folders']).archiveId)
+
+      case 'archives:locate':
+        return deps.pst.relocate((data as IpcRequestMap['archives:locate']).archiveId)
 
       case 'llm:test':
         return { text: await deps.llm.testConnection() }

@@ -250,3 +250,18 @@ describe('attachment assessment and filename sanitizing', () => {
     expect(sanitizeFilename('a'.repeat(400) + '.pdf').length).toBeLessThanOrEqual(180)
   })
 })
+
+describe('tag search token', () => {
+  it('parses quoted tag filters without turning them into FTS text', () => {
+    const query = parseSearchQuery('tag:"Needs reply" is:unread')
+    expect(query.tags).toEqual(['Needs reply'])
+    expect(query.unread).toBe(true)
+    expect(hasTextFilter(query)).toBe(false)
+    expect(toFtsMatch(query)).toBe('')
+  })
+
+  it('supports multiple tags and the plural alias', () => {
+    const query = parseSearchQuery('tag:work tags:2024')
+    expect(query.tags).toEqual(['work', '2024'])
+  })
+})

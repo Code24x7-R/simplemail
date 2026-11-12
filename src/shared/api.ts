@@ -8,6 +8,7 @@ export type EventChannel =
   | 'mail:sync-error'
   | 'mail:classification-progress'
   | 'auth:needs-reauth'
+  | 'auth:resolved'
   | 'auth:vault-unavailable'
   | 'accounts:changed'
   | 'archives:changed'
@@ -33,6 +34,7 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'mail:sync-error',
   'mail:classification-progress',
   'auth:needs-reauth',
+  'auth:resolved',
   'auth:vault-unavailable',
   'accounts:changed',
   'archives:changed',

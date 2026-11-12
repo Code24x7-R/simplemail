@@ -31,7 +31,12 @@ import {
   isPathInside,
   validateFolderName
 } from '@shared/mail/folders'
-import { parseListUnsubscribe, listIdValue, type HeaderMap } from '@shared/mail/headers'
+import {
+  parseListUnsubscribe,
+  parseReadReceiptRequest,
+  listIdValue,
+  type HeaderMap
+} from '@shared/mail/headers'
 import { emailDomain } from '@shared/mail/addresses'
 import { ruleMatches, validateRuleInput, type RuleInput } from '@shared/mail/rules'
 import { assessSender } from '@shared/sort/assess'
@@ -51,7 +56,7 @@ import type { InlineImageCache } from '../images/inline-cache'
 import type { SmtpClient, SmtpAuthProvider } from '../mail/smtp'
 import { SmtpSendError } from '../mail/smtp'
 import { MailAuthError } from '../mail/imap-provider'
-import { composeRawMessage } from '../mail/mime'
+import { composeDispositionNotification, composeRawMessage } from '../mail/mime'
 import { PROVIDERS } from '@shared/oauth/providers'
 
 export interface MailServiceDeps {
@@ -405,6 +410,7 @@ export class MailService {
       }
     }
     await this.syncAccount(account.id)
+    this.deps.emit('auth:resolved', { accountId: account.id })
     return account
   }
 
@@ -450,6 +456,7 @@ export class MailService {
       this.runtimes.delete(account.id)
     }
     await this.syncAccount(account.id)
+    this.deps.emit('auth:resolved', { accountId })
     return account
   }
 
@@ -520,6 +527,15 @@ export class MailService {
 
   private async ensureConnected(runtime: Runtime): Promise<boolean> {
     if (runtime.connected) return true
+    const wasNeedsReauth = runtime.needsReauth
+    const connected = async (): Promise<boolean> => {
+      runtime.connected = true
+      runtime.needsReauth = false
+      runtime.lastError = undefined
+      this.clearReconnect(runtime)
+      if (wasNeedsReauth) this.deps.emit('auth:resolved', { accountId: runtime.account.id })
+      return true
+    }
     let tokens: TokenSet
     try {
       tokens = await runtime.manager.getAccessToken()
@@ -544,11 +560,7 @@ export class MailService {
           accessToken: tokens.accessToken,
           authType: runtime.account.provider === 'imap' ? 'password' : 'oauth2'
         })
-        runtime.connected = true
-        runtime.needsReauth = false
-        runtime.lastError = undefined
-        this.clearReconnect(runtime)
-        return true
+        return connected()
       } catch (err) {
         runtime.connected = false
         if (err instanceof MailAuthError) {
@@ -563,11 +575,7 @@ export class MailService {
                 accessToken: tokens.accessToken,
                 authType: runtime.account.provider === 'imap' ? 'password' : 'oauth2'
               })
-              runtime.connected = true
-              runtime.needsReauth = false
-              runtime.lastError = undefined
-              this.clearReconnect(runtime)
-              return true
+              return connected()
             } catch (retryErr) {
               // The terminal message below includes the provider reason; avoid a
               // second toast for the same connection attempt.
@@ -859,6 +867,7 @@ export class MailService {
     starredOnly?: boolean
     hasAttachments?: boolean
     category?: Category
+    tag?: string
     sort?: 'newest' | 'oldest' | 'sender' | 'subject'
   }): ReturnType<Repository['listMessages']> {
     return this.deps.repo.listMessages({
@@ -875,12 +884,35 @@ export class MailService {
     starredOnly?: boolean
     hasAttachments?: boolean
     category?: Category
+    tag?: string
   }): number {
     return this.deps.repo.countMessages({
       ...options,
       hidePromotions:
         options.category === 'promotion' ? false : this.deps.settings.get().hidePromotions
     })
+  }
+
+  // ------------------------------------------------------------------- tags
+
+  listTags(accountId: string): Array<{ tag: string; count: number }> {
+    return this.deps.repo.listTags(accountId)
+  }
+
+  addTag(accountId: string, folderPath: string, uid: number, tags: string[]): Array<{ tag: string; count: number }> {
+    if (!this.deps.repo.getAccount(accountId)) throw new Error('Unknown account')
+    if (!this.deps.repo.getFolder(accountId, folderPath)) throw new Error('Message folder not found')
+    this.deps.repo.addTags(accountId, folderPath, uid, tags, this.deps.clock.now())
+    this.deps.emit('mail:updated', { accountId })
+    return this.deps.repo.listTags(accountId)
+  }
+
+  removeTag(accountId: string, folderPath: string, uid: number, tag: string): Array<{ tag: string; count: number }> {
+    if (!this.deps.repo.getAccount(accountId)) throw new Error('Unknown account')
+    if (!this.deps.repo.getFolder(accountId, folderPath)) throw new Error('Message folder not found')
+    this.deps.repo.removeTag(accountId, folderPath, uid, tag)
+    this.deps.emit('mail:updated', { accountId })
+    return this.deps.repo.listTags(accountId)
   }
 
   async getMessage(accountId: string, folderPath: string, uid: number): Promise<MessageDetail> {
@@ -922,10 +954,24 @@ export class MailService {
       flags: flagsFromJson(row.flags_json),
       snippet: row.snippet,
       hasAttachments: Boolean(row.has_attachments),
+      category: (row.category as Category | null) ?? undefined,
+      categoryConfidence: row.category_confidence ?? undefined,
+      tags: this.deps.repo.tagsFor(row.account_id, row.folder_path, row.uid),
+      readReceipt: this.readReceiptState(row),
       headers: {},
       attachments: [],
       sanitizerVersion: SANITIZER_VERSION,
       text: 'This message is not available offline yet. Reconnect to download it.'
+    }
+  }
+
+  private readReceiptState(row: MessageRow & { folder_path: string }): MessageDetail['readReceipt'] {
+    const request = parseReadReceiptRequest(parseHeaders(row.headers_json))
+    if (!request.requested) return undefined
+    return {
+      requested: true,
+      to: request.to,
+      sent: this.deps.repo.hasReadReceipt(row.account_id, row.folder_path, row.uid)
     }
   }
 
@@ -962,6 +1008,10 @@ export class MailService {
       flags: flagsFromJson(row.flags_json),
       snippet: row.snippet,
       hasAttachments: Boolean(row.has_attachments),
+      category: (row.category as Category | null) ?? undefined,
+      categoryConfidence: row.category_confidence ?? undefined,
+      tags: this.deps.repo.tagsFor(row.account_id, row.folder_path, row.uid),
+      readReceipt: this.readReceiptState(row),
       headers,
       attachments: JSON.parse(row.attachments_json) as MessageDetail['attachments'],
       sanitizerVersion: sanitized.version,
@@ -1403,6 +1453,7 @@ export class MailService {
       remoteAttachments?: RemoteAttachmentRef[]
       draftUid?: number
       draftFolderPath?: string
+      requestReadReceipt?: boolean
     }
   ): Promise<{ messageId: string }> {
     const account = this.deps.repo.getAccount(accountId)
@@ -1421,6 +1472,9 @@ export class MailService {
       text: input.text,
       inReplyTo: input.inReplyTo,
       references: input.references,
+      ...(input.requestReadReceipt
+        ? { headers: { 'Disposition-Notification-To': account.email } }
+        : {}),
       attachments
     }
     const auth: SmtpAuthProvider = {
@@ -1465,6 +1519,61 @@ export class MailService {
     return { messageId: sent.messageId }
   }
 
+  /** Sends an RFC 8098 read receipt after the user explicitly confirms it. */
+  async sendReadReceipt(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+    confirm: boolean
+  ): Promise<{ sent: boolean; to: string }> {
+    if (!confirm) throw new Error('Sending a read receipt needs confirmation')
+    if (this.deps.settings.get().readReceipts === 'never') {
+      throw new Error('Read receipts are turned off in Settings')
+    }
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const row = this.deps.repo.getMessageRow(accountId, folderPath, uid)
+    if (!row) throw new Error('Message not found')
+    const request = parseReadReceiptRequest(parseHeaders(row.headers_json))
+    if (!request.requested) throw new Error('The sender did not request a read receipt')
+    if (this.deps.repo.hasReadReceipt(accountId, folderPath, uid)) {
+      throw new Error('A read receipt was already sent for this message')
+    }
+    const sender = (JSON.parse(row.from_json) as MailAddress[])[0]?.address
+    if (!sender) throw new Error('The sender address is missing')
+    // Never send to an arbitrary third party supplied only by headers: the
+    // receipt goes back to the message's From address.
+    const to = sender
+    const raw = composeDispositionNotification({
+      from: account.email,
+      to,
+      subject: `Read receipt: ${row.subject || '(no subject)'}`,
+      originalMessageId: row.message_id,
+      originalSubject: row.subject,
+      originalDate: row.date
+    })
+    const runtime = await this.runtimeFor(account)
+    const auth: SmtpAuthProvider = {
+      getToken: () => runtime.manager.getAccessToken(),
+      refresh: () => runtime.manager.refreshNow()
+    }
+    const smtp = this.deps.createSmtp(account, auth)
+    await smtp.send(
+      {
+        accountId,
+        from: { address: account.email, name: account.displayName },
+        to: [{ address: to }],
+        subject: `Read receipt: ${row.subject || '(no subject)'}`,
+        text: '',
+        raw
+      },
+      account.username ?? account.email
+    )
+    this.deps.repo.markReadReceipt(accountId, folderPath, uid, this.deps.clock.now())
+    this.deps.emit('mail:updated', { accountId })
+    return { sent: true, to }
+  }
+
   // ------------------------------------------------------------------ search
 
   search(accountId: string | undefined, rawQuery: string, limit = 100): ReturnType<Repository['search']> {
@@ -1481,6 +1590,7 @@ export class MailService {
       isSubscription: query.isSubscription,
       isPromo: query.isPromo,
       list: query.list,
+      tags: query.tags,
       limit
     })
   }
@@ -1531,6 +1641,9 @@ export class MailService {
       ['llm'],
       CLASSIFIER_VERSION
     )
+    // The assistant's category is also a local tag, so it is visible and can be
+    // removed by hand without touching the server.
+    this.deps.repo.addCategoryTag(accountId, folderPath, uid, category, this.deps.clock.now())
     this.deps.emit('mail:updated', { accountId })
   }
 
@@ -1586,8 +1699,12 @@ export class MailService {
     hasHttps: boolean
     folderPath: string
     uid: number
+    requestedAt?: number
   }> {
     const rows = this.deps.repo.subscriptionAggregates(accountId)
+    const requested = new Map(
+      this.deps.repo.listUnsubscribes(accountId).map((row) => [row.senderKey, row.requestedAt])
+    )
     return rows.map((row) => {
       const messageRow = this.deps.repo.getMessageRow(accountId, row.folderPath, row.uid)
       const headers = parseHeaders(messageRow?.headers_json ?? null)
@@ -1606,7 +1723,10 @@ export class MailService {
         hasMailto: Boolean(info.mailto),
         hasHttps: Boolean(info.https),
         folderPath: row.folderPath,
-        uid: row.uid
+        uid: row.uid,
+        ...(requested.get(senderKey([{ address: row.address }]))
+          ? { requestedAt: requested.get(senderKey([{ address: row.address }])) }
+          : {})
       }
     })
   }

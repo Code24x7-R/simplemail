@@ -60,7 +60,8 @@ export const ipcRequest = {
     unreadOnly: z.boolean().optional(),
     filter: z.enum(['all', 'unread', 'starred', 'attachments']).default('all'),
     sort: z.enum(['newest', 'oldest', 'sender', 'subject']).default('newest'),
-    category: z.enum(['personal', 'transactional', 'subscription', 'promotion', 'notification']).optional()
+    category: z.enum(['personal', 'transactional', 'subscription', 'promotion', 'notification']).optional(),
+    tag: z.string().trim().min(1).max(40).optional()
   }),
   'mail:get': z.object({
     accountId: id.optional(),
@@ -125,8 +126,10 @@ export const ipcRequest = {
       .max(20)
       .optional(),
     draftUid: uid.optional(),
-    draftFolderPath: folderPath.optional()
+    draftFolderPath: folderPath.optional(),
+    requestReadReceipt: z.boolean().optional()
   }),
+  'mail:sendReceipt': z.object({ accountId: id, folderPath, uid, confirm: z.boolean() }),
   'mail:saveDraft': z.object({
     accountId: id,
     draftUid: uid.optional(),
@@ -184,6 +187,14 @@ export const ipcRequest = {
     uid,
     scope: z.enum(['message', 'sender'])
   }),
+  'tags:list': z.object({ accountId: id }),
+  'tags:add': z.object({
+    accountId: id,
+    folderPath,
+    uid,
+    tags: z.array(z.string().trim().min(1).max(40)).min(1).max(20)
+  }),
+  'tags:remove': z.object({ accountId: id, folderPath, uid, tag: z.string().trim().min(1).max(40) }),
   'sort:suggest': z.object({ accountId: id, folderPath, uids }),
   'sort:classify': z.object({ accountId: id, force: z.boolean().optional() }),
   'sort:subscriptions': z.object({ accountId: id }),
@@ -205,6 +216,7 @@ export const ipcRequest = {
   'pst:remove': z.object({ archiveId: id, confirm: z.boolean() }),
   'archives:list': z.object({}),
   'archives:folders': z.object({ archiveId: id }),
+  'archives:locate': z.object({ archiveId: id }),
   'llm:test': z.object({}),
   'llm:run': z.object({
     kind: z.enum(['summarize', 'suggestReply', 'classify', 'draft']),

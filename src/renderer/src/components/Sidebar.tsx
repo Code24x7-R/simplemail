@@ -36,10 +36,13 @@ export function Sidebar() {
   const openCompose = useStore((s) => s.openCompose)
   const pickPst = useStore((s) => s.pickPst)
   const requestRemoveArchive = useStore((s) => s.requestRemoveArchive)
+  const locateArchive = useStore((s) => s.locateArchive)
   const openFolderDialog = useStore((s) => s.openFolderDialog)
   const openImapDialog = useStore((s) => s.openImapDialog)
   const deleteFolder = useStore((s) => s.deleteFolder)
   const setView = useStore((s) => s.setView)
+  const tags = useStore((s) => s.tags)
+  const setTagFilter = useStore((s) => s.setTagFilter)
   const toast = useStore((s) => s.toast)
   const [showAdd, setShowAdd] = useState(false)
   const [archiveFolders, setArchiveFolders] = useState<Record<string, Array<{ path: string; name: string; depth: number; messageCount: number }>>>({})
@@ -319,6 +322,26 @@ export function Sidebar() {
           <span className="flex-1 truncate">Promotions</span>
         </button>
 
+        {tags.length > 0 && (
+          <>
+            <div className="mt-3 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Tags
+            </div>
+            {tags.map((entry) => (
+              <button
+                key={entry.tag}
+                onClick={() => void setTagFilter(entry.tag)}
+                className="mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12.5px] hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                title={`Show all mail tagged “${entry.tag}”`}
+              >
+                <span className="w-4 text-center text-[10px] text-blue-600">◆</span>
+                <span className="flex-1 truncate">{entry.tag}</span>
+                <span className="text-[10px] text-slate-500">{entry.count}</span>
+              </button>
+            ))}
+          </>
+        )}
+
         {archives.length > 0 && (
           <>
             <div className="mt-3 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -336,8 +359,25 @@ export function Sidebar() {
                     <span className="min-w-0 flex-1 truncate" title={archive.sourcePath}>
                       {archive.name}
                     </span>
-                    <span className="text-[10px] text-slate-500">{archive.mode === 'attach' ? 'linked' : 'imported'}</span>
+                    <span
+                      className={`text-[10px] ${archive.mode === 'attach' && !archive.available ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500'}`}
+                    >
+                      {archive.mode === 'attach'
+                        ? archive.available
+                          ? 'linked'
+                          : 'file missing'
+                        : 'imported'}
+                    </span>
                   </button>
+                  {archive.mode === 'attach' && !archive.available && (
+                    <button
+                      className="mr-1 rounded border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-900 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-100 dark:hover:bg-amber-950"
+                      aria-label={`Locate the PST file for ${archive.name}`}
+                      onClick={() => void locateArchive(archive)}
+                    >
+                      Locate…
+                    </button>
+                  )}
                   <button
                     className="mr-1 rounded px-1.5 py-1 text-[11px] text-slate-400 opacity-60 hover:bg-red-50 hover:text-red-700 hover:opacity-100 focus:opacity-100 dark:hover:bg-red-950 dark:hover:text-red-300"
                     aria-label={

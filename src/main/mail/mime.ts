@@ -174,6 +174,7 @@ export interface ComposeInput {
   html?: string
   inReplyTo?: string
   references?: string[]
+  headers?: Record<string, string>
   attachments?: Array<{ filename: string; content: Uint8Array; contentType: string }>
 }
 
@@ -195,6 +196,7 @@ export async function composeRawMessage(input: ComposeInput): Promise<Buffer> {
     html: input.html,
     inReplyTo: input.inReplyTo,
     references: input.references,
+    headers: input.headers,
     attachments: input.attachments?.map((a) => ({
       filename: a.filename,
       content: Buffer.from(a.content),
@@ -207,6 +209,71 @@ export async function composeRawMessage(input: ComposeInput): Promise<Buffer> {
       else resolve(message)
     })
   })
+}
+
+export interface DispositionNotificationInput {
+  from: string
+  to: string
+  subject: string
+  originalMessageId: string
+  originalSubject: string
+  originalDate: number
+}
+
+function headerSafe(value: string): string {
+  return String(value).replace(/[\r\n]+/g, ' ').slice(0, 900)
+}
+
+/**
+ * Builds an RFC 8098 message/disposition-notification report. Kept separate
+ * from MailComposer because report-type=multipart/report is not a standard
+ * MailComposer option.
+ */
+export function composeDispositionNotification(input: DispositionNotificationInput): Buffer {
+  const boundary = `simplemail-${stableNotificationId(input.originalMessageId)}`
+  const messageId = `<${stableNotificationId(`${input.originalMessageId}:${input.to}`)}@simplemail.local>`
+  const original = input.originalMessageId
+    ? `<${input.originalMessageId.replace(/^<|>$/g, '')}>`
+    : ''
+  const lines = [
+    `From: ${headerSafe(input.from)}`,
+    `To: ${headerSafe(input.to)}`,
+    `Subject: ${headerSafe(input.subject)}`,
+    `Date: ${new Date().toUTCString()}`,
+    `Message-ID: ${messageId}`,
+    'Auto-Submitted: auto-replied',
+    'X-SimpleMail-Read-Receipt: 1',
+    ...(original ? [`In-Reply-To: ${original}`, `References: ${original}`] : []),
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/report; report-type=disposition-notification; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/plain; charset=utf-8',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    `A read receipt was sent for "${headerSafe(input.originalSubject)}"`,
+    `(received ${new Date(input.originalDate || Date.now()).toUTCString()}).`,
+    '',
+    `--${boundary}`,
+    'Content-Type: message/disposition-notification',
+    '',
+    'Reporting-UA: SimpleMail',
+    `Final-Recipient: rfc822; ${headerSafe(input.to)}`,
+    `Original-Message-ID: ${original || 'unknown'}`,
+    'Disposition: manual-action/MDN-sent-manually; displayed',
+    '',
+    `--${boundary}--`,
+    ''
+  ]
+  return Buffer.from(lines.join('\r\n'), 'utf8')
+}
+
+function stableNotificationId(value: string): string {
+  let hash = 0
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 31 + value.charCodeAt(i)) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
 }
 
 /** Parses a raw header block into a lowercase header map. */

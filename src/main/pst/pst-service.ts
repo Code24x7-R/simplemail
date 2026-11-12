@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, open, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   Clock,
@@ -54,6 +55,7 @@ const PST_MAGIC = Buffer.from('!BDN', 'ascii')
  */
 export class PstService {
   private readonly attached = new Map<string, PstReader>()
+  private readonly attachedMailCounts = new Map<string, Map<string, number>>()
   private readonly stores = new Map<string, ArchiveStore>()
   private readonly cancelled = new Set<string>()
   private readonly running = new Set<string>()
@@ -143,7 +145,10 @@ export class PstService {
       skipped: JSON.parse(String(row.skipped_json ?? '{}')) as Record<string, number>,
       createdAt: Number(row.created_at ?? 0),
       complete: store ? store.getMeta('complete') === '1' : true,
-      available: mode === 'import' ? true : this.attached.has(id)
+      available:
+        mode === 'import'
+          ? true
+          : this.attached.has(id) || existsSync(String(row.source_path ?? ''))
     }
   }
 
@@ -182,6 +187,48 @@ export class PstService {
     })
     this.deps.emit('archives:changed', {})
     return { archive: this.archiveInfo(this.deps.repo.getArchive(archiveId) ?? {}), scan }
+  }
+
+  /**
+   * Re-points an attached archive at a moved/copied PST file. The old reader is
+   * closed first so the file can be reopened even when Outlook has it locked on
+   * a different drive. Imported archives are storage-owned and cannot relocate.
+   */
+  async relocate(archiveId: string, path?: string): Promise<{ archive: ArchiveInfo; cancelled: boolean }> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) !== 'attach') {
+      throw new Error('Only linked (read-only) PST archives can be relocated')
+    }
+    const chosen = path ?? (await this.deps.pickFile())
+    if (!chosen) return { archive: this.archiveInfo(row), cancelled: true }
+    await this.validatePath(chosen)
+    const previous = this.attached.get(archiveId)
+    if (previous) await previous.close().catch(() => {})
+    this.attached.delete(archiveId)
+    let reader: PstReader | null = null
+    let scan: PstScanResult
+    try {
+      reader = await this.deps.createReader(chosen)
+      scan = await reader.open(chosen)
+    } catch (err) {
+      await reader?.close().catch(() => {})
+      throw new Error(this.describeReaderError(err))
+    }
+    this.attached.set(archiveId, reader)
+    this.attachedMailCounts.delete(archiveId)
+    const name = chosen.split(/[\\/]/).pop() ?? 'Outlook archive'
+    this.deps.repo.updateArchiveSource({
+      id: archiveId,
+      name,
+      sourcePath: chosen,
+      pstFormat: scan.format,
+      totalMessages: scan.totalMessages,
+      mailMessages: scan.mailMessages,
+      skipped: scan.skippedClasses
+    })
+    this.deps.emit('archives:changed', { archiveId })
+    return { archive: this.archiveInfo(this.deps.repo.getArchive(archiveId) ?? {}), cancelled: false }
   }
 
   async import(path: string, folderSubset?: string[]): Promise<{ archiveId: string; resume: boolean }> {
@@ -378,6 +425,7 @@ export class PstService {
       await reader.close().catch(() => {})
       this.attached.delete(archiveId)
     }
+    this.attachedMailCounts.delete(archiveId)
     const store = this.stores.get(archiveId)
     if (store) {
       store.close()
@@ -436,8 +484,24 @@ export class PstService {
     if (!row) throw new Error('Archive not found')
     if (String(row.mode) === 'import') return this.store(archiveId).countMessages(folderPath)
     const reader = await this.readerFor(archiveId)
-    const folders = await reader.folders()
-    return folders.find((f) => f.path === folderPath)?.messageCount ?? 0
+    let counts = this.attachedMailCounts.get(archiveId)
+    if (!counts) {
+      counts = new Map()
+      this.attachedMailCounts.set(archiveId, counts)
+    }
+    const cached = counts.get(folderPath)
+    if (cached != null) return cached
+    let total = 0
+    let index = 0
+    while (index < 100_000) {
+      const page = await reader.listMessages(folderPath, index, 500)
+      if (!page.length) break
+      total += page.filter((item) => isMailMessageClass(item.messageClass)).length
+      index += page.length
+      if (page.length < 500) break
+    }
+    counts.set(folderPath, total)
+    return total
   }
 
   async archiveMessages(
@@ -452,11 +516,22 @@ export class PstService {
       return this.store(archiveId).listMessages(folderPath, offset, limit)
     }
     const reader = await this.readerFor(archiveId)
-    const items = await reader.listMessages(folderPath, offset, limit * 2)
-    return items
-      .filter((item) => isMailMessageClass(item.messageClass))
-      .slice(0, limit)
-      .map((item) => ({
+    // Offsets are in *mail* items, but the reader pages over every item in the
+    // folder (contacts, appointments, …). Scan forward so pagination stays
+    // correct instead of silently skipping messages.
+    const collected: import('@shared/types').PstItemSummary[] = []
+    const need = offset + limit
+    let index = 0
+    while (collected.length < need && index < 100_000) {
+      const page = await reader.listMessages(folderPath, index, 500)
+      if (!page.length) break
+      for (const item of page) {
+        if (isMailMessageClass(item.messageClass)) collected.push(item)
+      }
+      index += page.length
+      if (page.length < 500) break
+    }
+    return collected.slice(offset, offset + limit).map((item) => ({
         id: item.uid,
         accountId: 'archive',
         folderPath: item.folderPath,

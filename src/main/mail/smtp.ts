@@ -73,18 +73,21 @@ export class SmtpClient {
   }
 
   async send(message: OutgoingMessage, fromUser: string): Promise<{ messageId: string; raw: Uint8Array }> {
-    const raw = await composeRawMessage({
-      from: message.from.address,
-      to: message.to.map((a) => a.address),
-      cc: message.cc?.map((a) => a.address),
-      bcc: message.bcc?.map((a) => a.address),
-      subject: message.subject,
-      text: message.text,
-      html: message.html,
-      inReplyTo: message.inReplyTo,
-      references: message.references,
-      attachments: message.attachments
-    })
+    const raw = message.raw
+      ? Buffer.from(message.raw)
+      : await composeRawMessage({
+          from: message.from.address,
+          to: message.to.map((a) => a.address),
+          cc: message.cc?.map((a) => a.address),
+          bcc: message.bcc?.map((a) => a.address),
+          subject: message.subject,
+          text: message.text,
+          html: message.html,
+          inReplyTo: message.inReplyTo,
+          references: message.references,
+          headers: message.headers,
+          attachments: message.attachments
+        })
     const envelope = {
       from: message.from.address,
       to: [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].map((a) => a.address)

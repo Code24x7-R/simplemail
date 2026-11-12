@@ -282,6 +282,27 @@ describe('sending', () => {
     expect(imap.mailboxes.get('Sent')!.messages.length).toBe(sentFolderBefore + 1)
   })
 
+  it('adds Disposition-Notification-To only when a receipt is requested', async () => {
+    const before = smtp.messages.length
+    await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'Receipt requested',
+      text: 'Please confirm',
+      requestReadReceipt: true
+    })
+    expect(smtp.messages.length).toBe(before + 1)
+    expect(smtp.messages.at(-1)!.raw.toString()).toContain(
+      'Disposition-Notification-To: demo@simplemail.test'
+    )
+
+    await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'No receipt',
+      text: 'Ordinary mail'
+    })
+    expect(smtp.messages.at(-1)!.raw.toString()).not.toContain('Disposition-Notification-To')
+  })
+
   it('rejects invalid recipients before touching the network', async () => {
     const before = smtp.messages.length
     await expect(
@@ -523,5 +544,98 @@ describe('IDLE connection recovery', () => {
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(imap.connections).toBeGreaterThan(before)
     await mail.syncAccount(account.id, ['INBOX'])
+  })
+})
+
+describe('local tags', () => {
+  it('adds, counts, filters and removes tags without changing the folder', () => {
+    const before = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })
+    const target = before.find((row) => !row.category) ?? before[0]
+    expect(target).toBeTruthy()
+    expect(target.tags ?? []).toEqual([])
+
+    mail.addTag(account.id, 'INBOX', target.uid, ['Needs reply', 'needs reply', '  '])
+    const stack = mail.listMessages({ accountId: account.id, tag: 'needs reply' })
+    expect(stack.map((row) => row.uid)).toContain(target.uid)
+    expect(stack.find((row) => row.uid === target.uid)?.tags).toEqual(['Needs reply'])
+    expect(mail.listTags(account.id).find((row) => row.tag === 'Needs reply')?.count).toBe(1)
+
+    // The tag is local metadata; the message stays in the same folder.
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })).toHaveLength(
+      before.length
+    )
+
+    mail.removeTag(account.id, 'INBOX', target.uid, 'needs reply')
+    expect(mail.listMessages({ accountId: account.id, tag: 'Needs reply' })).toEqual([])
+    expect(mail.listTags(account.id).some((row) => row.tag === 'Needs reply')).toBe(false)
+  })
+
+  it('stores the assistant category as a removable tag', async () => {
+    const inbox = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })
+    const target = inbox[inbox.length - 1]
+    expect(target).toBeTruthy()
+    mail.setCategory(account.id, 'INBOX', target.uid, 'notification')
+    const detail = await mail.getMessage(account.id, 'INBOX', target.uid)
+    expect(detail.category).toBe('notification')
+    expect(detail.tags).toContain('notification')
+    expect(mail.listTags(account.id).some((row) => row.tag === 'notification')).toBe(true)
+  })
+})
+
+describe('read receipts', () => {
+  it('sends one confirmed MDN to the original sender and records it', async () => {
+    const folder = repo.getFolder(account.id, 'INBOX')!
+    const uid = 900
+    repo.upsertHeaders(
+      account.id,
+      'INBOX',
+      folder.uidValidity ?? 0,
+      [
+        {
+          uid,
+          messageId: 'receipt-source@list.test',
+          subject: 'Please confirm',
+          from: [{ name: 'Alice', address: 'alice@friend.test' }],
+          to: [{ address: EMAIL }],
+          date: Date.UTC(2024, 4, 1),
+          size: 500,
+          flags: {
+            seen: false,
+            flagged: false,
+            answered: false,
+            deleted: false,
+            draft: false,
+            junk: false,
+            notJunk: false
+          },
+          hasAttachments: false,
+          snippet: 'Please confirm you saw this',
+          references: [],
+          headers: {
+            'disposition-notification-to': ['Alice <alice@friend.test>'],
+            'message-id': ['<receipt-source@list.test>']
+          }
+        }
+      ],
+      Date.UTC(2024, 4, 1)
+    )
+
+    const detail = await mail.getMessage(account.id, 'INBOX', uid)
+    expect(detail.readReceipt).toEqual({ requested: true, to: 'alice@friend.test', sent: false })
+
+    const before = smtp.messages.length
+    const result = await mail.sendReadReceipt(account.id, 'INBOX', uid, true)
+    expect(result).toEqual({ sent: true, to: 'alice@friend.test' })
+    expect(smtp.messages.length).toBe(before + 1)
+    const raw = smtp.messages.at(-1)!.raw.toString()
+    expect(raw).toContain('multipart/report; report-type=disposition-notification')
+    expect(raw).toContain('Original-Message-ID: <receipt-source@list.test>')
+
+    await expect(mail.sendReadReceipt(account.id, 'INBOX', uid, true)).rejects.toThrow(
+      /already sent/i
+    )
+    await expect(mail.sendReadReceipt(account.id, 'INBOX', uid, false)).rejects.toThrow(
+      /confirmation/i
+    )
   })
 })

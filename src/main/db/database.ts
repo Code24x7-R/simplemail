@@ -181,6 +181,27 @@ export const migrations: Migration[] = [
       if (!names.has('imap_json')) db.exec(`ALTER TABLE accounts ADD COLUMN imap_json TEXT`)
       if (!names.has('smtp_json')) db.exec(`ALTER TABLE accounts ADD COLUMN smtp_json TEXT`)
     }
+  },
+  {
+    version: 4,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS message_tags (
+          account_id TEXT NOT NULL,
+          message_key TEXT NOT NULL,
+          tag TEXT NOT NULL COLLATE NOCASE,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (account_id, message_key, tag)
+        );
+        CREATE INDEX IF NOT EXISTS idx_message_tags_tag ON message_tags(account_id, tag);
+        CREATE TABLE IF NOT EXISTS read_receipts (
+          account_id TEXT NOT NULL,
+          message_key TEXT NOT NULL,
+          sent_at INTEGER NOT NULL,
+          PRIMARY KEY (account_id, message_key)
+        );
+      `)
+    }
   }
 ]
 

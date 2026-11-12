@@ -11,6 +11,18 @@ function formatFull(ts: number): string {
   return ts ? new Date(ts).toLocaleString() : ''
 }
 
+function headerEntries(headers: Record<string, string[]>): Array<[string, string]> {
+  return Object.entries(headers ?? {})
+    .map(([name, values]) => [name, Array.isArray(values) ? values.join('\n') : String(values)] as [string, string])
+    .sort(([a], [b]) => a.localeCompare(b))
+}
+
+function headerText(headers: Record<string, string[]>): string {
+  return headerEntries(headers)
+    .map(([name, value]) => `${name}: ${value}`)
+    .join('\n')
+}
+
 export function ReadingPane({ dark }: { dark: boolean }) {
   const detail = useStore((s) => s.detail)
   const loading = useStore((s) => s.loadingDetail)
@@ -38,10 +50,21 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const editDraft = useStore((s) => s.editDraft)
   const threading = useStore((s) => s.settings.threading)
   const messages = useStore((s) => s.messages)
+  const tags = useStore((s) => s.tags)
+  const addTag = useStore((s) => s.addTag)
+  const removeTag = useStore((s) => s.removeTag)
+  const setTagFilter = useStore((s) => s.setTagFilter)
+  const sendReceipt = useStore((s) => s.sendReceipt)
   const [showInlineImages, setShowInlineImages] = useState(false)
+  const [showHeaders, setShowHeaders] = useState(false)
+  const [tagDraft, setTagDraft] = useState('')
+  const [receiptDismissed, setReceiptDismissed] = useState(false)
 
   useEffect(() => {
     setShowInlineImages(false)
+    setShowHeaders(false)
+    setTagDraft('')
+    setReceiptDismissed(false)
   }, [detail?.uid, detail?.archiveId, detail?.folderPath])
 
   if (loading) {
@@ -232,6 +255,14 @@ export function ReadingPane({ dark }: { dark: boolean }) {
             <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => openCompose({ mode: 'forward' })}>
               Forward
             </button>
+            <button
+              className={`rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 ${showHeaders ? 'font-semibold' : ''}`}
+              aria-expanded={showHeaders}
+              aria-label={showHeaders ? 'Hide message headers' : 'Show message headers'}
+              onClick={() => setShowHeaders((value) => !value)}
+            >
+              {showHeaders ? 'Hide headers' : 'Headers'}
+            </button>
             {!isArchive && (
               <>
                 <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void openMove()}>
@@ -250,6 +281,31 @@ export function ReadingPane({ dark }: { dark: boolean }) {
             )}
           </div>
         </div>
+
+        {showHeaders && (
+          <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-slate-700 dark:bg-slate-950" aria-label="Message headers">
+            <div className="mb-1 flex items-center justify-between">
+              <span className="font-semibold uppercase tracking-wide text-slate-500">Internet headers</span>
+              <button
+                className="rounded px-1.5 py-0.5 text-[10.5px] text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                onClick={() => void navigator.clipboard?.writeText(headerText(detail.headers))}
+              >
+                Copy all
+              </button>
+            </div>
+            <dl className="max-h-56 overflow-auto font-mono text-[10.5px] leading-relaxed">
+              {headerEntries(detail.headers).map(([name, value]) => (
+                <div key={name} className="flex gap-2 border-b border-slate-100 py-0.5 last:border-0 dark:border-slate-800">
+                  <dt className="w-44 shrink-0 break-all text-slate-500">{name}</dt>
+                  <dd className="min-w-0 flex-1 break-all whitespace-pre-wrap text-slate-800 dark:text-slate-200">{value}</dd>
+                </div>
+              ))}
+              {!headerEntries(detail.headers).length && (
+                <p className="text-slate-500">No headers were stored for this message.</p>
+              )}
+            </dl>
+          </div>
+        )}
 
         {threadMessages.length > 1 && (
           <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 text-[10.5px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
@@ -285,6 +341,35 @@ export function ReadingPane({ dark }: { dark: boolean }) {
                 <li key={`${reason.code}-${index}`}>{reason.message}</li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {!isArchive && detail.readReceipt?.requested && !receiptDismissed && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-[11.5px] text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100">
+            <span>
+              {detail.readReceipt.sent
+                ? 'A read receipt has been sent to the sender.'
+                : 'The sender asked for a read receipt.'}
+              {settings.readReceipts === 'never' && !detail.readReceipt.sent
+                ? ' Sending receipts is turned off in Settings.'
+                : ''}
+            </span>
+            {!detail.readReceipt.sent && settings.readReceipts !== 'never' && (
+              <span className="flex gap-1">
+                <button
+                  className="rounded border border-blue-300 px-2 py-0.5 text-[10.5px] font-medium hover:bg-blue-100 dark:border-blue-800 dark:hover:bg-blue-900"
+                  onClick={() => void sendReceipt()}
+                >
+                  Send receipt
+                </button>
+                <button
+                  className="rounded border border-blue-300 px-2 py-0.5 text-[10.5px] hover:bg-blue-100 dark:border-blue-800 dark:hover:bg-blue-900"
+                  onClick={() => setReceiptDismissed(true)}
+                >
+                  Don’t send
+                </button>
+              </span>
+            )}
           </div>
         )}
 
@@ -324,6 +409,57 @@ export function ReadingPane({ dark }: { dark: boolean }) {
             </span>
           )}
         </div>
+
+        {!isArchive && (
+          <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 dark:border-slate-800">
+            <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Tags</span>
+            {(detail.tags ?? []).map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-0.5 rounded-full bg-blue-50 pl-2 text-[10.5px] text-blue-900 dark:bg-blue-950/60 dark:text-blue-100"
+              >
+                <button className="hover:underline" onClick={() => void setTagFilter(tag)} title={`Show all mail tagged ${tag}`}>
+                  {tag}
+                </button>
+                <button
+                  className="rounded-full px-1 text-[10px] opacity-60 hover:bg-blue-100 hover:opacity-100 dark:hover:bg-blue-900"
+                  aria-label={`Remove tag ${tag}`}
+                  onClick={() => void removeTag(tag)}
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+            <form
+              className="flex items-center gap-1"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const value = tagDraft.trim()
+                if (!value) return
+                void addTag(value)
+                setTagDraft('')
+              }}
+            >
+              <input
+                className="w-32 rounded border border-slate-300 px-1.5 py-0.5 text-[10.5px] dark:border-slate-700 dark:bg-slate-950"
+                aria-label="Add a tag"
+                list="simplemail-tag-options"
+                placeholder="Add tag…"
+                maxLength={40}
+                value={tagDraft}
+                onChange={(event) => setTagDraft(event.target.value)}
+              />
+              <button className="rounded border px-1.5 py-0.5 text-[10.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" type="submit">
+                Add
+              </button>
+            </form>
+            <datalist id="simplemail-tag-options">
+              {tags.map((entry) => (
+                <option key={entry.tag} value={entry.tag} />
+              ))}
+            </datalist>
+          </div>
+        )}
 
         <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 dark:border-slate-800">
           <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Assistant</span>

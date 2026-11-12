@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PstService } from '@main/pst/pst-service'
@@ -116,6 +116,27 @@ describe('PST scanning and attach', () => {
     const detail = await current.service.archiveMessage(attached.archive.id, messages[0].uid)
     expect(detail.html ?? detail.text).toBeTruthy()
     expect(detail.html ?? '').not.toContain('<script')
+  })
+
+  it('marks a missing linked file as unavailable and relocates it', async () => {
+    const { service, dir } = (current = harness({ total: 30 }))
+    const original = pstFile(dir, 'legacy.pst')
+    const attached = await service.attach(original)
+    expect(service.listArchives()[0].available).toBe(true)
+
+    unlinkSync(original)
+    // Simulate an app restart: the in-memory reader is gone, so availability
+    // must be derived from the file on disk.
+    await service.close()
+    expect(service.listArchives()[0].available).toBe(false)
+
+    const moved = pstFile(dir, 'moved.pst')
+    const result = await service.relocate(attached.archive.id, moved)
+    expect(result.cancelled).toBe(false)
+    expect(result.archive.sourcePath).toBe(moved)
+    expect(result.archive.available).toBe(true)
+    const folders = await service.archiveFolders(attached.archive.id)
+    expect(folders.length).toBeGreaterThan(1)
   })
 })
 
