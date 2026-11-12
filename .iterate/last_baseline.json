@@ -1,6 +1,6 @@
 {
-  "taken_at": "2026-11-11T11:32:00+00:00",
-  "head": "6b99ec24b86b6d7ce0221ab2720a9e4ddfbdf1b0",
+  "taken_at": "2026-11-11T11:34:30+00:00",
+  "head": "a1c978284a12447d15683a1ca972887c74c02151",
   "clean": true,
   "command": "npm run verify (split: lint, typecheck, vitest --coverage, vitest integration, build, playwright)",
   "exit_code": 0,
