@@ -8,7 +8,10 @@ Updated: 2026-11-08. This file is the resumable checklist for the build.
 - Electron 45.2.3, better-sqlite3 13.0.3 rebuilt for the Electron ABI.
 - Interactive desktop session available; Playwright Electron E2E runs here.
 - Verified here: unit, integration, E2E, packaged app launch, NSIS build.
-- Not verified here: real Google/Microsoft consent, real IMAP/SMTP servers, real Outlook PST
+- Manually confirmed 2026-11-15: older-mail backfill and list pagination against Gmail and
+  additional real IMAP accounts (the reporting user confirmed pre-October 2026 mail appears).
+- Not verified here: real Google/Microsoft consent flows beyond the backfill account,
+  real SMTP send flows, other real IMAP provider quirks, real Outlook PST
   files, real update feed, code signing, GitHub Actions runners, install/upgrade of the NSIS
   package (built, not installed).
 

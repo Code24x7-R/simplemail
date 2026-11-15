@@ -713,3 +713,6 @@ autocomplete, and quick list filters.
 - **Bounds:** the first paint remains the newest 500 headers; backfill is sequential, yields between
   batches, and is idempotent (`upsertHeaders`). A sparse UID space stops once the cached count
   matches the server count rather than walking empty numeric gaps.
+- **Manual confirmation (2026-11-15):** the reporting user verified the fix in the running app
+  against Gmail and additional real IMAP accounts: mail older than the previous newest-500 window
+  (including pre-October 2026 mail) now appears, and older pages load in the list.

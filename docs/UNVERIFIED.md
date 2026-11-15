@@ -1,6 +1,6 @@
 # SimpleMail — Unverified work register
 
-Updated: 2026-11-11. This is the single list of items that are **not** proven by this
+Updated: 2026-11-15. This is the single list of items that are **not** proven by this
 build host. Each row has a stable ID, the reason it is open, and the exact check that
 turns it into `manual-pass`, `automated-pass`, `failed`, or `obsolete`.
 
@@ -14,6 +14,12 @@ Status vocabulary (same as `docs/EVIDENCE.md`):
 
 > Rule: never change a row to `manual-pass` without recording **what** was done,
 > **when**, and **on which provider/file/version**.
+
+## Recently closed real-environment checks
+
+| ID | Item | Evidence |
+|---|---|---|
+| UV-MAIL-05 | Real IMAP older-mail backfill and list pagination (`MAIL-03`, `BACKFILL-01`) | **manual-pass 2026-11-15.** The reporting user confirmed in the running app, against Gmail and additional real IMAP accounts, that mail older than the previous newest-500 window (including pre-October 2026 mail) now appears and older pages load in the list. Automated coverage remains the 620-message mock-IMAP integration test and unit/component pagination tests. |
 
 ---
 
