@@ -60,7 +60,21 @@ async function bootstrap(): Promise<void> {
   await mkdir(dataDir(), { recursive: true })
   await mkdir(archivesDir(), { recursive: true })
 
-  const db = openDatabase(dbPath())
+  const db = openDatabase(dbPath(), {
+    integrityCheck: true,
+    onRecovery: (info) => {
+      logger.warn('local cache was corrupt and has been backed up', {
+        backup: info.backupPath,
+        reason: info.reason
+      })
+      void dialog.showMessageBox({
+        type: 'warning',
+        title: 'SimpleMail cache recovered',
+        message: 'The local mail cache was damaged and has been rebuilt.',
+        detail: `A copy of the damaged database was kept at ${info.backupPath}. Message bodies will download again as you open mail.`
+      })
+    }
+  })
   const repo = new Repository(db)
   const settings = new SettingsStore(logger)
   const vault = new VaultTokenStore({ repository: repo, clock: systemClock, logger })
@@ -110,6 +124,13 @@ async function bootstrap(): Promise<void> {
     demoToken: demo?.token
   })
   mail.startPolling()
+  try {
+    mail.enforceCacheCap()
+  } catch (err) {
+    logger.warn('startup cache cap enforcement failed', {
+      reason: err instanceof Error ? err.message : 'unknown'
+    })
+  }
 
   const pst = new PstService({
     repo,

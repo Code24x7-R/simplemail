@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3'
 import type { Database as Db } from 'better-sqlite3'
+import { existsSync, renameSync } from 'node:fs'
 
 export type DbHandle = Db
 
@@ -238,17 +239,101 @@ export function migrate(db: Db): number {
   return version
 }
 
+export interface DatabaseRecovery {
+  path: string
+  backupPath: string
+  reason: string
+}
+
 export interface OpenOptions {
   /** Skip WAL for in-memory test databases. */
   memory?: boolean
+  /**
+   * Run `PRAGMA quick_check` after opening. Main-process startup enables this
+   * so silent page corruption is also backed up and discarded (STORE-02).
+   */
+  integrityCheck?: boolean
+  /** Called before the corrupt file is recreated with an empty cache. */
+  onRecovery?: (info: DatabaseRecovery) => void
+  /** Injectable time source for deterministic backup names in tests. */
+  now?: () => number
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** SQLite errors that mean the cache file cannot be trusted (STORE-02). */
+export function isDatabaseCorruptionError(err: unknown): boolean {
+  const value = err as { code?: unknown; message?: unknown }
+  const code = String(value?.code ?? '').toUpperCase()
+  if (code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB') return true
+  const message = String(value?.message ?? err ?? '')
+  return /database disk image is malformed|file is not a database|not a database|malformed database|database corruption|file is encrypted or is not a database/i.test(
+    message
+  )
+}
+
+function corruptionError(reason: string): Error {
+  const err = new Error(`Local cache integrity check failed: ${reason}`)
+  ;(err as NodeJS.ErrnoException).code = 'SQLITE_CORRUPT'
+  return err
+}
+
+function backupCorruptDatabase(path: string, now: number): string {
+  const stamp = new Date(now).toISOString().replace(/[:.]/g, '-')
+  const backupPath = `${path}.corrupt-${stamp}`
+  if (existsSync(path)) renameSync(path, backupPath)
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecar = `${path}${suffix}`
+    if (existsSync(sidecar)) renameSync(sidecar, `${backupPath}${suffix}`)
+  }
+  return backupPath
+}
+
+function openAndMigrate(path: string, options: OpenOptions): Db {
+  const db = new Database(path)
+  try {
+    db.pragma('foreign_keys = ON')
+    db.pragma('busy_timeout = 5000')
+    if (!options.memory) db.pragma('journal_mode = WAL')
+    db.pragma('synchronous = NORMAL')
+    migrate(db)
+    return db
+  } catch (err) {
+    try {
+      db.close()
+    } catch {
+      /* opening failed before a usable handle existed */
+    }
+    throw err
+  }
+}
+
+function verifyIntegrity(db: Db): void {
+  // quick_check(1) stops after the first reported problem but still verifies
+  // page structure without the expensive index/content comparison.
+  const result = String(db.pragma('quick_check(1)', { simple: true }) ?? 'ok')
+  if (result.toLowerCase() !== 'ok') throw corruptionError(result)
 }
 
 export function openDatabase(path: string, options: OpenOptions = {}): Db {
-  const db = new Database(path)
-  db.pragma('foreign_keys = ON')
-  db.pragma('busy_timeout = 5000')
-  if (!options.memory) db.pragma('journal_mode = WAL')
-  db.pragma('synchronous = NORMAL')
-  migrate(db)
-  return db
+  const recoverable = !options.memory && path !== ':memory:'
+  let db: Db | null = null
+  try {
+    db = openAndMigrate(path, options)
+    if (recoverable && options.integrityCheck) verifyIntegrity(db)
+    return db
+  } catch (err) {
+    try {
+      db?.close()
+    } catch {
+      /* already closed */
+    }
+    if (!recoverable || !isDatabaseCorruptionError(err)) throw err
+    const reason = errorText(err)
+    const backupPath = backupCorruptDatabase(path, options.now?.() ?? Date.now())
+    options.onRecovery?.({ path, backupPath, reason })
+    return openAndMigrate(path, options)
+  }
 }

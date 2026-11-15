@@ -1,4 +1,5 @@
 import type { DbHandle } from './database'
+import { statSync } from 'node:fs'
 import type {
   Account,
   Category,
@@ -386,6 +387,44 @@ export class Repository {
         /* ignore */
       }
     }
+  }
+
+  /**
+   * Drops locally cached messages that no longer exist on the server. Called
+   * only when the remote UID list is known, so local-only queued actions are
+   * never guessed away with a range approximation.
+   */
+  deleteMessagesNotIn(
+    accountId: string,
+    path: string,
+    uidValidity: number,
+    keepUids: number[]
+  ): number {
+    const fid = this.folderId(accountId, path)
+    const run = this.db.transaction(() => {
+      this.db.exec(`CREATE TEMP TABLE IF NOT EXISTS _simplemail_keep_uids (uid INTEGER PRIMARY KEY)`)
+      this.db.prepare(`DELETE FROM _simplemail_keep_uids`).run()
+      const insert = this.db.prepare(`INSERT OR IGNORE INTO _simplemail_keep_uids (uid) VALUES (?)`)
+      for (let i = 0; i < keepUids.length; i += 500) {
+        for (const uid of keepUids.slice(i, i + 500)) insert.run(uid)
+      }
+      const rows = this.db
+        .prepare(
+          `SELECT id FROM messages
+           WHERE account_id = ? AND folder_id = ? AND uid_validity = ?
+             AND uid NOT IN (SELECT uid FROM _simplemail_keep_uids)`
+        )
+        .all(accountId, fid, uidValidity) as Array<{ id: number }>
+      const remove = this.db.prepare(`DELETE FROM messages WHERE id = ?`)
+      const removeFts = this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`)
+      for (const row of rows) {
+        removeFts.run(row.id)
+        remove.run(row.id)
+      }
+      this.db.exec(`DROP TABLE IF EXISTS _simplemail_keep_uids`)
+      return rows.length
+    })
+    return run()
   }
 
   // ---------------------------------------------------------------- messages
@@ -1400,7 +1439,14 @@ export class Repository {
     const tx = this.db.transaction(() => {
       this.db.prepare(`DELETE FROM messages`).run()
       this.db.prepare(`DELETE FROM outbox WHERE status = 'done'`).run()
-      this.db.prepare(`UPDATE folders SET total = NULL, unread = NULL, last_synced_at = NULL`).run()
+      // Drop the sync cursors too, otherwise a folder with an unchanged
+      // UIDNEXT looks fully synced and never repopulates (STORE-03).
+      this.db
+        .prepare(
+          `UPDATE folders SET total = NULL, unread = NULL, last_synced_at = NULL,
+            uid_validity = NULL, uid_next = NULL, highest_modseq = NULL, backfill_uid = NULL`
+        )
+        .run()
     })
     tx()
     try {
@@ -1408,5 +1454,116 @@ export class Repository {
     } catch {
       /* contentless tables cannot rebuild without content */
     }
+  }
+
+  /** Physical cache size for the database plus its WAL sidecar. */
+  cacheBytes(): number {
+    const name = this.db.name
+    if (!name || name === ':memory:') return 0
+    let total = 0
+    for (const suffix of ['', '-wal']) {
+      try {
+        total += statSync(`${name}${suffix}`).size
+      } catch {
+        /* the sidecar may not exist */
+      }
+    }
+    return total
+  }
+
+  private liveCacheBytes(): number {
+    const pageSize = Number(this.db.pragma('page_size', { simple: true }) ?? 0)
+    const pageCount = Number(this.db.pragma('page_count', { simple: true }) ?? 0)
+    const free = Number(this.db.pragma('freelist_count', { simple: true }) ?? 0)
+    return Math.max(0, pageCount - free) * pageSize
+  }
+
+  /**
+   * Keeps the disposable cache under its configured cap (STORE-03).
+   * Body content is dropped oldest-first so the list and its metadata stay
+   * intact; if that is still not enough, the oldest message rows are removed.
+   */
+  enforceCacheCap(maxBytes: number): {
+    beforeBytes: number
+    afterBytes: number
+    clearedBodies: number
+    removedMessages: number
+    vacuumed: boolean
+  } {
+    const beforeBytes = this.cacheBytes()
+    const result = {
+      beforeBytes,
+      afterBytes: beforeBytes,
+      clearedBodies: 0,
+      removedMessages: 0,
+      vacuumed: false
+    }
+    if (!maxBytes || beforeBytes <= maxBytes) return result
+    const target = Math.max(0, Math.floor(maxBytes * 0.9))
+    const bodyRows = this.db.prepare(
+      `SELECT id, subject, snippet, from_json, to_json FROM messages
+       WHERE body_fetched = 1 OR html IS NOT NULL OR text IS NOT NULL OR sanitized_html IS NOT NULL
+       ORDER BY date ASC, id ASC LIMIT 200`
+    )
+    const clearBody = this.db.prepare(
+      `UPDATE messages SET html = NULL, text = NULL, sanitized_html = NULL,
+        attachments_json = '[]', body_fetched = 0 WHERE id = ?`
+    )
+    while (this.liveCacheBytes() > target) {
+      const rows = bodyRows.all() as Array<{
+        id: number
+        subject: string
+        snippet: string
+        from_json: string
+        to_json: string
+      }>
+      if (!rows.length) break
+      const tx = this.db.transaction(() => {
+        for (const row of rows) {
+          clearBody.run(row.id)
+          this.reindex(
+            row.id,
+            row.subject,
+            row.snippet,
+            addressesToText(parseJson<MailAddress[]>(row.from_json, [])),
+            addressesToText(parseJson<MailAddress[]>(row.to_json, []))
+          )
+        }
+      })
+      tx()
+      result.clearedBodies += rows.length
+    }
+    if (this.liveCacheBytes() > target) {
+      const oldest = this.db.prepare(
+        `SELECT id FROM messages ORDER BY date ASC, id ASC LIMIT 500`
+      )
+      const removeMessage = this.db.prepare(`DELETE FROM messages WHERE id = ?`)
+      const removeFts = this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`)
+      while (this.liveCacheBytes() > target) {
+        const rows = oldest.all() as Array<{ id: number }>
+        if (!rows.length) break
+        const tx = this.db.transaction(() => {
+          for (const row of rows) {
+            removeFts.run(row.id)
+            removeMessage.run(row.id)
+          }
+        })
+        tx()
+        result.removedMessages += rows.length
+      }
+    }
+    try {
+      this.db.pragma('wal_checkpoint(TRUNCATE)')
+    } catch {
+      /* checkpoint is best-effort */
+    }
+    if (result.clearedBodies || result.removedMessages) {
+      if (this.cacheBytes() > maxBytes) {
+        this.db.exec('VACUUM')
+        result.vacuumed = true
+      }
+    }
+    result.afterBytes = this.cacheBytes()
+    return result
   }
 }

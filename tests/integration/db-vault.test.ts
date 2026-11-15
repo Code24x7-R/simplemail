@@ -6,7 +6,7 @@ import { VaultTokenStore, TokenVaultUnavailable } from '@main/auth/vault'
 import { ArchiveStore } from '@main/db/archive-store'
 import { fixedClock } from '@shared/runtime'
 import type { Account, TokenSet } from '@shared/types'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -66,6 +66,104 @@ describe('database and repository', () => {
     expect(db.prepare(`SELECT COUNT(*) AS n FROM accounts`).get()).toEqual({ n: 1 })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM messages`).get()).toEqual({ n: 1 })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM message_tags`).get()).toEqual({ n: 0 })
+    db.close()
+  })
+
+  it('backs up a corrupt cache and recreates an empty database', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplemail-corrupt-'))
+    const path = join(dir, 'cache.db')
+    writeFileSync(path, 'this is not a sqlite database')
+    const recovered: Array<{ backupPath: string; reason: string }> = []
+    const db = openDatabase(path, {
+      integrityCheck: true,
+      now: () => Date.UTC(2026, 10, 15, 12, 0, 0),
+      onRecovery: (info) => {
+        recovered.push({ backupPath: info.backupPath, reason: info.reason })
+      }
+    })
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0].backupPath).toContain('.corrupt-')
+    expect(existsSync(recovered[0].backupPath)).toBe(true)
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(5)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM messages').get()).toEqual({ n: 0 })
+    db.close()
+  })
+
+  it('resets folder sync cursors when the cache is cleared', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', attributes: [] }
+    ])
+    repo.updateFolderState('a1', 'INBOX', {
+      uidValidity: 1,
+      uidNext: 42,
+      highestModSeq: 9,
+      backfillUid: 12,
+      total: 41
+    })
+    repo.clearCache()
+    expect(repo.getFolder('a1', 'INBOX')).toMatchObject({
+      uidValidity: undefined,
+      uidNext: undefined,
+      highestModSeq: undefined,
+      backfillUid: undefined,
+      total: undefined
+    })
+    db.close()
+  })
+
+  it('enforces the cache cap by dropping the oldest bodies first', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplemail-cap-'))
+    const db = openDatabase(join(dir, 'cache.db'))
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', attributes: [] }
+    ])
+    const flags = {
+      seen: false,
+      flagged: false,
+      answered: false,
+      deleted: false,
+      draft: false,
+      junk: false,
+      notJunk: false
+    }
+    repo.upsertHeaders(
+      'a1',
+      'INBOX',
+      1,
+      Array.from({ length: 10 }, (_, i) => ({
+        uid: i + 1,
+        messageId: `cap-${i + 1}@test`,
+        subject: `Cached message ${i + 1}`,
+        from: [{ address: 'sender@test.test' }],
+        to: [{ address: 'a@example.test' }],
+        date: 1000 + i,
+        size: 1_000_000,
+        flags,
+        hasAttachments: false,
+        snippet: `snippet ${i + 1}`,
+        references: [],
+        headers: {}
+      })),
+      1
+    )
+    db.prepare(`UPDATE messages SET html = ?, text = ?, body_fetched = 1`).run(
+      'x'.repeat(1_000_000),
+      'y'.repeat(1_000_000)
+    )
+    const before = repo.cacheBytes()
+    const result = repo.enforceCacheCap(Math.floor(before / 2))
+    expect(result.clearedBodies).toBeGreaterThan(0)
+    expect(result.afterBytes).toBeLessThan(before)
+    expect(repo.countMessages({ accountId: 'a1', folderPath: 'INBOX' })).toBe(10)
+    const remaining = db
+      .prepare(`SELECT COUNT(*) AS n FROM messages WHERE body_fetched = 1`)
+      .get() as { n: number }
+    expect(remaining.n).toBeLessThan(10)
     db.close()
   })
 

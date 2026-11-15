@@ -102,6 +102,13 @@ export function registerIpc(deps: IpcDeps): void {
           }
         }
         const settings = deps.settings.update(patch as Partial<AppSettings>)
+        try {
+          deps.mail.enforceCacheCap()
+        } catch (err) {
+          deps.logger.warn('cache cap enforcement failed', {
+            reason: err instanceof Error ? err.message : 'unknown'
+          })
+        }
         return {
           settings,
           llmKeySet: Boolean(deps.secrets.getLlmApiKey()),
