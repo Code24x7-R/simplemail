@@ -55,7 +55,7 @@ Commands used:
 |---|---|---|
 | MAIL-01 | automated-pass | Mock IMAP integration asserts the exact XOAUTH2 bytes (`user=…\x01auth=Bearer …\x01\x01`) and the OAUTHBEARER-only path (`n,a=…`). |
 | MAIL-02 | automated-pass | Folder special-use + name fallback unit tests; integration lists INBOX/Sent/Junk/Trash/Archive. |
-| MAIL-03 | manual-pass | Sync planner unit tests (initial bound, UIDVALIDITY reset, incremental, flag-only, progressive older-UID backfill) + sync against the mock. **Manual confirmation 2026-11-15:** the reporting user verified in the running app that mail older than the previous newest-500 window (including pre-October 2026 mail) now appears on Gmail and additional real IMAP accounts, and that older pages load in the list. |
+| MAIL-03 | manual-pass | Sync planner unit tests (initial bound, UIDVALIDITY reset, incremental, flag-only, progressive older-UID backfill) + sync against the mock. Stale cached rows are reconciled against the remote UID list only when counts disagree, and flag refresh uses an explicit UID set instead of a sparse min..max range. **Manual confirmation 2026-11-15:** the reporting user verified in the running app that mail older than the previous newest-500 window (including pre-October 2026 mail) now appears on Gmail and additional real IMAP accounts, and that older pages load in the list. |
 | MAIL-04 | automated-pass | IDLE is started/stopped via imapflow; unexpected socket close is detected and reconnects with 5 s/15 s/60 s/300 s backoff, then syncs INBOX. A 5-minute INBOX fallback poll covers all configured accounts (and servers without IDLE). Integration test destroys mock sockets and verifies reconnect/resync. Real provider IDLE behavior remains `unverified-environment`. |
 | MAIL-05 | failed | Optimistic flags (including immediate read/unread state), chunked moves, outbox queue/replay and selection-mode batch Move/Delete/Archive/Junk (2+ selected, single action surface in the reading pane) exist; Move can create a folder and move into it; Empty Trash per provider (`emptyMailbox`) is tested; the queue inspector supports retry/retry-all/cancel and surfaces replay errors, but automatic “folder renamed / message gone” conflict resolution is still absent. |
 | MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo and generic IMAP (Gmail/Microsoft auto-save recorded). Password auth uses SMTP AUTH PLAIN/LOGIN through the same client. |
@@ -95,8 +95,8 @@ Commands used:
 | ID | Status | Evidence |
 |---|---|---|
 | STORE-01 | automated-pass | Migration test from a v1 database to v2 preserves rows and adds columns/tables. |
-| STORE-02 | failed | Cache is disposable and can be cleared/rebuilt; automatic backup/discard on database corruption is not implemented. |
-| STORE-03 | failed | Clear cache / remove account / remove archive implemented; cache-size cap is a setting but not enforced. |
+| STORE-02 | automated-pass | Startup runs `PRAGMA quick_check(1)` and, on a corruption error or failed check, renames the database plus WAL/SHM sidecars to `*.corrupt-<timestamp>`, logs/shows the backup path, and recreates an empty schema. Integration test opens a garbage file and asserts recovery + backup. |
+| STORE-03 | automated-pass | Clear cache now also resets UIDVALIDITY/UIDNEXT/MODSEQ/backfill cursors so folders repopulate. The configured MB cap is enforced after sync/settings/startup: oldest bodies are dropped first (headers/lists stay), then oldest message rows if necessary, followed by checkpoint/VACUUM. Integration tests cover cursor reset and cap trimming. |
 | STORE-04 | manual-pass | Decision + disclosure in Settings/About/README; cache and archives unencrypted. |
 | STORE-05 | manual-pass | Window state writes are debounced; database writes are direct (small, transactional). |
 
@@ -144,11 +144,11 @@ search/100k         : 1.2 ms (100 hits)
 | UPD-02 | failed | `mailto:` handler registration not built (Should). |
 | UPD-03 | unverified-environment | `electron-updater` with generic feed from settings; `publish: null`; no publishing. |
 | UPD-04 | manual-pass | Launch check when enabled + URL set; download only after confirmation; preference persisted. |
-| UPD-05 | failed | Drafts/outbox protection before update restart is not implemented. |
+| UPD-05 | automated-pass | “Restart and install” flushes the open compose draft (local copy immediately, server draft when reachable) before invoking `updates:install`; the outbox is already persisted in SQLite. Component test asserts save-draft happens before the install request. |
 | UPD-06 | manual-pass | About shows version/edition/profile path/update controls; “Open installation folder” works. |
 | UPD-07 | manual-pass | Network disclosure in Settings/About/README lists exactly the permitted destinations; no telemetry. |
 | UPD-08 | unverified-environment | No localhost `latest.yml` update run was performed. |
-| UPD-09 | failed | Electron fuses were not flipped. |
+| UPD-09 | automated-pass | electron-builder flips RunAsNode off, Node options/inspector args off, cookie encryption + embedded ASAR integrity + only-load-from-ASAR on. `scripts/check-packaged.cjs` reads the fuse wire and fails packaging if any expected state is wrong; the packaged CDP smoke test launches the hardened executable. |
 
 ## Security and privacy
 
@@ -162,7 +162,7 @@ search/100k         : 1.2 ms (100 hits)
 | SEC-06 | automated-pass | Logger redaction implementation; no message bodies/tokens logged. |
 | SEC-07 | manual-pass | Local processing; network only provider/update/LLM/opt-in images. |
 | SEC-08 | automated-pass | E2E: `process`, `require`, `simplemail` are `undefined` inside the viewer frame. |
-| SEC-09 | failed | PST parsing is isolated in a utility process and sanitized; no memory/time limits or heartbeat, and real hostile files were not exercised. |
+| SEC-09 | automated-pass | PST parsing remains isolated and sanitized. The worker now has a 512 MB V8 heap, a 768 MB working-set monitor, idle heartbeat, request timeouts that kill the worker, and crash/exit rejection; fatal parser failures abort import without marking it complete. Real hostile PST files remain `unverified-environment` (UV-PST-02). |
 
 ## Legacy Outlook archives (PST)
 
@@ -172,7 +172,7 @@ search/100k         : 1.2 ms (100 hits)
 | PST-02 | automated-pass | Scan reports format (ANSI/Unicode), folders, counts, skipped classes, size, estimate, mail-folder warnings and skipped Outlook-internal search folders. Verified read-only against a real Unicode PST (5,791 items) and with synthetic folder nodes. |
 | PST-03 | automated-pass | Import is the default; attach opens read-only and stays in place. |
 | PST-04 | failed | Attach browsing and Detach work. Linked archives now show “file missing” when the source disappears and offer **Locate…** (`archives:locate`), which re-reads the moved file; availability is derived from disk after restart. Automated test covers move + relocate. “Archive unavailable” recovery is therefore implemented, but “Index for search” is still absent (GAP-9). |
-| PST-05 | failed | Parsing runs in an Electron `utilityProcess` with zod-validated replies and crash rejection; no memory/time limits or heartbeat. |
+| PST-05 | automated-pass | Parsing runs in an Electron `utilityProcess` with zod-validated replies, crash rejection, 512 MB V8 heap / 768 MB working-set limit, idle heartbeat, and fatal request timeout handling. Integration test makes the parser fail mid-import and asserts no `pst:done` and `complete=false`, so the archive stays resumable. Real hostile files remain `unverified-environment`. |
 | PST-06 | automated-pass | Transport-header preference, SMTP/EX address resolution, date normalization, HTML/text/RTF selection, synthesized Message-ID, dedupe key, class filtering, code-page best effort. |
 | PST-07 | failed | Attachment metadata/blobs work; PST inline images carry `contentId` and are separated from documents (migration reclassifies old archives); embedded-message opening is not implemented. |
 | PST-08 | automated-pass | PST HTML goes through the same sanitizer; XSS fixtures sanitized in import tests. |

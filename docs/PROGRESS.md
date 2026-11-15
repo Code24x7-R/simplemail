@@ -46,13 +46,15 @@ npm run package      # NSIS installer in release/
    PST (5,791 items) confirmed format detection, counts, search-folder skipping and partial-read
    warnings. Importing that file end-to-end and large-file streaming still need a user run.
    Logic is also covered by a deterministic fake reader.
-3. **Updater** behaviour against a real feed is untested. Publishing is disabled (`publish: null`).
-4. **Electron fuses** and `mailto:` handler registration were not built (Should/optional).
+3. **Updater** behaviour against a real feed is untested. Publishing is disabled (`publish: null`); update-restart draft protection and Electron fuses are implemented and packaged.
+4. `mailto:` handler registration was not built (Should/optional).
 5. **Visual design** was verified in the running app but not with a formal design review.
 6. Message cache and imported archives are unencrypted at rest (documented decision).
 7. Real-PST import measured at ~20 messages/sec (5,772 messages in 4 m 48 s).
 8. IDLE reconnect/backoff and a 5-minute INBOX fallback poll are implemented; real-provider socket
-   drops and long-running reconnect behavior remain `unverified-environment`.
+   drops and long-running reconnect behavior remain `unverified-environment`. Corrupt-cache
+   backup/recovery, cache-cap enforcement and stale-message reconciliation are now automated.
+   PST worker memory/heartbeat limits are automated; real hostile PST files remain unverified.
 9. Bulk move and PST import cancellation are implemented for PST; bulk-move cancel is not.
 10. Generic IMAP/SMTP password accounts are verified against the local mock servers; real
     third-party provider hosts, app-password policies and STARTTLS quirks remain
