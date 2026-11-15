@@ -758,6 +758,13 @@ export class MailService {
       await this.replayOutbox(accountId)
       void this.classifyInBackground(accountId)
       if (!folders) this.lastFullSync.set(accountId, this.deps.clock.now())
+      try {
+        this.enforceCacheCap()
+      } catch (err) {
+        this.deps.logger.warn('cache cap enforcement failed', {
+          reason: err instanceof Error ? err.message : 'unknown'
+        })
+      }
       this.deps.emit('mail:updated', { accountId })
       await this.startIdle(runtime)
       return { ok: true, folders: processed }
@@ -794,7 +801,9 @@ export class MailService {
       })
       if (cachedRows.length) {
         const uids = cachedRows.map((m) => m.uid)
-        const headers = await runtime.provider.fetchHeaders(folder.path, Math.min(...uids), Math.max(...uids))
+        const headers = runtime.provider.fetchHeadersByUids
+          ? await runtime.provider.fetchHeadersByUids(folder.path, uids)
+          : await runtime.provider.fetchHeaders(folder.path, Math.min(...uids), Math.max(...uids))
         this.deps.repo.upsertHeaders(accountId, folder.path, state.uidValidity, headers, this.deps.clock.now())
       }
     }
@@ -819,6 +828,24 @@ export class MailService {
     // UID spaces can be sparse after deletions; the server message count is the
     // reliable completion signal once every existing message is cached.
     if (cachedCount >= state.exists) backfillUid = 0
+    // Messages deleted/expunged elsewhere leave stale cached rows. Reconcile
+    // only when counts disagree, so the full UID list is not fetched every sync.
+    if (cachedCount > state.exists && runtime.provider.listUids) {
+      const remoteUids = await runtime.provider.listUids(folder.path)
+      const removed = this.deps.repo.deleteMessagesNotIn(
+        accountId,
+        folder.path,
+        state.uidValidity,
+        remoteUids
+      )
+      if (removed) {
+        this.deps.logger.info('removed stale cached messages', {
+          accountId,
+          folder: folder.path,
+          removed
+        })
+      }
+    }
     this.deps.repo.updateFolderState(accountId, folder.path, {
       uidValidity: state.uidValidity,
       uidNext: plan.nextUidNext,
@@ -1831,6 +1858,24 @@ export class MailService {
     this.deps.repo.clearCache()
     this.deps.inlineCache.clear()
     this.deps.emit('mail:updated', {})
+  }
+
+  /** Enforces the user's local-cache cap (STORE-03). */
+  enforceCacheCap(): ReturnType<Repository['enforceCacheCap']> | null {
+    const capMb = this.deps.settings.get().cacheCapMb
+    if (!capMb) return null
+    const result = this.deps.repo.enforceCacheCap(capMb * 1024 * 1024)
+    if (result.clearedBodies || result.removedMessages) {
+      this.deps.logger.info('local cache trimmed to cap', {
+        beforeBytes: result.beforeBytes,
+        afterBytes: result.afterBytes,
+        clearedBodies: result.clearedBodies,
+        removedMessages: result.removedMessages,
+        vacuumed: result.vacuumed
+      })
+      this.deps.emit('mail:updated', {})
+    }
+    return result
   }
 
   // ------------------------------------------------------------------- rules

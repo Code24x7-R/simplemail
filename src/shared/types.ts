@@ -255,6 +255,10 @@ export interface MailProvider {
   mailboxState(path: string): Promise<MailboxState>
   /** Fetch headers for an inclusive UID range. */
   fetchHeaders(path: string, fromUid: number, toUid: number): Promise<RemoteHeader[]>
+  /** Fetch headers for an explicit UID set (avoids huge sparse ranges). */
+  fetchHeadersByUids?(path: string, uids: number[]): Promise<RemoteHeader[]>
+  /** List every UID currently in the mailbox. */
+  listUids?(path: string): Promise<number[]>
   fetchMessage(path: string, uid: number): Promise<RemoteMessage>
   setFlags(path: string, uids: number[], flags: Partial<MessageFlags>): Promise<void>
   addKeywords(path: string, uids: number[], keywords: string[]): Promise<void>

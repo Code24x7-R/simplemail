@@ -142,6 +142,26 @@ describe('mail sync and reading', () => {
     expect(folder?.backfillUid).toBe(0)
   })
 
+  it('removes cached mail that vanished from the server', async () => {
+    const before = mail.countMessages({ accountId: account.id, folderPath: 'Large' })
+    expect(before).toBe(620)
+    const large = imap.mailboxes.get('Large')
+    expect(large).toBeTruthy()
+    const removed = new Set([1, 2, 3, 4, 5])
+    large!.messages = large!.messages.filter((message) => !removed.has(message.uid))
+    const result = await mail.syncAccount(account.id, ['Large'], { force: true })
+    expect(result.ok).toBe(true)
+    expect(mail.countMessages({ accountId: account.id, folderPath: 'Large' })).toBe(615)
+    const oldestRemaining = mail.listMessages({
+      accountId: account.id,
+      folderPath: 'Large',
+      offset: 500,
+      sort: 'oldest',
+      limit: 1
+    })
+    expect(oldestRemaining[0]?.uid).toBe(6)
+  })
+
   it('sanitizes and assesses a hostile message before returning it', async () => {
     const detail = await mail.getMessage(account.id, 'INBOX', 6)
     expect(detail.subject).toBe('Your account will be limited')

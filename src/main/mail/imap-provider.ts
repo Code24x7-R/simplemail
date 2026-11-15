@@ -180,11 +180,26 @@ export class ImapProvider implements MailProvider {
   }
 
   async fetchHeaders(path: string, fromUid: number, toUid: number): Promise<RemoteHeader[]> {
+    return this.fetchHeaderSet(path, `${fromUid}:${toUid}`)
+  }
+
+  async fetchHeadersByUids(path: string, uids: number[]): Promise<RemoteHeader[]> {
+    const set = buildUidSet(uids)
+    if (!set) return []
+    return this.fetchHeaderSet(path, set)
+  }
+
+  async listUids(path: string): Promise<number[]> {
+    await this.select(path)
+    const messages = await this.require().fetchAll('1:*', { uid: true }, { uid: true })
+    return messages.map((message) => message.uid)
+  }
+
+  private async fetchHeaderSet(path: string, set: string): Promise<RemoteHeader[]> {
     await this.select(path)
     const client = this.require()
-    const range = `${fromUid}:${toUid}`
     const messages = await client.fetchAll(
-      range,
+      set,
       {
         uid: true,
         envelope: true,
