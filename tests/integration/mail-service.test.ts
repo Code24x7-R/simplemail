@@ -50,6 +50,25 @@ const settings = {
 beforeAll(async () => {
   imap = new MockImapServer({ user: EMAIL, token: TOKEN })
   await seedMockMailboxes(imap)
+  imap.addMailbox('Large', undefined, 1)
+  for (let i = 1; i <= 620; i++) {
+    await imap.addMessage(
+      'Large',
+      [
+        'From: Bulk Sender <bulk@test.test>',
+        `To: Demo User <${EMAIL}>`,
+        `Subject: Archived message ${i}`,
+        'Date: Mon, 01 Jan 2024 09:00:00 +0000',
+        `Message-ID: <bulk-${i}@test.test>`,
+        'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        `Older body ${i}`
+      ].join('\r\n'),
+      [],
+      new Date('2024-01-01T09:00:00Z')
+    )
+  }
   const imapStarted = await imap.start()
   imapPort = imapStarted.port
   smtp = new MockSmtpServer(EMAIL)
@@ -107,6 +126,20 @@ describe('mail sync and reading', () => {
     expect(inbox).toHaveLength(7)
     expect(inbox.find((m) => m.uid === 1)?.subject).toBe('Welcome to SimpleMail')
     expect(inbox.find((m) => m.uid === 1)?.flags.seen).toBe(true)
+  })
+
+  it('backfills mail older than the bounded initial sync window', () => {
+    expect(mail.countMessages({ accountId: account.id, folderPath: 'Large' })).toBe(620)
+    const oldest = mail.listMessages({
+      accountId: account.id,
+      folderPath: 'Large',
+      offset: 500,
+      sort: 'oldest',
+      limit: 1
+    })
+    expect(oldest[0]?.uid).toBe(1)
+    const folder = repo.getFolder(account.id, 'Large')
+    expect(folder?.backfillUid).toBe(0)
   })
 
   it('sanitizes and assesses a hostile message before returning it', async () => {

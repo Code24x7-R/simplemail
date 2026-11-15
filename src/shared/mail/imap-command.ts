@@ -82,6 +82,8 @@ export interface SyncCacheState {
   uidValidity: number
   uidNext: number
   highestModSeq?: number
+  /** Highest UID below the cached range that still needs fetching; 0 = none. */
+  backfillUid?: number
 }
 
 export interface SyncPlan {
@@ -92,6 +94,8 @@ export interface SyncPlan {
   reset: boolean
   nextUidNext: number
   nextHighestModSeq?: number
+  /** Highest UID still pending progressive backfill; 0 when complete. */
+  nextBackfillUid: number
 }
 
 /**
@@ -112,7 +116,8 @@ export function planSync(
       fetchRanges: to >= from ? [[from, to]] : [],
       reset: Boolean(cached),
       nextUidNext: serverUidNext,
-      nextHighestModSeq: server.highestModSeq
+      nextHighestModSeq: server.highestModSeq,
+      nextBackfillUid: Math.max(0, from - 1)
     }
   }
   if (serverUidNext > cached.uidNext) {
@@ -121,7 +126,8 @@ export function planSync(
       fetchRanges: [[cached.uidNext, serverUidNext - 1]],
       reset: false,
       nextUidNext: serverUidNext,
-      nextHighestModSeq: server.highestModSeq
+      nextHighestModSeq: server.highestModSeq,
+      nextBackfillUid: Math.max(0, cached.backfillUid ?? 0)
     }
   }
   if (
@@ -134,7 +140,8 @@ export function planSync(
       fetchRanges: [],
       reset: false,
       nextUidNext: serverUidNext,
-      nextHighestModSeq: server.highestModSeq
+      nextHighestModSeq: server.highestModSeq,
+      nextBackfillUid: Math.max(0, cached.backfillUid ?? 0)
     }
   }
   return {
@@ -142,8 +149,27 @@ export function planSync(
     fetchRanges: [],
     reset: false,
     nextUidNext: serverUidNext,
-    nextHighestModSeq: server.highestModSeq ?? cached.highestModSeq
+    nextHighestModSeq: server.highestModSeq ?? cached.highestModSeq,
+    nextBackfillUid: Math.max(0, cached.backfillUid ?? 0)
   }
+}
+
+/**
+ * Returns the next older UID range to cache. Backfill walks downward from the
+ * initial newest-window floor until UID 1, so a bounded first sync still ends
+ * with the complete folder cached across progressive passes.
+ */
+export function planBackfill(
+  backfillUid: number | undefined,
+  pageSize: number
+): { fetchRange: [number, number] | null; nextBackfillUid: number } {
+  if (!backfillUid || backfillUid <= 0 || !Number.isFinite(backfillUid)) {
+    return { fetchRange: null, nextBackfillUid: 0 }
+  }
+  const to = Math.floor(backfillUid)
+  const size = Math.max(1, Math.floor(pageSize))
+  const from = Math.max(1, to - size + 1)
+  return { fetchRange: [from, to], nextBackfillUid: from - 1 }
 }
 
 export type MoveCommand = 'MOVE' | 'COPY' | 'STORE_DELETED' | 'UID_EXPUNGE'

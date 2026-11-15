@@ -36,7 +36,7 @@ function fakeCrypto(available = true) {
 describe('database and repository', () => {
   it('runs all migrations and records the schema version', () => {
     const db = openDatabase(':memory:', { memory: true })
-    expect(Number(db.pragma('user_version', { simple: true }))).toBe(4)
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(5)
     expect(
       db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('message_tags','read_receipts')`).get()
     ).toEqual({ n: 2 })
@@ -57,9 +57,12 @@ describe('database and repository', () => {
       `INSERT INTO messages (account_id, folder_id, uid, uid_validity, message_id, subject, date, created_at)
        VALUES ('old', 1, 1, 1, 'm1', 'Hello', 0, 0)`
     ).run()
-    expect(migrate(db)).toBe(4)
+    expect(migrate(db)).toBe(5)
     const columns = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
     expect(columns.some((c) => c.name === 'suspicious_json')).toBe(true)
+    const folderColumns = db.prepare(`PRAGMA table_info(folders)`).all() as Array<{ name: string }>
+    expect(folderColumns.some((c) => c.name === 'backfill_uid')).toBe(true)
+    expect(db.prepare(`SELECT backfill_uid FROM folders WHERE path = 'INBOX'`).get()).toEqual({ backfill_uid: 0 })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM accounts`).get()).toEqual({ n: 1 })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM messages`).get()).toEqual({ n: 1 })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM message_tags`).get()).toEqual({ n: 0 })

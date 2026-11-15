@@ -697,3 +697,19 @@ autocomplete, and quick list filters.
   reconnect.
 - Poll/reconnect work is per-account and skips accounts that need re-authentication; ordinary
   full-sync cooldown does not suppress the INBOX poll.
+
+## Older-mail backfill and list pagination (MAIL-03, MAIL-04)
+
+- **Symptom:** IMAP inboxes stopped at the newest messages (around October 2026 on the
+  reporting account); mail still present on the server was absent from the app.
+- **Root cause:** initial sync intentionally cached only the newest 500 UIDs per folder, but no
+  later pass ever fetched below that window. The renderer also requested only the newest 300
+  cached rows and had no way to ask for more, so even a complete cache would have hidden older mail.
+- **Fix:** folders now persist a `backfill_uid` floor (schema migration 5). After the newest window
+  is cached, sync walks backwards in 500-UID pages until UID 1 or the server's message count is
+  reached, then records `backfill_uid = 0`. Existing caches seed the floor from their oldest cached
+  UID so upgrading users resume backfill instead of restarting. The renderer loads the next 300-row
+  page near the bottom of the virtual list and appends it without dropping the current selection.
+- **Bounds:** the first paint remains the newest 500 headers; backfill is sequential, yields between
+  batches, and is idempotent (`upsertHeaders`). A sparse UID space stops once the cached count
+  matches the server count rather than walking empty numeric gaps.

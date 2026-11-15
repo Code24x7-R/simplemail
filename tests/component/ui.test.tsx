@@ -540,6 +540,34 @@ describe('IMAP account modal', () => {
   })
 })
 
+describe('MessageList pagination', () => {
+  it('appends the next page of older cached mail', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const firstPage = Array.from({ length: 300 }, (_, i) => message(i + 1))
+    const secondPage = Array.from({ length: 100 }, (_, i) => message(i + 301))
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:list') return { messages: secondPage, total: 620 }
+      return {}
+    })
+    useStore.setState({
+      messages: firstPage,
+      total: 620,
+      loadingMessages: false,
+      loadingMoreMessages: false,
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' }
+    })
+    await useStore.getState().loadMoreMessages()
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:list',
+      expect.objectContaining({ offset: 300, limit: 300, folderPath: 'INBOX' })
+    )
+    expect(useStore.getState().messages).toHaveLength(400)
+    expect(useStore.getState().messages.at(-1)?.uid).toBe(400)
+    expect(useStore.getState().total).toBe(620)
+    expect(useStore.getState().loadingMoreMessages).toBe(false)
+  })
+})
+
 describe('MessageList multi-select', () => {
   const messages = () =>
     Array.from({ length: 5 }, (_, i) => {

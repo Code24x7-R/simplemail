@@ -283,7 +283,8 @@ export class Repository {
       uidNext: r.uid_next == null ? undefined : Number(r.uid_next),
       highestModSeq: r.highest_modseq == null ? undefined : Number(r.highest_modseq),
       total: r.total == null ? undefined : Number(r.total),
-      unread: r.unread == null ? undefined : Number(r.unread)
+      unread: r.unread == null ? undefined : Number(r.unread),
+      backfillUid: r.backfill_uid == null ? undefined : Number(r.backfill_uid)
     }))
   }
 
@@ -339,7 +340,14 @@ export class Repository {
   updateFolderState(
     accountId: string,
     path: string,
-    state: { uidValidity?: number; uidNext?: number; highestModSeq?: number; total?: number; unread?: number }
+    state: {
+      uidValidity?: number
+      uidNext?: number
+      highestModSeq?: number
+      total?: number
+      unread?: number
+      backfillUid?: number
+    }
   ): void {
     this.db
       .prepare(
@@ -349,6 +357,7 @@ export class Repository {
           highest_modseq = COALESCE(@highestModSeq, highest_modseq),
           total = COALESCE(@total, total),
           unread = COALESCE(@unread, unread),
+          backfill_uid = COALESCE(@backfillUid, backfill_uid),
           last_synced_at = @now
          WHERE account_id = @accountId AND path = @path`
       )
@@ -360,6 +369,7 @@ export class Repository {
         highestModSeq: state.highestModSeq ?? null,
         total: state.total ?? null,
         unread: state.unread ?? null,
+        backfillUid: state.backfillUid ?? null,
         now: Date.now()
       })
   }

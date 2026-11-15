@@ -231,6 +231,8 @@ interface State {
   bulkSelecting: boolean
   detail: MessageDetail | null
   loadingMessages: boolean
+  /** True while an older page is being appended by loadMoreMessages(). */
+  loadingMoreMessages: boolean
   loadingDetail: boolean
   search: string
   searchScope: SearchScope
@@ -277,6 +279,7 @@ interface State {
   startSelection(): void
   clearSelection(): void
   reloadMessages(): Promise<void>
+  loadMoreMessages(): Promise<void>
   runSearch(query: string): Promise<void>
   clearSearch(): Promise<void>
   setSearchScope(scope: SearchScope): Promise<void>
@@ -509,6 +512,7 @@ export const useStore = create<State>((set, get) => ({
   bulkSelecting: false,
   detail: null,
   loadingMessages: false,
+  loadingMoreMessages: false,
   loadingDetail: false,
   search: '',
   searchScope: 'this-account',
@@ -684,6 +688,7 @@ export const useStore = create<State>((set, get) => ({
       bulkSelecting: false,
       mruFolders: loadMru(id),
       syncProgress: null,
+      loadingMoreMessages: false,
       view: 'mail'
     })
     try {
@@ -735,6 +740,7 @@ export const useStore = create<State>((set, get) => ({
       search: '',
       searchScope,
       searching: false,
+      loadingMoreMessages: false,
       view: target.kind === 'virtual' ? 'subscriptions' : 'mail'
     })
     if (target.kind === 'virtual') {
@@ -754,7 +760,7 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     const cacheKey = search.trim() ? null : messageCacheKey(target, filter, sort)
-    set({ loadingMessages: true })
+    set({ loadingMessages: true, loadingMoreMessages: false })
     try {
       if (search.trim()) {
         const result = (await invoke(
@@ -813,6 +819,65 @@ export const useStore = create<State>((set, get) => ({
         set({ loadingMessages: false })
         get().toast('error', errorMessage(err))
       }
+    }
+  },
+
+  async loadMoreMessages() {
+    const { target, search, messages, total } = get()
+    if (!target || target.kind === 'virtual' || search.trim()) return
+    if (get().loadingMessages || get().loadingMoreMessages || messages.length >= total) return
+    const sequence = reloadSequence
+    const offset = messages.length
+    const filter = get().listFilter
+    const sort = get().listSort
+    const cacheKey = messageCacheKey(target, filter, sort)
+    set({ loadingMoreMessages: true })
+    try {
+      const payload =
+        target.kind === 'mail'
+          ? {
+              accountId: target.accountId,
+              folderPath: target.folderPath,
+              offset,
+              limit: 300,
+              filter,
+              sort
+            }
+          : {
+              archiveId: target.archiveId,
+              folderPath: target.folderPath,
+              offset,
+              limit: 300,
+              filter: 'all' as const,
+              sort: 'newest' as const
+            }
+      const result = (await invoke('mail:list', payload)) as {
+        messages: MessageSummary[]
+        total: number
+      }
+      if (sequence !== reloadSequence || get().target !== target) return
+      const seen = new Set(get().messages.map((message) => message.id))
+      const appended = result.messages.filter((message) => !seen.has(message.id))
+      const nextMessages = appended.length ? [...get().messages, ...appended] : get().messages
+      set({
+        messages: nextMessages,
+        // An empty page means the cached folder is exhausted for this query;
+        // stop retrying on every scroll until the next reload.
+        total: appended.length ? result.total : nextMessages.length,
+        loadingMoreMessages: false,
+        ...(cacheKey
+          ? {
+              messageCache: rememberMessages(get().messageCache, cacheKey, {
+                messages: nextMessages,
+                total: appended.length ? result.total : nextMessages.length,
+                updatedAt: Date.now()
+              })
+            }
+          : {})
+      })
+    } catch (err) {
+      if (sequence === reloadSequence) set({ loadingMoreMessages: false })
+      get().toast('error', errorMessage(err))
     }
   },
 

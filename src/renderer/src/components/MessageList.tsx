@@ -134,6 +134,8 @@ export function MessageList() {
   const messages = useStore((s) => s.messages)
   const total = useStore((s) => s.total)
   const loading = useStore((s) => s.loadingMessages)
+  const loadingMore = useStore((s) => s.loadingMoreMessages)
+  const loadMoreMessages = useStore((s) => s.loadMoreMessages)
   const selectedUid = useStore((s) => s.selectedUid)
   const selectedUids = useStore((s) => s.selectedUids)
   const bulkSelecting = useStore((s) => s.bulkSelecting)
@@ -203,6 +205,27 @@ export function MessageList() {
     return [...groups.values()]
   }, [messages, threaded])
   const visible = items.slice(start, start + visibleCount)
+
+  // Infinite scroll: request the next cached page shortly before the end of
+  // the list. Older mail that sync has backfilled is reachable this way.
+  useEffect(() => {
+    if (loading || loadingMore || search.trim()) return
+    if (messages.length >= total) return
+    const element = viewportRef.current
+    if (!element) return
+    const nearBottom = scrollTop + element.clientHeight >= items.length * ROW_HEIGHT - ROW_HEIGHT * 3
+    if (nearBottom) void loadMoreMessages()
+  }, [
+    loading,
+    loadingMore,
+    search,
+    messages.length,
+    total,
+    scrollTop,
+    viewportHeight,
+    items.length,
+    loadMoreMessages
+  ])
 
   const title = target?.kind === 'virtual' ? 'Subscriptions' : (target?.name ?? 'Mail')
   const selectable = !search.trim() && target?.kind === 'mail' && !threaded

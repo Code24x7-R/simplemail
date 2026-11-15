@@ -9,7 +9,7 @@ what was simplified, and what remains.
 | Workflow | State | Notes |
 |---|---|---|
 | Add account / OAuth | Complete | Google + Microsoft, desktop client secrets, DPAPI, loopback |
-| Sync / folder tree | Complete | Bounded initial sync, IDLE refresh, special-use mapping |
+| Sync / folder tree | Complete | Newest-500 first paint, progressive older-mail backfill, IDLE refresh, special-use mapping |
 | Folder/label CRUD | Complete | Create root/subfolder, rename, delete; system folders protected |
 | Read a message | Complete | Sandboxed viewer, remote images blocked, attachments grouped |
 | Compose / send | Complete | Plain text, attachments, SMTP OAuth, local + server draft save |

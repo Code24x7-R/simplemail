@@ -22,7 +22,7 @@ import type {
 } from '@shared/types'
 import { TokenManager } from '@shared/oauth/token-manager'
 import type { RefreshFn } from '@shared/oauth/token-manager'
-import { planMoveCommands, planSync, chunkUids } from '@shared/mail/imap-command'
+import { planMoveCommands, planSync, planBackfill, chunkUids } from '@shared/mail/imap-command'
 import { findSpecialUse, junkFolderName } from '@shared/mail/folder-map'
 import {
   findCaseInsensitive,
@@ -118,6 +118,7 @@ function isSelectableFolder(folder: RemoteFolder): boolean {
 }
 
 const MAX_INITIAL = 500
+const BACKFILL_PAGE = 500
 const FETCH_BATCH = 100
 const MOVE_CHUNK = 100
 
@@ -774,7 +775,8 @@ export class MailService {
         ? {
             uidValidity: cached.uidValidity ?? 0,
             uidNext: cached.uidNext ?? 1,
-            highestModSeq: cached.highestModSeq
+            highestModSeq: cached.highestModSeq,
+            backfillUid: cached.backfillUid
           }
         : null,
       state,
@@ -782,15 +784,7 @@ export class MailService {
     )
     if (plan.reset) this.deps.repo.resetFolder(accountId, folder.path)
     for (const [from, to] of plan.fetchRanges) {
-      const all: number[] = []
-      for (let uid = from; uid <= to; uid++) all.push(uid)
-      for (const chunk of chunkUids(all, FETCH_BATCH)) {
-        const headers = await runtime.provider.fetchHeaders(folder.path, chunk[0], chunk[chunk.length - 1])
-        if (headers.length) {
-          this.deps.repo.upsertHeaders(accountId, folder.path, state.uidValidity, headers, this.deps.clock.now())
-        }
-        await yieldToLoop()
-      }
+      await this.fetchHeaderRange(runtime, folder.path, state.uidValidity, from, to)
     }
     if (plan.kind === 'flags') {
       const cachedRows = this.deps.repo.listMessages({
@@ -804,12 +798,54 @@ export class MailService {
         this.deps.repo.upsertHeaders(accountId, folder.path, state.uidValidity, headers, this.deps.clock.now())
       }
     }
+    // The newest window is fetched first so the inbox paints quickly. Then walk
+    // backwards through older UIDs so messages before that window are cached too.
+    let backfillUid = plan.nextBackfillUid
+    let cachedCount = this.deps.repo.countMessages({ accountId, folderPath: folder.path })
+    while (backfillUid > 0 && cachedCount < state.exists) {
+      const page = planBackfill(backfillUid, BACKFILL_PAGE)
+      if (!page.fetchRange) break
+      await this.fetchHeaderRange(
+        runtime,
+        folder.path,
+        state.uidValidity,
+        page.fetchRange[0],
+        page.fetchRange[1]
+      )
+      backfillUid = page.nextBackfillUid
+      cachedCount = this.deps.repo.countMessages({ accountId, folderPath: folder.path })
+      await yieldToLoop()
+    }
+    // UID spaces can be sparse after deletions; the server message count is the
+    // reliable completion signal once every existing message is cached.
+    if (cachedCount >= state.exists) backfillUid = 0
     this.deps.repo.updateFolderState(accountId, folder.path, {
       uidValidity: state.uidValidity,
       uidNext: plan.nextUidNext,
       highestModSeq: plan.nextHighestModSeq,
-      total: state.exists
+      total: state.exists,
+      backfillUid
     })
+  }
+
+  private async fetchHeaderRange(
+    runtime: Runtime,
+    folderPath: string,
+    uidValidity: number,
+    from: number,
+    to: number
+  ): Promise<void> {
+    if (to < from) return
+    const accountId = runtime.account.id
+    const all: number[] = []
+    for (let uid = from; uid <= to; uid++) all.push(uid)
+    for (const chunk of chunkUids(all, FETCH_BATCH)) {
+      const headers = await runtime.provider.fetchHeaders(folderPath, chunk[0], chunk[chunk.length - 1])
+      if (headers.length) {
+        this.deps.repo.upsertHeaders(accountId, folderPath, uidValidity, headers, this.deps.clock.now())
+      }
+      await yieldToLoop()
+    }
   }
 
   private async startIdle(runtime: Runtime): Promise<void> {

@@ -69,6 +69,11 @@ export interface Folder extends RemoteFolder {
   highestModSeq?: number
   total?: number
   unread?: number
+  /**
+   * Highest UID below the locally cached range that still needs fetching during
+   * progressive backfill. 0 means the whole folder has been cached.
+   */
+  backfillUid?: number
 }
 
 export interface MessageFlags {

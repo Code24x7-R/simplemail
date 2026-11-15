@@ -202,6 +202,24 @@ export const migrations: Migration[] = [
         );
       `)
     }
+  },
+  {
+    version: 5,
+    up: (db) => {
+      const cols = db.prepare(`PRAGMA table_info(folders)`).all() as Array<{ name: string }>
+      if (!cols.some((c) => c.name === 'backfill_uid')) {
+        db.exec(`ALTER TABLE folders ADD COLUMN backfill_uid INTEGER`)
+      }
+      // Existing caches only hold the newest bounded window. Resume backfill
+      // from the oldest cached UID so older server messages are not skipped.
+      db.exec(`
+        UPDATE folders SET backfill_uid = COALESCE((
+          SELECT MIN(m.uid) - 1 FROM messages m
+          WHERE m.folder_id = folders.id AND m.uid_validity = folders.uid_validity
+        ), 0)
+        WHERE backfill_uid IS NULL
+      `)
+    }
   }
 ]
 

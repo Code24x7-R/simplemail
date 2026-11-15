@@ -3,6 +3,7 @@ import {
   buildUidSet,
   chunkUids,
   encodeMailboxName,
+  planBackfill,
   planMoveCommands,
   planSync,
   quoteMailbox
@@ -44,6 +45,7 @@ describe('IMAP command builders', () => {
     const initial = planSync(null, { uidValidity: 1, uidNext: 1001, exists: 1000 }, { maxInitial: 100 })
     expect(initial.kind).toBe('initial')
     expect(initial.fetchRanges).toEqual([[901, 1000]])
+    expect(initial.nextBackfillUid).toBe(900)
 
     const reset = planSync(
       { uidValidity: 1, uidNext: 1001 },
@@ -53,6 +55,13 @@ describe('IMAP command builders', () => {
     expect(reset.kind).toBe('reset')
     expect(reset.reset).toBe(true)
     expect(reset.fetchRanges).toEqual([[1, 4]])
+    expect(reset.nextBackfillUid).toBe(0)
+  })
+
+  it('walks older UID pages until the whole folder is cached', () => {
+    expect(planBackfill(900, 100)).toEqual({ fetchRange: [801, 900], nextBackfillUid: 800 })
+    expect(planBackfill(50, 100)).toEqual({ fetchRange: [1, 50], nextBackfillUid: 0 })
+    expect(planBackfill(0, 100)).toEqual({ fetchRange: null, nextBackfillUid: 0 })
   })
 
   it('plans incremental and flag-only syncs', () => {
@@ -71,10 +80,11 @@ describe('IMAP command builders', () => {
     expect(flags.fetchRanges).toEqual([])
 
     const none = planSync(
-      { uidValidity: 1, uidNext: 60, highestModSeq: 12 },
+      { uidValidity: 1, uidNext: 60, highestModSeq: 12, backfillUid: 20 },
       { uidValidity: 1, uidNext: 60, highestModSeq: 12, exists: 59 }
     )
     expect(none.kind).toBe('none')
+    expect(none.nextBackfillUid).toBe(20)
   })
 
   it('chooses MOVE or the UIDPLUS fallback', () => {
