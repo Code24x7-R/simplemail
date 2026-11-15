@@ -356,6 +356,7 @@ interface State {
   handleEvent(channel: EventChannel, payload: any): void
   checkForUpdates(): Promise<void>
   downloadUpdate(): Promise<void>
+  installUpdate(): Promise<void>
 }
 
 const emptyImport: ImportState = {
@@ -2210,6 +2211,21 @@ export const useStore = create<State>((set, get) => ({
   async downloadUpdate() {
     try {
       await invoke('updates:download', {})
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async installUpdate() {
+    clearDraftSyncTimer()
+    const compose = get().compose
+    try {
+      // Protect both parts of draft state before the app process restarts:
+      // the local copy is immediate, and the server copy is flushed if possible.
+      if (compose) saveDraft(compose.accountId, compose)
+      if (compose && hasDraftContent(compose)) await get().saveDraftToServer(true)
+      else await draftSyncChain
+      await invoke('updates:install', {})
     } catch (err) {
       get().toast('error', errorMessage(err))
     }

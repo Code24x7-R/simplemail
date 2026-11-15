@@ -540,6 +540,37 @@ describe('IMAP account modal', () => {
   })
 })
 
+describe('update install protection', () => {
+  it('flushes the open draft before asking the app to restart', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:saveDraft') return { uid: 7, folderPath: 'Drafts' }
+      if (channel === 'updates:install') return {}
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      compose: {
+        accountId: 'a1',
+        sessionId: 'session-1',
+        dirty: true,
+        mode: 'new',
+        to: 'alice@test.test',
+        cc: '',
+        subject: 'Pending note',
+        text: 'Do not lose this',
+        attachments: [],
+        remoteAttachments: []
+      }
+    })
+    await useStore.getState().installUpdate()
+    const channels = invoke.mock.calls.map((call) => call[0])
+    expect(channels).toContain('mail:saveDraft')
+    expect(channels).toContain('updates:install')
+    expect(channels.indexOf('mail:saveDraft')).toBeLessThan(channels.indexOf('updates:install'))
+  })
+})
+
 describe('MessageList pagination', () => {
   it('appends the next page of older cached mail', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>

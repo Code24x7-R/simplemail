@@ -6,6 +6,7 @@ export function AboutModal() {
   const setView = useStore((s) => s.setView)
   const downloadUpdate = useStore((s) => s.downloadUpdate)
   const checkForUpdates = useStore((s) => s.checkForUpdates)
+  const installUpdate = useStore((s) => s.installUpdate)
   const status = info?.updateStatus
 
   return (
@@ -64,7 +65,7 @@ export function AboutModal() {
             </button>
           )}
           {status?.state === 'ready' && (
-            <button className="rounded bg-blue-700 px-2 py-1 text-[11.5px] font-medium text-white hover:bg-blue-800" onClick={() => void invoke('updates:install', {})}>
+            <button className="rounded bg-blue-700 px-2 py-1 text-[11.5px] font-medium text-white hover:bg-blue-800" onClick={() => void installUpdate()}>
               Restart and install
             </button>
           )}

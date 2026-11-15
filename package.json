@@ -21,11 +21,11 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:e2e": "playwright test",
     "verify": "npm run lint && npm run typecheck && npm run test:coverage && npm run test:integration && npm run build && npm run test:e2e",
-    "package": "npm run build && electron-builder --win nsis",
-    "package:dir": "npm run build && electron-builder --win --dir",
+    "package": "npm run build && electron-builder --win nsis && node scripts/check-packaged.cjs",
+    "package:dir": "npm run build && electron-builder --win --dir && node scripts/check-packaged.cjs",
     "perf": "vitest run --config vitest.perf.config.ts",
     "check:package": "node scripts/check-packaged.cjs",
-    "electron:build": "npm run build && electron-builder --win nsis"
+    "electron:build": "npm run build && electron-builder --win nsis && node scripts/check-packaged.cjs"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",
@@ -43,6 +43,7 @@
     "smtp-server": "3.21.3"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.5",
     "@playwright/test": "1.65.0",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/jest-dom": "7.0.1",
@@ -53,6 +54,7 @@
     "@types/nodemailer": "8.0.2",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
+    "@types/smtp-server": "3.5.13",
     "@vitejs/plugin-react": "5.1.0",
     "@vitest/coverage-v8": "5.1.0",
     "electron": "45.2.3",
@@ -67,7 +69,6 @@
     "vite": "7.3.7",
     "vitest": "5.1.0",
     "zustand": "5.1.0",
-    "@eslint/js": "9.39.5",
-    "@types/smtp-server": "3.5.13"
+    "@electron/fuses": "1.8.0"
   }
 }
