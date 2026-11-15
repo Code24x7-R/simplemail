@@ -8,7 +8,7 @@ let reader: ExtractorPstReader | null = null
 
 interface Request {
   id: number
-  cmd: 'open' | 'folders' | 'list' | 'message' | 'close'
+  cmd: 'open' | 'folders' | 'list' | 'message' | 'close' | 'ping'
   path?: string
   folderPath?: string
   offset?: number
@@ -56,6 +56,10 @@ async function handle(request: Request): Promise<void> {
       case 'message': {
         if (!reader) throw new Error('No PST open')
         reply({ ok: true, data: await reader.message(Number(request.uid)) })
+        break
+      }
+      case 'ping': {
+        reply({ ok: true, data: { pong: true } })
         break
       }
       case 'close': {

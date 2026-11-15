@@ -8,7 +8,8 @@ import { openDatabase } from '@main/db/database'
 import { Repository } from '@main/db/repository'
 import { mainSanitizer } from '@main/html/sanitizer'
 import { fixedClock } from '@shared/runtime'
-import type { PstReader } from '@shared/types'
+import type { PstItemSummary, PstReader } from '@shared/types'
+import { PstParserUnavailableError } from '@shared/pst/errors'
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
@@ -199,6 +200,28 @@ describe('PST import', () => {
     const folders = await service.archiveFolders(archiveId)
     expect(folders.map((folder) => folder.path)).toEqual([chosen])
     expect((await service.archiveMessages(archiveId, chosen, 0, 500)).length).toBeGreaterThan(0)
+  })
+
+  it('stops an import when the parser worker fails and leaves it resumable', async () => {
+    class FailingReader extends FakePstReader {
+      private pages = 0
+      override async listMessages(folderPath: string, offset: number, limit: number): Promise<PstItemSummary[]> {
+        this.pages += 1
+        if (this.pages > 1) {
+          throw new PstParserUnavailableError('The PST parser exceeded its memory limit.', 'memory')
+        }
+        return super.listMessages(folderPath, offset, limit)
+      }
+    }
+    current = harness({ total: 80 }, undefined, undefined, async () => new FailingReader())
+    const { service, events } = current
+    const { archiveId } = await service.import(pstFile(current.dir, 'hostile.pst'))
+    await waitFor(() => events.some((e) => e.channel === 'pst:error' && e.payload.archiveId === archiveId))
+    const error = events.find((e) => e.channel === 'pst:error')!
+    expect(error.payload.message).toContain('memory limit')
+    const archive = service.listArchives().find((row) => row.id === archiveId)
+    expect(archive?.complete).toBe(false)
+    expect(events.some((e) => e.channel === 'pst:done' && e.payload.archiveId === archiveId)).toBe(false)
   })
 
   it('supports multiple imported archives and resolves messages per archive', async () => {

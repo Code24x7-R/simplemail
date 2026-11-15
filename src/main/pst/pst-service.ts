@@ -19,6 +19,7 @@ import { sanitizeForStorage } from '../html/sanitizer'
 import { advanceProgress, emptyProgress, planImport } from '@shared/pst/import-planner'
 import { isMailMessageClass, stableHash } from '@shared/pst/map'
 import { inlineCidImages } from '@shared/pst/inline'
+import { PstParserUnavailableError } from '@shared/pst/errors'
 
 export interface PstServiceDeps {
   repo: Repository
@@ -113,6 +114,7 @@ export class PstService {
   }
 
   private describeReaderError(err: unknown): string {
+    if (err instanceof PstParserUnavailableError) return err.message
     const message = err instanceof Error ? err.message : 'The PST file could not be read.'
     if (/password|encrypt|crypt/i.test(message)) {
       return 'This PST file is password-protected or encrypted, which SimpleMail cannot read. Export an unencrypted copy from Outlook.'
@@ -325,6 +327,7 @@ export class PstService {
           try {
             page = await reader.listMessages(item.folderPath, index, 50)
           } catch (err) {
+            if (err instanceof PstParserUnavailableError) throw err
             this.deps.logger.warn('PST folder page failed', {
               folder: item.folderPath,
               reason: err instanceof Error ? err.message : 'unknown'
@@ -381,6 +384,7 @@ export class PstService {
                 }
               }
             } catch (err) {
+              if (err instanceof PstParserUnavailableError) throw err
               progress = advanceProgress(progress, { failed: 1 })
               this.deps.logger.warn('PST item failed', {
                 folder: item.folderPath,

@@ -6,6 +6,13 @@ import {
   readFolderItems,
   type FolderRecord
 } from '@main/pst/extractor-reader'
+import {
+  PST_WORKER_MEMORY_LIMIT_BYTES,
+  pstWorkerMemoryBytes,
+  pstWorkerMemoryLimitMessage,
+  pstWorkerTimeoutMessage,
+  pstWorkerUnresponsiveMessage
+} from '@main/pst/worker-policy'
 
 const BTREE_ERROR = 'PSTFile :: findBtreeItem Unable to find 8750 is desc: true'
 
@@ -100,6 +107,19 @@ describe('PST folder traversal resilience (PST-12)', () => {
       'Root/ItemProcSearch',
       'Root/Inbox'
     ])
+  })
+
+  it('enforces PST worker memory and timeout policy', () => {
+    const metrics = [
+      { pid: 10, memory: { workingSetSize: 1024 } },
+      { pid: 20, memory: { workingSetSize: 900_000 } }
+    ]
+    expect(pstWorkerMemoryBytes(metrics, 10)).toBe(1024 * 1024)
+    expect(pstWorkerMemoryBytes(metrics, 20)).toBe(900_000 * 1024)
+    expect(pstWorkerMemoryBytes(metrics, 30)).toBeNull()
+    expect(pstWorkerMemoryLimitMessage(PST_WORKER_MEMORY_LIMIT_BYTES)).toContain('768 MB')
+    expect(pstWorkerTimeoutMessage('reading a folder page', 30_000)).toContain('30 s')
+    expect(pstWorkerUnresponsiveMessage()).toContain('heartbeat timeout')
   })
 
   it('recognises non-mail containers and maps PST formats', () => {
