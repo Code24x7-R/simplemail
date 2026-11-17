@@ -450,6 +450,25 @@ export class Repository {
       .run(rowid, subject, bodyText, fromText, toText)
   }
 
+  /** Removes a cached row and its search index entry. */
+  private dropCachedRow(id: number): void {
+    try {
+      this.db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`).run(id)
+    } catch {
+      /* ignore missing fts rows */
+    }
+    this.db.prepare(`DELETE FROM messages WHERE id = ?`).run(id)
+  }
+
+  /** The UIDVALIDITY the folder currently reports, if it has been synced. */
+  private folderUidValidity(folderId: number): number | null {
+    const row = this.db.prepare(`SELECT uid_validity FROM folders WHERE id = ?`).get(folderId) as
+      | { uid_validity: number | null }
+      | undefined
+    if (!row || row.uid_validity == null) return null
+    return Number(row.uid_validity)
+  }
+
   upsertHeaders(
     accountId: string,
     folderPath: string,
@@ -460,6 +479,12 @@ export class Repository {
     const fid = this.folderId(accountId, folderPath)
     const find = this.db.prepare(
       `SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid = ? AND uid_validity = ?`
+    )
+    // A row moved in from another mailbox keeps the old UID space until the next
+    // sync. Adopt it instead of inserting a second row for the same UID, which
+    // would leave duplicate messages behind and make later moves fail.
+    const findByUid = this.db.prepare(
+      `SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid = ? ORDER BY id ASC`
     )
     const insert = this.db.prepare(
       `INSERT INTO messages (
@@ -473,10 +498,10 @@ export class Repository {
       )`
     )
     const update = this.db.prepare(
-      `UPDATE messages SET message_id=@messageId, in_reply_to=@inReplyTo, refs=@refs,
-        subject=@subject, from_json=@fromJson, to_json=@toJson, cc_json=@ccJson, date=@date,
-        size=@size, flags_json=@flagsJson, snippet=@snippet, has_attachments=@hasAttachments,
-        headers_json=@headersJson
+      `UPDATE messages SET uid_validity=@uidValidity, message_id=@messageId,
+        in_reply_to=@inReplyTo, refs=@refs, subject=@subject, from_json=@fromJson,
+        to_json=@toJson, cc_json=@ccJson, date=@date, size=@size, flags_json=@flagsJson,
+        snippet=@snippet, has_attachments=@hasAttachments, headers_json=@headersJson
        WHERE id = @id`
     )
     const tx = this.db.transaction(() => {
@@ -507,8 +532,15 @@ export class Repository {
           update.run({ ...params, id: existing.id })
           id = existing.id
         } else {
-          const result = insert.run(params)
-          id = Number(result.lastInsertRowid)
+          const stale = findByUid.all(accountId, fid, h.uid) as Array<{ id: number }>
+          if (stale.length) {
+            id = stale[0].id
+            for (const duplicate of stale.slice(1)) this.dropCachedRow(duplicate.id)
+            update.run({ ...params, id })
+          } else {
+            const result = insert.run(params)
+            id = Number(result.lastInsertRowid)
+          }
         }
         this.reindex(
           id,
@@ -869,46 +901,85 @@ export class Repository {
   }
 
   /**
-   * Moves cached rows between folders and returns the affected message ids
-   * (used for undo and optimistic UI).
+   * Relocates cached rows for a batch of (sourceUid -> destinationUid) pairs and
+   * returns the affected message ids (used for undo and optimistic UI).
+   *
+   * UIDs are allocated by the destination mailbox, so moved rows must adopt the
+   * destination UIDVALIDITY. Rows that already occupy the target slot are stale
+   * copies of the same message (or leftovers from an earlier unmapped move) and
+   * are dropped first: otherwise the unique index on
+   * (account_id, folder_id, uid, uid_validity) rejects the UPDATE.
    */
-  moveCached(accountId: string, fromPath: string, toPath: string, uids: number[]): number[] {
+  private relocateCached(
+    accountId: string,
+    fromPath: string,
+    toPath: string,
+    pairs: Array<[number, number]>
+  ): number[] {
     const fromId = this.folderId(accountId, fromPath)
     const toId = this.folderId(accountId, toPath)
+    const targetValidity = this.folderUidValidity(toId)
+    const selectRows = this.db.prepare(
+      `SELECT id, uid_validity, message_id FROM messages
+       WHERE account_id = ? AND folder_id = ? AND uid = ? ORDER BY id ASC`
+    )
+    const selectOccupant = this.db.prepare(
+      `SELECT id, message_id FROM messages
+       WHERE account_id = ? AND folder_id = ? AND uid = ? AND uid_validity = ?`
+    )
+    const update = this.db.prepare(
+      `UPDATE messages SET folder_id = ?, uid = ?, uid_validity = ? WHERE id = ?`
+    )
     const ids: number[] = []
     const tx = this.db.transaction(() => {
-      for (const uid of uids) {
-        const row = this.db
-          .prepare(`SELECT id FROM messages WHERE folder_id = ? AND uid = ?`)
-          .get(fromId, uid) as { id: number } | undefined
-        if (!row) continue
-        this.db
-          .prepare(`UPDATE messages SET folder_id = ?, uid = ? WHERE id = ?`)
-          .run(toId, uid, row.id)
-        ids.push(row.id)
+      for (const [fromUid, toUid] of pairs) {
+        const rows = selectRows.all(accountId, fromId, fromUid) as Array<{
+          id: number
+          uid_validity: number
+          message_id: string
+        }>
+        if (!rows.length) continue
+        const keep = rows[0]
+        const uidValidity = targetValidity ?? keep.uid_validity
+        for (const duplicate of rows.slice(1)) this.dropCachedRow(duplicate.id)
+        const occupant = selectOccupant.get(accountId, toId, toUid, uidValidity) as
+          | { id: number; message_id: string }
+          | undefined
+        if (occupant && occupant.id !== keep.id) {
+          if (occupant.message_id && occupant.message_id === keep.message_id) {
+            // The same message is already cached (and probably richer) there.
+            this.dropCachedRow(keep.id)
+            ids.push(occupant.id)
+            continue
+          }
+          this.dropCachedRow(occupant.id)
+        }
+        update.run(toId, toUid, uidValidity, keep.id)
+        ids.push(keep.id)
       }
     })
     tx()
     return ids
   }
 
-  /** Moves cached rows using an explicit (sourceUid -> newUid) map (undo). */
+  /** Moves cached rows between folders, keeping their UIDs (no COPYUID map). */
+  moveCached(accountId: string, fromPath: string, toPath: string, uids: number[]): number[] {
+    return this.relocateCached(
+      accountId,
+      fromPath,
+      toPath,
+      uids.map((uid) => [uid, uid] as [number, number])
+    )
+  }
+
+  /** Moves cached rows using an explicit (sourceUid -> newUid) map (moves/undo). */
   moveCachedMapped(
     accountId: string,
     fromPath: string,
     toPath: string,
     pairs: Array<[number, number]>
   ): void {
-    const fromId = this.folderId(accountId, fromPath)
-    const toId = this.folderId(accountId, toPath)
-    const tx = this.db.transaction(() => {
-      for (const [fromUid, toUid] of pairs) {
-        this.db
-          .prepare(`UPDATE messages SET folder_id = ?, uid = ? WHERE folder_id = ? AND uid = ?`)
-          .run(toId, toUid, fromId, fromUid)
-      }
-    })
-    tx()
+    this.relocateCached(accountId, fromPath, toPath, pairs)
   }
 
   subscriptionAggregates(accountId: string): Array<{

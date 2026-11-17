@@ -1233,6 +1233,31 @@ export class MailService {
     return { ...result, queued: false }
   }
 
+  /**
+   * Resolves the destination UIDs after a COPY/MOVE that returned no COPYUID
+   * (servers without UIDPLUS). Matching is done on the stable Message-ID; when a
+   * message cannot be matched the caller falls back to keeping the source UID.
+   */
+  private async resolveMovedUids(
+    runtime: Runtime,
+    accountId: string,
+    from: string,
+    to: string,
+    uids: number[]
+  ): Promise<Array<[number, number]>> {
+    const pairs: Array<[number, number]> = []
+    if (from === to) return pairs
+    const destHeaders = await runtime.provider.fetchHeaders(to, 1, 100000).catch(() => [])
+    if (!destHeaders.length) return pairs
+    for (const uid of uids) {
+      const row = this.deps.repo.getMessageRow(accountId, from, uid)
+      if (!row?.message_id) continue
+      const hit = destHeaders.find((h) => h.messageId === row.message_id)
+      if (hit) pairs.push([uid, hit.uid])
+    }
+    return pairs
+  }
+
   private async executeMove(
     runtime: Runtime,
     from: string,
@@ -1249,19 +1274,15 @@ export class MailService {
       if (commands[0] === 'MOVE') {
         const result = await runtime.provider.move(from, chunk, to)
         if (result.copyUidMap) copyUidMap.push(...result.copyUidMap)
-        else {
-          // Fallback for servers that implement MOVE without COPYUID.
-          const movedHeaders = await runtime.provider.fetchHeaders(to, 1, 100000).catch(() => [])
-          for (const uid of chunk) {
-            const row = this.deps.repo.getMessageRow(accountId, from, uid)
-            if (!row) continue
-            const hit = movedHeaders.find((h) => h.messageId === row.message_id)
-            if (hit) copyUidMap.push([uid, hit.uid])
-          }
-        }
+        // Fallback for servers that implement MOVE without COPYUID.
+        else copyUidMap.push(...(await this.resolveMovedUids(runtime, accountId, from, to, chunk)))
       } else {
         const copy = await runtime.provider.copy(from, chunk, to)
         if (copy.copyUidMap) copyUidMap.push(...copy.copyUidMap)
+        // COPY without COPYUID used to leave the source UID cached in the
+        // destination folder, which duplicated messages and later made deletes
+        // fail the messages unique index.
+        else copyUidMap.push(...(await this.resolveMovedUids(runtime, accountId, from, to, chunk)))
         await runtime.provider.setFlags(from, chunk, { deleted: true })
         if (commands.includes('UID_EXPUNGE')) {
           await runtime.provider.expungeUids(from, chunk)

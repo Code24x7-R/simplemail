@@ -221,6 +221,42 @@ export const migrations: Migration[] = [
         WHERE backfill_uid IS NULL
       `)
     }
+  },
+  {
+    version: 6,
+    up: (db) => {
+      // Moved messages used to keep the UIDVALIDITY of their source mailbox, so
+      // cached rows could sit in a folder under a foreign UID space. That left
+      // duplicate UIDs behind and made later moves/undo fail the unique index on
+      // (account_id, folder_id, uid, uid_validity). Re-align those rows with the
+      // folder they live in, dropping copies that already have a current row.
+      const folders = db
+        .prepare(`SELECT id, uid_validity FROM folders WHERE uid_validity IS NOT NULL`)
+        .all() as Array<{ id: number; uid_validity: number }>
+      const staleRows = db.prepare(
+        `SELECT id, uid FROM messages WHERE folder_id = ? AND uid_validity != ? ORDER BY id ASC`
+      )
+      const occupant = db.prepare(
+        `SELECT id FROM messages WHERE folder_id = ? AND uid = ? AND uid_validity = ?`
+      )
+      const adopt = db.prepare(`UPDATE messages SET uid_validity = ? WHERE id = ?`)
+      const remove = db.prepare(`DELETE FROM messages WHERE id = ?`)
+      const removeFts = db.prepare(`DELETE FROM messages_fts WHERE rowid = ?`)
+      for (const folder of folders) {
+        const rows = staleRows.all(folder.id, folder.uid_validity) as Array<{ id: number; uid: number }>
+        for (const row of rows) {
+          const existing = occupant.get(folder.id, row.uid, folder.uid_validity) as
+            | { id: number }
+            | undefined
+          if (existing) {
+            removeFts.run(row.id)
+            remove.run(row.id)
+          } else {
+            adopt.run(folder.uid_validity, row.id)
+          }
+        }
+      }
+    }
   }
 ]
 

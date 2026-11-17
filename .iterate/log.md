@@ -49,3 +49,4 @@ date | id | bug/feature | tier | area | cause | req-ids | rung | evidence | note
 2026-11-15 | UV-PST-02 | verification | S | pst | - | PST-12,SEC-09 | 4 | manual-pass | real locked/password/corrupt/mid-import-removed PSTs: actionable errors, no crash, resumable; user-confirmed
 2026-11-15 | UV-SEC-01 | verification | S | security | - | SEC-04 | 1 | unverified-environment | manual run did not trigger SmartScreen or a permission prompt; still open
 2026-11-15 | UV-MAIL-03 | verification | S | sync | - | MAIL-04 | 1 | wip | real IDLE socket-drop/reconnect cycle in progress; UV-MAIL-02 still unverified
+2026-11-15 | MOVE-UID-01 | bug | L | sync+db | uid-space | MAIL-05,SORT-05 | 4 | automated-pass | moved rows adopt destination UIDVALIDITY; COPY/MOVE without COPYUID resolves dest UIDs by Message-ID; migration 6 heals foreign-validity rows; duplicate-safe unique index; db/mail-delete integration tests; full verify green

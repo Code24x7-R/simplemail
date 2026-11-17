@@ -736,3 +736,15 @@ autocomplete, and quick list filters.
 - **Still open:** `UV-MAIL-02` (Outlook/Exchange Junk) remains unverified; `UV-MAIL-03` real IDLE
   reconnect is WIP; `UV-SEC-01` manual testing did not trigger SmartScreen or a permission prompt,
   so neither path is claimed as verified.
+
+## Moved-message UID space (MOVE-UID-01)
+
+- IMAP assigns destination UIDs, so a cached row moved between folders must adopt the destination
+  folder's UIDVALIDITY. Keeping the source UID space could collide with an already-cached
+  destination row and later make deletes hit `UNIQUE(account_id, folder_id, uid, uid_validity)`.
+- COPY/MOVE responses without UIDPLUS `COPYUID` now resolve destination UIDs by stable Message-ID;
+  when no match exists the caller falls back to the source UID. `Repository.relocateCached` drops
+  stale duplicate rows before updating, and header upsert adopts a same-UID row instead of
+  inserting a second one.
+- Migration 6 re-aligns pre-existing cached rows whose UIDVALIDITY differs from their folder,
+  dropping rows that would duplicate a current row.

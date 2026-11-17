@@ -33,10 +33,41 @@ function fakeCrypto(available = true) {
   }
 }
 
+const unflagged = {
+  seen: false,
+  flagged: false,
+  answered: false,
+  deleted: false,
+  draft: false,
+  junk: false,
+  notJunk: false
+}
+
+function cachedHeader(uid: number, messageId: string, subject: string) {
+  return {
+    uid,
+    messageId,
+    subject,
+    from: [{ address: 'sender@test.test' }],
+    to: [{ address: 'a@example.test' }],
+    date: 100 + uid,
+    size: 10,
+    flags: { ...unflagged },
+    hasAttachments: false,
+    snippet: subject.toLowerCase(),
+    references: [],
+    headers: {}
+  }
+}
+
+function testFolder(accountId: string, path: string, specialUse: 'inbox' | 'trash') {
+  return { accountId, path, name: path, delimiter: '/', specialUse, attributes: [] }
+}
+
 describe('database and repository', () => {
   it('runs all migrations and records the schema version', () => {
     const db = openDatabase(':memory:', { memory: true })
-    expect(Number(db.pragma('user_version', { simple: true }))).toBe(5)
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(6)
     expect(
       db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('message_tags','read_receipts')`).get()
     ).toEqual({ n: 2 })
@@ -57,7 +88,7 @@ describe('database and repository', () => {
       `INSERT INTO messages (account_id, folder_id, uid, uid_validity, message_id, subject, date, created_at)
        VALUES ('old', 1, 1, 1, 'm1', 'Hello', 0, 0)`
     ).run()
-    expect(migrate(db)).toBe(5)
+    expect(migrate(db)).toBe(6)
     const columns = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
     expect(columns.some((c) => c.name === 'suspicious_json')).toBe(true)
     const folderColumns = db.prepare(`PRAGMA table_info(folders)`).all() as Array<{ name: string }>
@@ -84,7 +115,7 @@ describe('database and repository', () => {
     expect(recovered).toHaveLength(1)
     expect(recovered[0].backupPath).toContain('.corrupt-')
     expect(existsSync(recovered[0].backupPath)).toBe(true)
-    expect(Number(db.pragma('user_version', { simple: true }))).toBe(5)
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(6)
     expect(db.prepare('SELECT COUNT(*) AS n FROM messages').get()).toEqual({ n: 0 })
     db.close()
   })
@@ -223,6 +254,84 @@ describe('database and repository', () => {
     repo.resetFolder('a1', 'INBOX')
     expect(repo.listMessages({ accountId: 'a1', folderPath: 'INBOX' })).toHaveLength(0)
     expect(repo.search({ accountId: 'a1', match: '"old"' })).toHaveLength(0)
+    db.close()
+  })
+
+  it('relocates cached mail without tripping the message UID unique constraint', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [testFolder('a1', 'INBOX', 'inbox'), testFolder('a1', 'Trash', 'trash')])
+    // Some servers hand out one UIDVALIDITY for every mailbox, so a moved row
+    // can collide with a row the destination already caches at the same UID.
+    repo.updateFolderState('a1', 'INBOX', { uidValidity: 1 })
+    repo.updateFolderState('a1', 'Trash', { uidValidity: 1 })
+    repo.upsertHeaders('a1', 'INBOX', 1, [cachedHeader(1, 'inbox-one@test', 'Inbox one')], 1)
+    repo.upsertHeaders('a1', 'Trash', 1, [cachedHeader(1, 'trash-one@test', 'Trash one')], 1)
+
+    expect(() => repo.moveCachedMapped('a1', 'INBOX', 'Trash', [[1, 1]])).not.toThrow()
+    const trash = repo.listMessages({ accountId: 'a1', folderPath: 'Trash' })
+    expect(trash).toHaveLength(1)
+    expect(trash[0].subject).toBe('Inbox one')
+    db.close()
+  })
+
+  it('adopts the destination UIDVALIDITY when cached mail moves folders', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [testFolder('a1', 'INBOX', 'inbox'), testFolder('a1', 'Trash', 'trash')])
+    repo.updateFolderState('a1', 'INBOX', { uidValidity: 1 })
+    repo.updateFolderState('a1', 'Trash', { uidValidity: 9 })
+    repo.upsertHeaders('a1', 'INBOX', 1, [cachedHeader(2, 'move-me@test', 'Move me')], 1)
+
+    repo.moveCachedMapped('a1', 'INBOX', 'Trash', [[2, 5]])
+    const rows = db
+      .prepare(`SELECT uid, uid_validity FROM messages WHERE account_id = 'a1' ORDER BY uid`)
+      .all()
+    expect(rows).toEqual([{ uid: 5, uid_validity: 9 }])
+    db.close()
+  })
+
+  it('re-aligns a cached row whose UIDVALIDITY differs from its folder on sync', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [testFolder('a1', 'INBOX', 'inbox'), testFolder('a1', 'Trash', 'trash')])
+    repo.updateFolderState('a1', 'INBOX', { uidValidity: 1 })
+    repo.upsertHeaders('a1', 'INBOX', 1, [cachedHeader(4, 'moved@test', 'Moved')], 1)
+    // Trash has not been synced yet, so the move cannot know its UIDVALIDITY.
+    repo.moveCached('a1', 'INBOX', 'Trash', [4])
+
+    repo.upsertHeaders('a1', 'Trash', 9, [cachedHeader(4, 'moved@test', 'Moved')], 1)
+    const rows = db
+      .prepare(`SELECT uid, uid_validity FROM messages WHERE account_id = 'a1' ORDER BY uid`)
+      .all()
+    expect(rows).toEqual([{ uid: 4, uid_validity: 9 }])
+    db.close()
+  })
+
+  it('heals rows cached under a foreign UIDVALIDITY when migrating', () => {
+    const db = new Database(':memory:')
+    for (const migration of migrations.filter((m) => m.version <= 5)) migration.up(db)
+    db.pragma('user_version = 5')
+    db.prepare(
+      `INSERT INTO folders (id, account_id, path, name, delimiter, special_use, uid_validity)
+       VALUES (1, 'a1', 'Trash', 'Trash', '/', 'trash', 9)`
+    ).run()
+    db.prepare(
+      `INSERT INTO messages (account_id, folder_id, uid, uid_validity, message_id, subject, date, created_at)
+       VALUES ('a1', 1, 5, 1, 'stale@test', 'Stale', 0, 0),
+              ('a1', 1, 7, 1, 'dup@test', 'Duplicate', 0, 0),
+              ('a1', 1, 7, 9, 'current@test', 'Current', 0, 0)`
+    ).run()
+
+    expect(migrate(db)).toBe(6)
+    const rows = db.prepare(`SELECT uid, uid_validity, message_id FROM messages ORDER BY uid, message_id`).all()
+    expect(rows).toEqual([
+      { uid: 5, uid_validity: 9, message_id: 'stale@test' },
+      { uid: 7, uid_validity: 9, message_id: 'current@test' }
+    ])
     db.close()
   })
 
