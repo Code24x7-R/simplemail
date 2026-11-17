@@ -41,6 +41,8 @@ export interface ListOptions {
   starredOnly?: boolean
   hasAttachments?: boolean
   category?: Category
+  /** Exclude one folder path, e.g. Trash in the Promotions smart view. */
+  excludeFolderPath?: string
   hidePromotions?: boolean
   tag?: string
   sort?: ListSort
@@ -659,6 +661,10 @@ export class Repository {
       conditions.push('m.category = @category')
       params.category = options.category
     }
+    if (options.excludeFolderPath) {
+      conditions.push('f.path != @excludeFolderPath')
+      params.excludeFolderPath = options.excludeFolderPath
+    }
     if (options.hidePromotions) conditions.push(`(m.category IS NULL OR m.category != 'promotion')`)
     if (options.tag) {
       conditions.push(`EXISTS (SELECT 1 FROM message_tags mt WHERE mt.account_id = m.account_id
@@ -738,6 +744,10 @@ export class Repository {
     if (options.category) {
       conditions.push('m.category = @category')
       params.category = options.category
+    }
+    if (options.excludeFolderPath) {
+      conditions.push('f.path != @excludeFolderPath')
+      params.excludeFolderPath = options.excludeFolderPath
     }
     if (options.hidePromotions) conditions.push(`(m.category IS NULL OR m.category != 'promotion')`)
     if (options.tag) {

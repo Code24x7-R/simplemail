@@ -764,3 +764,14 @@ autocomplete, and quick list filters.
 - Server refresh/sync now prunes cached folders absent from the authoritative LIST response
   (preserving ancestors of kept paths), so externally renamed/deleted folders no longer leave
   duplicate stale rows behind.
+
+## Promotions delete feedback (PROMO-DELETE-01)
+
+- The Promotions smart view now excludes the account's Trash folder. Previously a deleted promotion
+  moved to Trash but was immediately listed again because the view queried every folder, which
+  looked like the delete had failed.
+- Selections are grouped by source folder before moving. If every selected promotion is already in
+  Trash, the view makes no move call and says so, directing the user to **Empty Trash** for
+  permanent deletion. Partial selections report how many were already in the destination.
+- `mail:list`/`countMessages` accept an optional `excludeFolderPath` so the exclusion is applied in
+  SQLite and the Promotions total stays accurate.

@@ -61,6 +61,7 @@ export const ipcRequest = {
     filter: z.enum(['all', 'unread', 'starred', 'attachments']).default('all'),
     sort: z.enum(['newest', 'oldest', 'sender', 'subject']).default('newest'),
     category: z.enum(['personal', 'transactional', 'subscription', 'promotion', 'notification']).optional(),
+    excludeFolderPath: folderPath.optional(),
     tag: z.string().trim().min(1).max(40).optional()
   }),
   'mail:get': z.object({

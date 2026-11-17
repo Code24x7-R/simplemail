@@ -196,6 +196,7 @@ export function registerIpc(deps: IpcDeps): void {
           starredOnly: params.filter === 'starred',
           hasAttachments: params.filter === 'attachments',
           category: params.category,
+          excludeFolderPath: params.excludeFolderPath,
           tag: params.tag,
           sort: params.sort
         })
@@ -208,6 +209,7 @@ export function registerIpc(deps: IpcDeps): void {
             starredOnly: params.filter === 'starred',
             hasAttachments: params.filter === 'attachments',
             category: params.category,
+            excludeFolderPath: params.excludeFolderPath,
             tag: params.tag
           })
         }

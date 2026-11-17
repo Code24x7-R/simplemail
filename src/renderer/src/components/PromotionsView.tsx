@@ -166,6 +166,10 @@ export function PromotionsView() {
             : `${action === 'markRead' ? 'Mark' : 'Mark'} ${count} promotion${count === 1 ? '' : 's'} as ${action === 'markRead' ? 'read' : 'unread'}?`
     if (!window.confirm(label)) return
 
+    const alreadyThere =
+      targetFolder && action !== 'markRead' && action !== 'markUnread'
+        ? selectedMessages.filter((message) => message.folderPath === targetFolder).length
+        : 0
     setBusy(true)
     try {
       const byFolder = new Map<string, number[]>()
@@ -174,6 +178,17 @@ export function PromotionsView() {
         const uids = byFolder.get(message.folderPath) ?? []
         uids.push(message.uid)
         byFolder.set(message.folderPath, uids)
+      }
+      if (!byFolder.size) {
+        setSelected(new Set())
+        await loadPromotions()
+        toast(
+          'info',
+          action === 'delete'
+            ? `All ${count} selected promotion${count === 1 ? ' is' : 's are'} already in Trash. Use Empty Trash to delete ${count === 1 ? 'it' : 'them'} permanently.`
+            : `All ${count} selected promotion${count === 1 ? '' : 's'} are already in “${targetFolder}”.`
+        )
+        return
       }
       let affected = 0
       for (const [folderPath, uids] of byFolder) {
@@ -199,9 +214,17 @@ export function PromotionsView() {
       }
       setSelected(new Set())
       await loadPromotions()
+      const skipped =
+        alreadyThere > 0
+          ? action === 'delete'
+            ? ` ${alreadyThere} already in Trash.`
+            : ` ${alreadyThere} already in “${targetFolder}”.`
+          : ''
       toast(
         affected ? 'success' : 'info',
-        affected ? `${affected} promotion${affected === 1 ? '' : 's'} updated` : 'Nothing needed changing'
+        affected
+          ? `${affected} promotion${affected === 1 ? '' : 's'} updated.${skipped}`
+          : `Nothing needed changing.${skipped}`
       )
     } catch (err) {
       toast('error', errorMessage(err))

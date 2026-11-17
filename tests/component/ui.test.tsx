@@ -199,6 +199,80 @@ describe('PromotionsView', () => {
   })
 })
 
+describe('PromotionsView delete', () => {
+  function promotion(id: number, folderPath: string, address: string) {
+    return {
+      ...message(id),
+      folderPath,
+      from: [{ name: address.split('@')[0], address }],
+      category: 'promotion' as const
+    }
+  }
+
+  const folders = [
+    { accountId: 'a1', path: 'INBOX', name: 'Inbox', delimiter: '/', specialUse: 'inbox' as const, attributes: [] },
+    { accountId: 'a1', path: 'Trash', name: 'Trash', delimiter: '/', specialUse: 'trash' as const, attributes: [] }
+  ]
+
+  it('deletes only non-Trash promotions and reports already-trashed items', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:move') return { moveId: 1, count: 1, queued: false }
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      folders,
+      promotionMessages: [promotion(1, 'INBOX', 'deals@shop.test'), promotion(2, 'Trash', 'offers@shop.test')],
+      promotionTotal: 2
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<PromotionsView />)
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Move 2 promotions to Trash/))
+    expect(invoke).toHaveBeenCalledWith('mail:move', {
+      accountId: 'a1',
+      from: 'INBOX',
+      to: 'Trash',
+      uids: [1],
+      confirm: true
+    })
+    expect(invoke).toHaveBeenCalledWith(
+      'mail:list',
+      expect.objectContaining({ category: 'promotion', excludeFolderPath: 'Trash' })
+    )
+    expect(useStore.getState().toasts.some((toast) => /already in Trash/i.test(toast.message))).toBe(true)
+    confirm.mockRestore()
+  })
+
+  it('explains that selected promotions are already in Trash', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      folders,
+      promotionMessages: [promotion(3, 'Trash', 'already@shop.test')],
+      promotionTotal: 1
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<PromotionsView />)
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    expect(invoke.mock.calls.some((call) => call[0] === 'mail:move')).toBe(false)
+    expect(useStore.getState().toasts.some((toast) => /already in Trash.*Empty Trash/i.test(toast.message))).toBe(true)
+    confirm.mockRestore()
+  })
+})
+
 describe('RulesSettings', () => {
   it('lists and creates a confirmed sender rule', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>

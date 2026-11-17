@@ -228,6 +228,9 @@ describe('database and repository', () => {
       1
     )
     expect(repo.listMessages({ accountId: 'a1', folderPath: 'INBOX' }).length).toBe(1)
+    expect(repo.listMessages({ accountId: 'a1', excludeFolderPath: 'INBOX' })).toHaveLength(0)
+    expect(repo.countMessages({ accountId: 'a1', excludeFolderPath: 'INBOX' })).toBe(0)
+    expect(repo.listMessages({ accountId: 'a1', excludeFolderPath: 'Archive' })).toHaveLength(1)
     expect(repo.search({ accountId: 'a1', match: '"invoice"' }).length).toBe(1)
     expect(repo.search({ accountId: 'a1', match: 'from_text:"billing@shop.test"' }).length).toBe(1)
     expect(repo.search({ accountId: 'a1', match: 'nothing' }).length).toBe(0)

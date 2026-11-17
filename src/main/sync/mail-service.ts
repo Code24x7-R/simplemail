@@ -951,6 +951,7 @@ export class MailService {
     starredOnly?: boolean
     hasAttachments?: boolean
     category?: Category
+    excludeFolderPath?: string
     tag?: string
     sort?: 'newest' | 'oldest' | 'sender' | 'subject'
   }): ReturnType<Repository['listMessages']> {
@@ -968,6 +969,7 @@ export class MailService {
     starredOnly?: boolean
     hasAttachments?: boolean
     category?: Category
+    excludeFolderPath?: string
     tag?: string
   }): number {
     return this.deps.repo.countMessages({

@@ -1951,9 +1951,11 @@ export const useStore = create<State>((set, get) => ({
     }
     set({ promotionsLoading: true })
     try {
+      const trashPath = get().folders.find((folder) => folder.specialUse === 'trash')?.path
       const result = (await invoke('mail:list', {
         accountId,
         category: 'promotion',
+        ...(trashPath ? { excludeFolderPath: trashPath } : {}),
         offset: 0,
         limit: 500,
         filter: 'all',
