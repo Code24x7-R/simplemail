@@ -338,6 +338,21 @@ describe('database and repository', () => {
     db.close()
   })
 
+  it('drops a subscription when all its mail is in Trash', () => {
+    const db = openDatabase(':memory:', { memory: true })
+    const repo = new Repository(db)
+    repo.upsertAccount(account)
+    repo.upsertFolders('a1', [testFolder('a1', 'INBOX', 'inbox'), testFolder('a1', 'Trash', 'trash')])
+    repo.updateFolderState('a1', 'INBOX', { uidValidity: 1 })
+    repo.updateFolderState('a1', 'Trash', { uidValidity: 1 })
+    repo.upsertHeaders('a1', 'INBOX', 1, [cachedHeader(1, 'news@test', 'Newsletter')], 1)
+    db.prepare(`UPDATE messages SET category = 'subscription'`).run()
+    expect(repo.subscriptionAggregates('a1')).toHaveLength(1)
+    repo.moveCached('a1', 'INBOX', 'Trash', [1])
+    expect(repo.subscriptionAggregates('a1')).toHaveLength(0)
+    db.close()
+  })
+
   it('derives thread keys, quick filters, sorting and recent contacts', () => {
     const db = openDatabase(':memory:', { memory: true })
     const repo = new Repository(db)

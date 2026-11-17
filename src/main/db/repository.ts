@@ -1031,13 +1031,19 @@ export class Repository {
                 MAX(m.date) AS last_date,
                 SUM(CASE WHEN m.flags_json LIKE '%"seen":true%' THEN 0 ELSE 1 END) AS unread,
                 (SELECT f2.path FROM messages m2 JOIN folders f2 ON f2.id = m2.folder_id
-                  WHERE m2.account_id = m.account_id AND json_extract(m2.from_json, '$[0].address') = json_extract(m.from_json, '$[0].address')
+                  WHERE m2.account_id = m.account_id
+                    AND json_extract(m2.from_json, '$[0].address') = json_extract(m.from_json, '$[0].address')
+                    AND f2.special_use != 'trash'
                   ORDER BY m2.date DESC LIMIT 1) AS folder_path,
-                (SELECT m3.uid FROM messages m3
-                  WHERE m3.account_id = m.account_id AND json_extract(m3.from_json, '$[0].address') = json_extract(m.from_json, '$[0].address')
+                (SELECT m3.uid FROM messages m3 JOIN folders f3 ON f3.id = m3.folder_id
+                  WHERE m3.account_id = m.account_id
+                    AND json_extract(m3.from_json, '$[0].address') = json_extract(m.from_json, '$[0].address')
+                    AND f3.special_use != 'trash'
                   ORDER BY m3.date DESC LIMIT 1) AS uid
          FROM messages m
+         JOIN folders f ON f.id = m.folder_id
          WHERE m.account_id = ? AND m.category IN ('subscription', 'promotion')
+           AND f.special_use != 'trash'
          GROUP BY address
          ORDER BY n DESC, last_date DESC
          LIMIT 500`

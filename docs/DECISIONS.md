@@ -775,3 +775,14 @@ autocomplete, and quick list filters.
   permanent deletion. Partial selections report how many were already in the destination.
 - `mail:list`/`countMessages` accept an optional `excludeFolderPath` so the exclusion is applied in
   SQLite and the Promotions total stays accurate.
+
+## Subscription lifecycle and unsubscribe wiring (SUBS-DELETE-01)
+
+- Subscription aggregation counts only mail outside Trash. Moving/deleting every message from a
+  sender into Trash therefore removes that sender from the Subscriptions view; if some mail
+  remains, the row stays with the reduced count. Permanent deletion already had this effect.
+- Successful unsubscribe keeps the row and its “Unsubscribed <date>” badge by default so history
+  remains visible. “Show unsubscribed” can hide those rows; the unchecked state also reports how
+  many are hidden.
+- The action now follows the RFC 2369/8058 preference order: one-click POST, then mailto, then a
+  plain browser link. Previously a row offering both mailto and HTTPS chose the browser first.

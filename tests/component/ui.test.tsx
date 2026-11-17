@@ -14,7 +14,8 @@ import { ImapAccountModal } from '@renderer/components/ImapAccountModal'
 import { RulesSettings } from '@renderer/components/RulesSettings'
 import { QueueModal } from '@renderer/components/QueueModal'
 import { PromotionsView } from '@renderer/components/PromotionsView'
-import { useStore } from '@renderer/store'
+import { SubscriptionsView } from '@renderer/components/SubscriptionsView'
+import { useStore, type SubscriptionRow } from '@renderer/store'
 import type { Folder, MessageSummary } from '@shared/types'
 
 function message(index: number): MessageSummary {
@@ -269,6 +270,67 @@ describe('PromotionsView delete', () => {
 
     expect(invoke.mock.calls.some((call) => call[0] === 'mail:move')).toBe(false)
     expect(useStore.getState().toasts.some((toast) => /already in Trash.*Empty Trash/i.test(toast.message))).toBe(true)
+    confirm.mockRestore()
+  })
+})
+
+describe('SubscriptionsView', () => {
+  const row = (overrides: Partial<SubscriptionRow> = {}): SubscriptionRow => ({
+    name: 'News',
+    address: 'news@list.test',
+    count: 2,
+    lastDate: Date.now(),
+    unread: 0,
+    unreadShare: 0,
+    approxPerMonth: 1,
+    unsubscribeAvailable: true,
+    oneClick: false,
+    hasMailto: false,
+    hasHttps: false,
+    folderPath: 'INBOX',
+    uid: 1,
+    ...overrides
+  })
+
+  it('shows unsubscribe history by default and can hide it', () => {
+    useStore.setState({
+      accountId: 'a1',
+      subscriptions: [
+        row({ name: 'Active', address: 'active@list.test' }),
+        row({ name: 'Old', address: 'old@list.test', requestedAt: Date.now() })
+      ]
+    })
+    render(<SubscriptionsView />)
+    expect(screen.getByText('active@list.test')).toBeInTheDocument()
+    expect(screen.getByText('old@list.test')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText(/Show unsubscribed/))
+    expect(screen.getByText('active@list.test')).toBeInTheDocument()
+    expect(screen.queryByText('old@list.test')).toBeNull()
+  })
+
+  it('prefers mailto over a plain browser link and keeps the row after unsubscribe', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const target = row({ hasMailto: true, hasHttps: true })
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'sort:unsubscribe') return { ok: true, message: 'Unsubscribe email sent.' }
+      if (channel === 'sort:subscriptions') {
+        return [{ ...target, requestedAt: Date.now() }]
+      }
+      return {}
+    })
+    useStore.setState({ accountId: 'a1', subscriptions: [target] })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<SubscriptionsView />)
+    fireEvent.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    expect(invoke).toHaveBeenCalledWith('sort:unsubscribe', {
+      accountId: 'a1',
+      folderPath: 'INBOX',
+      uid: 1,
+      method: 'mailto'
+    })
+    expect(screen.getByText(/Unsubscribed/)).toBeInTheDocument()
     confirm.mockRestore()
   })
 })

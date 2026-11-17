@@ -14,6 +14,7 @@ export function SubscriptionsView() {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortMode>('volume')
   const [unreadOnly, setUnreadOnly] = useState(false)
+  const [showUnsubscribed, setShowUnsubscribed] = useState(true)
 
   async function open(row: { folderPath: string; uid: number }) {
     if (!accountId) return
@@ -22,7 +23,8 @@ export function SubscriptionsView() {
   }
 
   function ask(row: (typeof subscriptions)[number]) {
-    const method = row.oneClick ? 'oneClick' : row.hasHttps ? 'browser' : row.hasMailto ? 'mailto' : null
+    // RFC 2369/8058 order: one-click, then mailto, then a plain browser link.
+    const method = row.oneClick ? 'oneClick' : row.hasMailto ? 'mailto' : row.hasHttps ? 'browser' : null
     if (!method) {
       toast('info', 'This sender offers no usable unsubscribe method.')
       return
@@ -37,9 +39,15 @@ export function SubscriptionsView() {
     void unsubscribe(row, method)
   }
 
+  const baseRows = useMemo(
+    () => (showUnsubscribed ? subscriptions : subscriptions.filter((row) => !row.requestedAt)),
+    [subscriptions, showUnsubscribed]
+  )
+  const hiddenUnsubscribed = subscriptions.filter((row) => row.requestedAt).length
+
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    const rows = subscriptions.filter((row) => {
+    const rows = baseRows.filter((row) => {
       if (unreadOnly && row.unread === 0) return false
       if (!needle) return true
       return (
@@ -54,15 +62,15 @@ export function SubscriptionsView() {
       return b.count - a.count || b.lastDate - a.lastDate
     })
     return sorted
-  }, [subscriptions, query, sort, unreadOnly])
+  }, [baseRows, query, sort, unreadOnly])
 
   const totals = useMemo(
     () =>
-      subscriptions.reduce(
+      baseRows.reduce(
         (sum, row) => ({ messages: sum.messages + row.count, unread: sum.unread + row.unread }),
         { messages: 0, unread: 0 }
       ),
-    [subscriptions]
+    [baseRows]
   )
 
   return (
@@ -102,9 +110,18 @@ export function SubscriptionsView() {
             <input type="checkbox" checked={unreadOnly} onChange={(event) => setUnreadOnly(event.target.checked)} />
             Unread only
           </label>
+          <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={showUnsubscribed}
+              onChange={(event) => setShowUnsubscribed(event.target.checked)}
+            />
+            Show unsubscribed{hiddenUnsubscribed ? ` (${hiddenUnsubscribed})` : ''}
+          </label>
           <span className="text-slate-500 dark:text-slate-400">
-            {visible.length} of {subscriptions.length} sender{subscriptions.length === 1 ? '' : 's'} ·{' '}
+            {visible.length} of {baseRows.length} sender{baseRows.length === 1 ? '' : 's'} ·{' '}
             {totals.messages} messages · {totals.unread} unread
+            {!showUnsubscribed && hiddenUnsubscribed ? ` · ${hiddenUnsubscribed} hidden` : ''}
           </span>
         </div>
       </div>
@@ -112,6 +129,10 @@ export function SubscriptionsView() {
         {subscriptions.length === 0 ? (
           <p className="p-6 text-center text-sm text-slate-500">
             No subscriptions detected yet. Sync your mailbox to classify cached mail.
+          </p>
+        ) : baseRows.length === 0 ? (
+          <p className="p-6 text-center text-sm text-slate-500">
+            No active subscriptions. {hiddenUnsubscribed} unsubscribed sender{hiddenUnsubscribed === 1 ? '' : 's'} hidden — enable “Show unsubscribed” to review history.
           </p>
         ) : visible.length === 0 ? (
           <p className="p-6 text-center text-sm text-slate-500">No senders match this filter.</p>
