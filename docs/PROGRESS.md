@@ -9,11 +9,11 @@ Updated: 2026-11-08. This file is the resumable checklist for the build.
 - Interactive desktop session available; Playwright Electron E2E runs here.
 - Verified here: unit, integration, E2E, packaged app launch, NSIS build.
 - Manually confirmed 2026-11-15: older-mail backfill and list pagination against Gmail and
-  additional real IMAP accounts (the reporting user confirmed pre-October 2026 mail appears).
-- Not verified here: real Google/Microsoft consent flows beyond the backfill account,
-  real SMTP send flows, other real IMAP provider quirks, real Outlook PST
-  files, real update feed, code signing, GitHub Actions runners, install/upgrade of the NSIS
-  package (built, not installed).
+  additional real IMAP accounts; real SMTP send/Sent copy/auth refresh; NSIS install, in-place
+  upgrade and uninstall; and real locked/encrypted/corrupt/mid-import-removed PST failures.
+- Not verified here: Microsoft/Google consent flows beyond the accounts already used, other real
+  IMAP provider quirks, end-to-end large PST import, real update feed, code signing, GitHub
+  Actions runners, and SmartScreen/permission prompts (manual testing did not trigger them).
 
 ## Milestones
 
@@ -44,21 +44,22 @@ npm run package      # NSIS installer in release/
    consent (marked `unverified-environment`).
 2. **Real PST files** are now partially verified: a read-only scan of a real 23 MB Unicode
    PST (5,791 items) confirmed format detection, counts, search-folder skipping and partial-read
-   warnings. Importing that file end-to-end and large-file streaming still need a user run.
+   warnings, and real locked/encrypted/corrupt/mid-import-removed failures were manually confirmed
+   on 2026-11-15. Importing that file end-to-end and large-file streaming still need a user run.
    Logic is also covered by a deterministic fake reader.
-3. **Updater** behaviour against a real feed is untested. Publishing is disabled (`publish: null`); update-restart draft protection and Electron fuses are implemented and packaged.
+3. **Updater** behaviour against a real feed is untested. Publishing is disabled (`publish: null`); update-restart draft protection and Electron fuses are implemented and packaged. NSIS install/upgrade/uninstall is manually confirmed.
 4. `mailto:` handler registration was not built (Should/optional).
 5. **Visual design** was verified in the running app but not with a formal design review.
 6. Message cache and imported archives are unencrypted at rest (documented decision).
 7. Real-PST import measured at ~20 messages/sec (5,772 messages in 4 m 48 s).
-8. IDLE reconnect/backoff and a 5-minute INBOX fallback poll are implemented; real-provider socket
-   drops and long-running reconnect behavior remain `unverified-environment`. Corrupt-cache
-   backup/recovery, cache-cap enforcement and stale-message reconciliation are now automated.
-   PST worker memory/heartbeat limits are automated; real hostile PST files remain unverified.
+8. IDLE reconnect/backoff and a 5-minute INBOX fallback poll are implemented; long-running
+   real-provider reconnect cycles remain WIP (`UV-MAIL-03`). Corrupt-cache backup/recovery,
+   cache-cap enforcement and stale-message reconciliation are automated. PST worker
+   memory/heartbeat limits are automated and real hostile PST cases are manually confirmed.
 9. Bulk move and PST import cancellation are implemented for PST; bulk-move cancel is not.
-10. Generic IMAP/SMTP password accounts are verified against the local mock servers; real
-    third-party provider hosts, app-password policies and STARTTLS quirks remain
-    `unverified-environment`. Real provider certificates are always verified.
+10. Generic IMAP/SMTP password accounts are verified against the local mock servers. Real SMTP
+    send/Sent/auth-refresh is manually confirmed; other real IMAP providers, app-password
+    policies and STARTTLS quirks remain `unverified-environment`. Certificates are always verified.
 11. The complete human-verification register is `docs/UNVERIFIED.md` (OAuth consent,
     real PST files, updater feed, NSIS install, real IMAP/SMTP quirks, CI runner, perf
     measurements) plus the new tags / read-receipt / header-toggle / smart-view checks.

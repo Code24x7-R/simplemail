@@ -725,3 +725,14 @@ autocomplete, and quick list filters.
 - **PST resource limits:** the utility process is capped at a 512 MB V8 heap and a 768 MB working set, has an idle heartbeat, and request timeouts kill a wedged worker. Fatal parser failures (timeout/memory/heartbeat/crash) abort the current operation and keep an import `complete=false` so it remains resumable; per-item/per-folder PST damage still uses the existing partial-read path. A hostile real PST is still required for final validation (UV-PST-02).
 - **Update restart protection:** “Restart and install” saves the open draft locally, flushes the server draft when reachable, then calls `updates:install`. Queued outbox actions are already durable in SQLite.
 - **Electron fuses:** electron-builder flips RunAsNode off, Node options and CLI inspect args off, cookie encryption on, embedded ASAR integrity on, and only-load-from-ASAR on. `scripts/check-packaged.cjs` reads the fuse wire and is part of `npm run package`. The packaged smoke test attaches through Chromium CDP because the production inspector flag is intentionally disabled.
+
+## Manual verification update (2026-11-15)
+
+- **Manual-pass:** `UV-MAIL-04` real SMTP send → exactly one Sent copy and one send across a forced
+  auth refresh; `UV-UPD-01` SimpleMail 0.1.0 NSIS install → in-place upgrade → uninstall with the
+  `%APPDATA%\simplemail` profile preserved; `UV-PST-02` real locked, password-protected/corrupt and
+  mid-import-removed PST cases produced actionable errors without a crash and left failed imports
+  resumable.
+- **Still open:** `UV-MAIL-02` (Outlook/Exchange Junk) remains unverified; `UV-MAIL-03` real IDLE
+  reconnect is WIP; `UV-SEC-01` manual testing did not trigger SmartScreen or a permission prompt,
+  so neither path is claimed as verified.

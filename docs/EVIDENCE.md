@@ -58,7 +58,7 @@ Commands used:
 | MAIL-03 | manual-pass | Sync planner unit tests (initial bound, UIDVALIDITY reset, incremental, flag-only, progressive older-UID backfill) + sync against the mock. Stale cached rows are reconciled against the remote UID list only when counts disagree, and flag refresh uses an explicit UID set instead of a sparse min..max range. **Manual confirmation 2026-11-15:** the reporting user verified in the running app that mail older than the previous newest-500 window (including pre-October 2026 mail) now appears on Gmail and additional real IMAP accounts, and that older pages load in the list. |
 | MAIL-04 | automated-pass | IDLE is started/stopped via imapflow; unexpected socket close is detected and reconnects with 5 s/15 s/60 s/300 s backoff, then syncs INBOX. A 5-minute INBOX fallback poll covers all configured accounts (and servers without IDLE). Integration test destroys mock sockets and verifies reconnect/resync. Real provider IDLE behavior remains `unverified-environment`. |
 | MAIL-05 | failed | Optimistic flags (including immediate read/unread state), chunked moves, outbox queue/replay and selection-mode batch Move/Delete/Archive/Junk (2+ selected, single action surface in the reading pane) exist; Move can create a folder and move into it; Empty Trash per provider (`emptyMailbox`) is tested; the queue inspector supports retry/retry-all/cancel and surfaces replay errors, but automatic “folder renamed / message gone” conflict resolution is still absent. |
-| MAIL-06 | automated-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo and generic IMAP (Gmail/Microsoft auto-save recorded). Password auth uses SMTP AUTH PLAIN/LOGIN through the same client. |
+| MAIL-06 | manual-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo and generic IMAP (Gmail/Microsoft auto-save recorded). Password auth uses SMTP AUTH PLAIN/LOGIN through the same client. **Manual confirmation 2026-11-15 (UV-MAIL-04):** a real SMTP send produced exactly one Sent copy and an auth refresh mid-send still sent exactly once. |
 | MAIL-07 | failed | Plain-text compose/reply/forward, local draft autosave and debounced serialized server-draft autosync work (component tests); rich text remains unbuilt (Should). |
 | MAIL-08 | automated-pass | Attachment list/save via dialog, magic-byte sniffing and mismatch/executable warnings tested; inline styling images are classified separately from documents (unit, MIME integration, component tests, real-archive E2E). |
 | MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries and tokens tested; scope selector: This account / This archive / All archives / Everything, with per-archive FTS and results that open correctly. |
@@ -99,6 +99,7 @@ Commands used:
 | STORE-03 | automated-pass | Clear cache now also resets UIDVALIDITY/UIDNEXT/MODSEQ/backfill cursors so folders repopulate. The configured MB cap is enforced after sync/settings/startup: oldest bodies are dropped first (headers/lists stay), then oldest message rows if necessary, followed by checkpoint/VACUUM. Integration tests cover cursor reset and cap trimming. |
 | STORE-04 | manual-pass | Decision + disclosure in Settings/About/README; cache and archives unencrypted. |
 | STORE-05 | manual-pass | Window state writes are debounced; database writes are direct (small, transactional). |
+| STORE-06 | automated-pass | Cache moves now write the destination folder's UIDVALIDITY and drop/re-align rows that already occupy the target UID, so deleting or undoing mail no longer fails the `UNIQUE(account_id, folder_id, uid, uid_validity)` index. Servers without MOVE/UIDPLUS are mapped by Message-ID after COPY, and migration 6 heals caches that already hold foreign-UIDVALIDITY rows. Regression tests: delete → sync → delete on a no-MOVE/no-UIDPLUS mock server, duplicate destination UIDs, and migration repair. |
 
 ## LLM assistant
 
@@ -140,7 +141,7 @@ search/100k         : 1.2 ms (100 hits)
 
 | ID | Status | Evidence |
 |---|---|---|
-| UPD-01 | unverified-environment | NSIS built per-user with fixed `appId`; installer produced. Install/upgrade-in-place was not executed. |
+| UPD-01 | manual-pass | NSIS built per-user with fixed `appId`. **Manual confirmation 2026-11-15 (UV-UPD-01):** SimpleMail 0.1.0 was installed, upgraded in place and uninstalled on Windows 11; the profile under `%APPDATA%\simplemail` was preserved across upgrade. |
 | UPD-02 | failed | `mailto:` handler registration not built (Should). |
 | UPD-03 | unverified-environment | `electron-updater` with generic feed from settings; `publish: null`; no publishing. |
 | UPD-04 | manual-pass | Launch check when enabled + URL set; download only after confirmation; preference persisted. |
@@ -162,7 +163,7 @@ search/100k         : 1.2 ms (100 hits)
 | SEC-06 | automated-pass | Logger redaction implementation; no message bodies/tokens logged. |
 | SEC-07 | manual-pass | Local processing; network only provider/update/LLM/opt-in images. |
 | SEC-08 | automated-pass | E2E: `process`, `require`, `simplemail` are `undefined` inside the viewer frame. |
-| SEC-09 | automated-pass | PST parsing remains isolated and sanitized. The worker now has a 512 MB V8 heap, a 768 MB working-set monitor, idle heartbeat, request timeouts that kill the worker, and crash/exit rejection; fatal parser failures abort import without marking it complete. Real hostile PST files remain `unverified-environment` (UV-PST-02). |
+| SEC-09 | automated-pass | PST parsing remains isolated and sanitized. The worker has a 512 MB V8 heap, a 768 MB working-set monitor, idle heartbeat, request timeouts that kill the worker, and crash/exit rejection; fatal parser failures abort import without marking it complete. Real hostile PST cases were manually confirmed on 2026-11-15 (UV-PST-02). |
 
 ## Legacy Outlook archives (PST)
 
@@ -179,7 +180,7 @@ search/100k         : 1.2 ms (100 hits)
 | PST-09 | manual-pass | Separate `archive.db` + content-addressed blobs, non-disposable, survives clear-cache test; message summaries carry the archive row ID (multi-archive verified); explicit remove/detach flow with consequence dialog (E2E deletes only local storage); one-time archive metadata migration (v1) reclassifies old attachments. No backup-before-migration path exists yet. |
 | PST-10 | automated-pass | Background import, progress (messages + folders), cancel + resume without duplicates, dedupe, per-item failures, saved cursor; the import dialog now selects a mail-folder subset (select all/none) and passes it to the importer (integration test). Measured on a real 5,772-message PST: 4 m 48 s, 5,755 imported + 17 duplicates, 0 failed; first progress at 11 s and cancel verified on the final build. |
 | PST-11 | failed | Archives group appears immediately after import (`archives:changed` + auto-expand), message opening works, per-archive search scope verified on a real archive, read-only server actions; local mark-read/star for imported archives is not implemented. |
-| PST-12 | automated-pass | Locked/encrypted/corrupt/OST errors are actionable; inconsistent-index (`findBtreeItem`) errors map to ScanPST guidance and partial traversal keeps readable folders/items. Outlook search/config folders are skipped without false damage warnings. Unit + integration tests and a real-file read-only scan. Out-of-disk/missing-mid-import remain `unverified-environment`. |
+| PST-12 | manual-pass | Locked/encrypted/corrupt/OST errors are actionable; inconsistent-index (`findBtreeItem`) errors map to ScanPST guidance and partial traversal keeps readable folders/items. Outlook search/config folders are skipped without false damage warnings. Unit + integration tests and a real-file read-only scan. **Manual confirmation 2026-11-15 (UV-PST-02):** real locked, password-protected/corrupt and mid-import-removed PST cases produced actionable errors without a crash, and failed imports stayed resumable. Out-of-disk remains `unverified-environment`. |
 | PST-13 | failed | Upload to IMAP not built (Should). |
 
 ## Smart sorting

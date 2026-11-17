@@ -44,3 +44,8 @@ date | id | bug/feature | tier | area | cause | req-ids | rung | evidence | note
 2026-11-15 | SYNC-VANISH-01 | bug | M | sync | stale-cache | MAIL-03 | 3 | automated-pass | count mismatch triggers authoritative UID list and deletes vanished rows; flag refresh uses explicit UID set; 620->615 integration test
 2026-11-15 | PST-GUARD-01 | bug | L | pst | resource-exhaustion | PST-05,SEC-09 | 4 | automated-pass | 512MB V8 heap, 768MB working-set monitor, idle heartbeat, timeout kill, fatal errors abort import with complete=false; pure-policy + import-abort tests
 2026-11-15 | UPD-05,UPD-09 | feature | L | updates | missing-protection | UPD-05,UPD-09 | 4 | automated-pass | draft flush before restart; fuses flipped; packaging guard reads fuse wire; packaged CDP smoke; full verify green
+2026-11-15 | UV-MAIL-04 | verification | S | smtp | - | MAIL-06 | 4 | manual-pass | real SMTP: one Sent copy and one send across forced auth refresh; user-confirmed
+2026-11-15 | UV-UPD-01 | verification | S | packaging | - | UPD-01 | 4 | manual-pass | SimpleMail 0.1.0 NSIS install/upgrade/uninstall on Windows 11; profile preserved; user-confirmed
+2026-11-15 | UV-PST-02 | verification | S | pst | - | PST-12,SEC-09 | 4 | manual-pass | real locked/password/corrupt/mid-import-removed PSTs: actionable errors, no crash, resumable; user-confirmed
+2026-11-15 | UV-SEC-01 | verification | S | security | - | SEC-04 | 1 | unverified-environment | manual run did not trigger SmartScreen or a permission prompt; still open
+2026-11-15 | UV-MAIL-03 | verification | S | sync | - | MAIL-04 | 1 | wip | real IDLE socket-drop/reconnect cycle in progress; UV-MAIL-02 still unverified
