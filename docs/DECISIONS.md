@@ -748,3 +748,19 @@ autocomplete, and quick list filters.
   inserting a second one.
 - Migration 6 re-aligns pre-existing cached rows whose UIDVALIDITY differs from their folder,
   dropping rows that would duplicate a current row.
+
+## Duplicate folder rows (FOLDER-DUP-01)
+
+- The sidebar was a flat list of leaf names. Two different folders with the same leaf (for
+  example `Projects/2024` and `Archive/2024`) looked like duplicates, and the name fallback could
+  label a user folder named "Archive"/"Sent" as a second system folder next to Gmail's
+  `[Gmail]/All Mail` / `[Gmail]/Sent Mail`.
+- LIST results now normalize root INBOX to `INBOX`, merge duplicate paths, and assign each special
+  use at most once: explicit SPECIAL-USE attributes win, then the by-name fallback fills only a
+  still-missing slot, preferring shallow selectable folders. User labels that merely share a
+  system name remain normal folders.
+- The sidebar builds a parent/child tree from each folder's delimiter, indents children, and
+  offers collapse/expand. Full folder paths remain available as tooltips.
+- Server refresh/sync now prunes cached folders absent from the authoritative LIST response
+  (preserving ancestors of kept paths), so externally renamed/deleted folders no longer leave
+  duplicate stale rows behind.

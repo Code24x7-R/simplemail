@@ -8,7 +8,15 @@ import {
   planSync,
   quoteMailbox
 } from '@shared/mail/imap-command'
-import { archiveFolderName, junkFolderName, mapSpecialUse, toRemoteFolder } from '@shared/mail/folder-map'
+import {
+  archiveFolderName,
+  junkFolderName,
+  mapSpecialUse,
+  normalizeRemoteFolders,
+  toRemoteFolder
+} from '@shared/mail/folder-map'
+import { folderTreeRows } from '@shared/mail/folders'
+import type { Folder } from '@shared/types'
 import { parseSearchQuery, toFtsMatch, hasTextFilter, parseDateToken } from '@shared/mail/search-grammar'
 import { decodeMimeWords, formatAddress, isValidAddress, parseAddressList } from '@shared/mail/addresses'
 import {
@@ -112,6 +120,64 @@ describe('folder mapping', () => {
     expect(mapSpecialUse('Deleted Messages', 'Deleted Messages', [])).toBe('trash')
     expect(mapSpecialUse('Bulk Mail', 'Bulk Mail', [])).toBe('junk')
     expect(mapSpecialUse('Projects', 'Projects', [])).toBe('none')
+  })
+
+  it('normalizes Gmail-style aliases and duplicate system labels', () => {
+    const folders = normalizeRemoteFolders([
+      toRemoteFolder('Inbox', '/', ['\\Inbox']),
+      toRemoteFolder('[Gmail]', '/', ['\\Noselect']),
+      toRemoteFolder('[Gmail]/All Mail', '/', ['\\All']),
+      toRemoteFolder('[Gmail]/Sent Mail', '/', ['\\Sent']),
+      toRemoteFolder('Archive', '/'),
+      toRemoteFolder('Sent', '/'),
+      toRemoteFolder('Projects', '/')
+    ])
+    expect(folders.filter((folder) => folder.specialUse === 'inbox')).toHaveLength(1)
+    expect(folders.find((folder) => folder.specialUse === 'inbox')?.path).toBe('INBOX')
+    expect(folders.find((folder) => folder.specialUse === 'sent')?.path).toBe('[Gmail]/Sent Mail')
+    expect(folders.find((folder) => folder.specialUse === 'archive')?.path).toBe('[Gmail]/All Mail')
+    expect(folders.find((folder) => folder.path === 'Archive')?.specialUse).toBe('none')
+    expect(folders.find((folder) => folder.path === 'Sent')?.specialUse).toBe('none')
+  })
+
+  it('assigns at most one folder per special use without attributes', () => {
+    const folders = normalizeRemoteFolders([
+      toRemoteFolder('Sent', '/'),
+      toRemoteFolder('Sent Items', '/'),
+      toRemoteFolder('Spam', '/'),
+      toRemoteFolder('Junk', '/'),
+      toRemoteFolder('Archive', '/'),
+      toRemoteFolder('Projects', '/')
+    ])
+    expect(folders.filter((folder) => folder.specialUse === 'sent')).toHaveLength(1)
+    expect(folders.filter((folder) => folder.specialUse === 'junk')).toHaveLength(1)
+    expect(folders.filter((folder) => folder.specialUse === 'archive')).toHaveLength(1)
+  })
+
+  it('orders duplicate leaf names by parent depth in the folder tree', () => {
+    const folder = (path: string, specialUse: Folder['specialUse'] = 'none'): Folder => ({
+      ...toRemoteFolder(path, '/'),
+      accountId: 'a1',
+      specialUse
+    })
+    const folders = [
+      folder('Projects'),
+      folder('Projects/2024'),
+      folder('Archive'),
+      folder('Archive/2024'),
+      folder('[Gmail]/Sent Mail', 'sent')
+    ]
+    const rows = folderTreeRows(folders)
+    expect(rows.map((row) => [row.folder.path, row.depth, row.hasChildren])).toEqual([
+      ['[Gmail]/Sent Mail', 0, false],
+      ['Archive', 0, true],
+      ['Archive/2024', 1, false],
+      ['Projects', 0, true],
+      ['Projects/2024', 1, false]
+    ])
+    expect(folderTreeRows(folders, new Set(['Projects'])).map((row) => row.folder.path)).not.toContain(
+      'Projects/2024'
+    )
   })
 
   it('builds folder descriptors and finds junk/archive', () => {

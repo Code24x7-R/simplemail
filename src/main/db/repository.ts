@@ -338,6 +338,26 @@ export class Repository {
     return this.listFolders(accountId).find((f) => f.path === path) ?? null
   }
 
+  /**
+   * Removes cached folders that no longer exist in the server's LIST response.
+   * Ancestors of a kept path are preserved as containers, so a server that
+   * omits an intermediate node cannot make its children disappear.
+   */
+  pruneFolders(accountId: string, keepPaths: readonly string[]): string[] {
+    const keep = new Set(keepPaths)
+    const stale = this.listFolders(accountId).filter((folder) => {
+      if (keep.has(folder.path)) return false
+      for (const kept of keep) {
+        if (kept.startsWith(`${folder.path}${folder.delimiter}`)) return false
+      }
+      return true
+    })
+    for (const folder of stale) {
+      this.deleteFolderLocal(accountId, folder.path, folder.delimiter)
+    }
+    return stale.map((folder) => folder.path)
+  }
+
   updateFolderState(
     accountId: string,
     path: string,

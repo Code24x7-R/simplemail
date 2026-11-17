@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { SafeMessageHtml } from '@renderer/components/SafeMessageHtml'
+import { Sidebar } from '@renderer/components/Sidebar'
 import { MessageList } from '@renderer/components/MessageList'
 import { ComposeModal } from '@renderer/components/ComposeModal'
 import { RemoveArchiveModal } from '@renderer/components/RemoveArchiveModal'
@@ -14,7 +15,7 @@ import { RulesSettings } from '@renderer/components/RulesSettings'
 import { QueueModal } from '@renderer/components/QueueModal'
 import { PromotionsView } from '@renderer/components/PromotionsView'
 import { useStore } from '@renderer/store'
-import type { MessageSummary } from '@shared/types'
+import type { Folder, MessageSummary } from '@shared/types'
 
 function message(index: number): MessageSummary {
   return {
@@ -537,6 +538,35 @@ describe('IMAP account modal', () => {
     })
     expect(useStore.getState().needsReauth[created.id]).toBe(false)
     expect(useStore.getState().imapDialog).toBeNull()
+  })
+})
+
+describe('folder tree', () => {
+  it('indents duplicate leaf names and collapses children', () => {
+    const folder = (path: string, name: string): Folder => ({
+      accountId: 'a1',
+      path,
+      name,
+      delimiter: '/',
+      specialUse: 'none',
+      attributes: []
+    })
+    useStore.setState({
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'Projects', name: 'Projects' },
+      folders: [
+        folder('Projects', 'Projects'),
+        folder('Projects/2024', '2024'),
+        folder('Archive', 'Archive'),
+        folder('Archive/2024', '2024')
+      ]
+    })
+    render(<Sidebar />)
+    expect(screen.getAllByText('2024')).toHaveLength(2)
+    expect(screen.getByTitle('Projects/2024')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Projects' }))
+    expect(screen.queryByTitle('Projects/2024')).toBeNull()
+    expect(screen.getByTitle('Archive/2024')).toBeInTheDocument()
   })
 })
 

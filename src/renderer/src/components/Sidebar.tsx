@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { Folder } from '@shared/types'
+import { folderTreeRows } from '@shared/mail/folders'
 import { useStore } from '../store'
 import { invoke, errorMessage } from '../lib/api'
 import { QueueModal } from './QueueModal'
 
-const ORDER = ['inbox', 'sent', 'drafts', 'archive', 'junk', 'trash', 'none']
 const SPECIAL_LABEL: Record<string, string> = {
   inbox: 'Inbox',
   sent: 'Sent',
@@ -13,13 +12,6 @@ const SPECIAL_LABEL: Record<string, string> = {
   junk: 'Junk',
   trash: 'Trash',
   none: ''
-}
-
-function folderSort(a: Folder, b: Folder): number {
-  const ai = ORDER.indexOf(a.specialUse)
-  const bi = ORDER.indexOf(b.specialUse)
-  if (ai !== bi) return ai - bi
-  return a.name.localeCompare(b.name)
 }
 
 export function Sidebar() {
@@ -51,6 +43,7 @@ export function Sidebar() {
   const expandedArchiveId = useStore((s) => s.expandedArchiveId)
   const [busy, setBusy] = useState(false)
   const [showQueue, setShowQueue] = useState(false)
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     if (expandedArchiveId) setOpenArchive(expandedArchiveId)
@@ -67,6 +60,7 @@ export function Sidebar() {
   }, [openArchive, archiveFolders, toast])
 
   const currentAccount = accounts.find((a) => a.id === accountId)
+  const folderRows = folderTreeRows(folders, collapsedFolders)
   const isActive = (kind: 'mail' | 'archive', folderPath: string): boolean =>
     (target?.kind === kind &&
       (kind === 'mail'
@@ -193,9 +187,28 @@ export function Sidebar() {
             </button>
           </div>
         </div>
-        {[...folders].sort(folderSort).map((folder) => (
+        {folderRows.map(({ folder, depth, hasChildren }) => (
           <div key={folder.path}>
-            <div className="group flex items-center">
+            <div className="group flex items-center" style={{ paddingLeft: depth * 12 }}>
+              {hasChildren ? (
+                <button
+                  className="w-4 shrink-0 rounded text-center text-[10px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label={`${collapsedFolders.has(folder.path) ? 'Expand' : 'Collapse'} ${folder.name}`}
+                  aria-expanded={!collapsedFolders.has(folder.path)}
+                  onClick={() =>
+                    setCollapsedFolders((current) => {
+                      const next = new Set(current)
+                      if (next.has(folder.path)) next.delete(folder.path)
+                      else next.add(folder.path)
+                      return next
+                    })
+                  }
+                >
+                  {collapsedFolders.has(folder.path) ? '▸' : '▾'}
+                </button>
+              ) : (
+                <span className="w-4 shrink-0" />
+              )}
               <button
                 onClick={() => {
                   setFolderMenu(null)
@@ -229,7 +242,7 @@ export function Sidebar() {
                               ? '▤'
                               : '▢'}
                 </span>
-                <span className="flex-1 truncate">{SPECIAL_LABEL[folder.specialUse] || folder.name}</span>
+                <span className="flex-1 truncate" title={folder.path}>{SPECIAL_LABEL[folder.specialUse] || folder.name}</span>
                 {folder.unread ? (
                   <span className="rounded-full bg-blue-700 px-1.5 text-[10px] font-semibold text-white">
                     {folder.unread}
@@ -251,6 +264,11 @@ export function Sidebar() {
                 <button
                   className="rounded px-1.5 py-0.5 hover:bg-slate-200 dark:hover:bg-slate-700"
                   onClick={() => {
+                    setCollapsedFolders((current) => {
+                      const next = new Set(current)
+                      next.delete(folder.path)
+                      return next
+                    })
                     openFolderDialog({ mode: 'create', parentPath: folder.path, initialName: '' })
                     setFolderMenu(null)
                   }}

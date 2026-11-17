@@ -9,7 +9,7 @@ import type {
   RemoteHeader,
   RemoteMessage
 } from '@shared/types'
-import { toRemoteFolder } from '@shared/mail/folder-map'
+import { normalizeRemoteFolders, toRemoteFolder } from '@shared/mail/folder-map'
 import { buildUidSet } from '@shared/mail/imap-command'
 import { addressesToText } from '@shared/mail/addresses'
 import { headerValue, type HeaderMap } from '@shared/mail/headers'
@@ -141,11 +141,13 @@ export class ImapProvider implements MailProvider {
   async listFolders(): Promise<RemoteFolder[]> {
     const client = this.require()
     const list = await client.list()
-    return list.map((entry) => {
-      const attributes = [...(entry.flags ?? [])]
-      if (entry.specialUse) attributes.push(entry.specialUse)
-      return toRemoteFolder(entry.path, entry.delimiter ?? '/', attributes)
-    })
+    return normalizeRemoteFolders(
+      list.map((entry) => {
+        const attributes = [...(entry.flags ?? [])]
+        if (entry.specialUse) attributes.push(entry.specialUse)
+        return toRemoteFolder(entry.path, entry.delimiter ?? '/', attributes)
+      })
+    )
   }
 
   async createFolder(path: string): Promise<void> {

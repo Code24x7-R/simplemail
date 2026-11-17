@@ -51,6 +51,7 @@ beforeAll(async () => {
   imap = new MockImapServer({ user: EMAIL, token: TOKEN })
   await seedMockMailboxes(imap)
   imap.addMailbox('Large', undefined, 1)
+  imap.addMailbox('StaleFolder', undefined, 1)
   for (let i = 1; i <= 620; i++) {
     await imap.addMessage(
       'Large',
@@ -160,6 +161,14 @@ describe('mail sync and reading', () => {
       limit: 1
     })
     expect(oldestRemaining[0]?.uid).toBe(6)
+  })
+
+  it('removes cached folders that disappear from the server', async () => {
+    expect(repo.listFolders(account.id).some((folder) => folder.path === 'StaleFolder')).toBe(true)
+    imap.mailboxes.delete('StaleFolder')
+    const result = await mail.syncAccount(account.id, undefined, { force: true })
+    expect(result.ok).toBe(true)
+    expect(repo.listFolders(account.id).some((folder) => folder.path === 'StaleFolder')).toBe(false)
   })
 
   it('sanitizes and assesses a hostile message before returning it', async () => {

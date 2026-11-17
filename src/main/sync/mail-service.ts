@@ -624,6 +624,16 @@ export class MailService {
   private async refreshFolders(runtime: Runtime): Promise<Folder[]> {
     const remote = await runtime.provider.listFolders()
     this.deps.repo.upsertFolders(runtime.account.id, remote.map((f) => ({ ...f, accountId: runtime.account.id })))
+    const pruned = this.deps.repo.pruneFolders(
+      runtime.account.id,
+      remote.map((folder) => folder.path)
+    )
+    if (pruned.length) {
+      this.deps.logger.info('removed stale cached folders', {
+        accountId: runtime.account.id,
+        folders: pruned
+      })
+    }
     return this.deps.repo.listFolders(runtime.account.id)
   }
 
@@ -732,6 +742,13 @@ export class MailService {
       const remote = await runtime.provider.listFolders()
       const folderRecords: Folder[] = remote.map((f: RemoteFolder) => ({ ...f, accountId }))
       this.deps.repo.upsertFolders(accountId, folderRecords)
+      const pruned = this.deps.repo.pruneFolders(
+        accountId,
+        remote.map((folder) => folder.path)
+      )
+      if (pruned.length) {
+        this.deps.logger.info('removed stale cached folders', { accountId, folders: pruned })
+      }
       const syncable = remote.filter(isSelectableFolder)
       const selectedFolders = syncable.filter((folder) => !folders || folders.includes(folder.path))
       let processed = 0
@@ -914,6 +931,10 @@ export class MailService {
         if (await this.ensureConnected(runtime)) {
           const remote = await runtime.provider.listFolders()
           this.deps.repo.upsertFolders(accountId, remote.map((f) => ({ ...f, accountId })))
+          this.deps.repo.pruneFolders(
+            accountId,
+            remote.map((folder) => folder.path)
+          )
           folders = this.deps.repo.listFolders(accountId)
         }
       }
