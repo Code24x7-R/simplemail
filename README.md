@@ -6,6 +6,7 @@ Built with Electron, React, TypeScript and SQLite. Mail is read over IMAP, sent 
 and rendered in a hardened, script-free viewer.
 
 The full product/build specification is in [`docs/SimpleMail-build-spec.md`](docs/SimpleMail-build-spec.md).
+The user manual is in [`manual.md`](manual.md).
 Decisions and known limitations are recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
