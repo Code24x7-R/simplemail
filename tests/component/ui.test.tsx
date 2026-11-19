@@ -1302,6 +1302,180 @@ describe('reply all', () => {
   })
 })
 
+describe('reply routing and assistant insertion', () => {
+  const replyDetail = {
+    ...message(1),
+    accountId: 'a1',
+    folderPath: 'INBOX',
+    headers: {} as Record<string, string[]>,
+    attachments: [],
+    sanitizerVersion: 3,
+    html: '<p>Original body</p>',
+    text: 'Original body'
+  }
+
+  it('prefills reply recipient, subject, threading headers and quote', () => {
+    useStore.setState({
+      accountId: 'a1',
+      compose: null,
+      detail: replyDetail,
+      accounts: [
+        { id: 'a1', provider: 'demo', email: 'me@simplemail.test', displayName: 'Me', createdAt: 1 }
+      ]
+    })
+    useStore.getState().openCompose({ mode: 'reply' })
+    const compose = useStore.getState().compose!
+    expect(compose).toMatchObject({
+      mode: 'reply',
+      to: 's1@test.test',
+      subject: 'Re: Message 1',
+      inReplyTo: 'm-1'
+    })
+    expect(compose.references).toContain('m-1')
+    expect(compose.text).toContain('Original body')
+  })
+
+  it('routes replies through Reply-To and keeps the original sender in the quote', () => {
+    const withReplyTo = {
+      ...replyDetail,
+      headers: { 'reply-to': ['Support <support@example.test>'] }
+    }
+    useStore.setState({ accountId: 'a1', compose: null, detail: withReplyTo })
+    useStore.getState().openCompose({ mode: 'reply' })
+    const compose = useStore.getState().compose!
+    expect(compose.to).toBe('support@example.test')
+    expect(compose.subject).toBe('Re: Message 1')
+    expect(compose.text).toContain('s1@test.test')
+  })
+
+  it('replies to the original recipients when replying to your own Sent copy', () => {
+    const ownSent = {
+      ...replyDetail,
+      folderPath: 'Sent',
+      from: [{ address: 'me@simplemail.test' }],
+      to: [{ address: 'alice@friend.test' }]
+    }
+    useStore.setState({
+      accountId: 'a1',
+      compose: null,
+      detail: ownSent,
+      accounts: [
+        { id: 'a1', provider: 'demo', email: 'me@simplemail.test', displayName: 'Me', createdAt: 1 }
+      ]
+    })
+    useStore.getState().openCompose({ mode: 'reply' })
+    const compose = useStore.getState().compose!
+    expect(compose.to).toBe('alice@friend.test')
+    expect(compose.to).not.toContain('me@simplemail.test')
+  })
+
+  it('replies from the account that owns a cross-account search result', () => {
+    const crossAccount = { ...replyDetail, accountId: 'a1' }
+    useStore.setState({
+      accountId: 'a2',
+      compose: null,
+      detail: crossAccount,
+      accounts: [
+        { id: 'a1', provider: 'demo', email: 'one@simplemail.test', displayName: 'One', createdAt: 1 },
+        { id: 'a2', provider: 'demo', email: 'two@simplemail.test', displayName: 'Two', createdAt: 2 }
+      ],
+      target: { kind: 'mail', accountId: 'a2', folderPath: 'INBOX', name: 'Inbox' }
+    })
+    useStore.getState().openCompose({ mode: 'reply' })
+    const compose = useStore.getState().compose!
+    expect(compose.accountId).toBe('a1')
+    expect(compose.to).toBe('s1@test.test')
+  })
+
+  it('uses Reply-To for reply-all while excluding the account address', () => {
+    const withReplyTo = {
+      ...replyDetail,
+      to: [{ address: 'me@simplemail.test' }, { address: 'other@test.test' }],
+      headers: {
+        'reply-to': ['Support <support@example.test>'],
+        cc: ['cc@test.test']
+      }
+    }
+    useStore.setState({
+      accountId: 'a1',
+      compose: null,
+      detail: withReplyTo,
+      accounts: [
+        { id: 'a1', provider: 'demo', email: 'me@simplemail.test', displayName: 'Me', createdAt: 1 }
+      ]
+    })
+    useStore.getState().openCompose({ mode: 'replyAll' })
+    const compose = useStore.getState().compose!
+    expect(compose.to).toContain('support@example.test')
+    expect(compose.to).toContain('other@test.test')
+    expect(compose.to).not.toContain('s1@test.test')
+    expect(compose.to).not.toContain('me@simplemail.test')
+    expect(compose.cc).toContain('cc@test.test')
+  })
+
+  it('opens a real reply when inserting an assistant-suggested reply', () => {
+    useStore.setState({
+      accountId: 'a1',
+      compose: null,
+      detail: replyDetail,
+      llmKind: 'suggestReply',
+      llmOutput: 'Thanks, I will take a look.'
+    })
+    useStore.getState().insertLlmReply()
+    const compose = useStore.getState().compose!
+    expect(compose).toMatchObject({
+      mode: 'reply',
+      to: 's1@test.test',
+      subject: 'Re: Message 1',
+      inReplyTo: 'm-1'
+    })
+    expect(compose.text.startsWith('Thanks, I will take a look.')).toBe(true)
+    expect(compose.text).toContain('Original body')
+    expect(compose.references).toContain('m-1')
+  })
+
+  it('inserts a suggested reply above the quote in an open reply', () => {
+    useStore.setState({
+      accountId: 'a1',
+      detail: replyDetail,
+      llmKind: 'suggestReply',
+      llmOutput: 'Thanks, I will take a look.',
+      compose: {
+        accountId: 'a1',
+        mode: 'reply',
+        to: 's1@test.test',
+        cc: '',
+        subject: 'Re: Message 1',
+        text: '\n\n---\nOn Monday, s1@test.test wrote:\n> Original body',
+        attachments: [],
+        remoteAttachments: []
+      }
+    })
+    useStore.getState().insertLlmReply()
+    const text = useStore.getState().compose!.text
+    expect(text.startsWith('Thanks, I will take a look.')).toBe(true)
+    expect(text).toContain('---\nOn Monday')
+  })
+
+  it('restores reply threading when editing a server draft', () => {
+    const draft = {
+      ...replyDetail,
+      folderPath: 'Drafts',
+      headers: {
+        'in-reply-to': ['<m-1>'],
+        references: ['<root@test> <m-1>']
+      }
+    }
+    useStore.setState({ accountId: 'a1', compose: null, detail: draft })
+    useStore.getState().editDraft(draft)
+    expect(useStore.getState().compose).toMatchObject({
+      mode: 'reply',
+      inReplyTo: 'm-1',
+      references: ['root@test', 'm-1']
+    })
+  })
+})
+
 describe('star toggle', () => {
   it('stars and unstars a message from the reading pane and batch panel', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
@@ -1941,6 +2115,38 @@ describe('ComposeModal', () => {
     useStore.setState({ compose: null, accountId: 'a1' })
     useStore.getState().openCompose()
     expect(useStore.getState().compose?.text).toBe('Restored body')
+  })
+
+  it('restores a local draft that only has recipients and a subject', () => {
+    localStorage.setItem(
+      'simplemail:draft:a1',
+      JSON.stringify({
+        accountId: 'a1',
+        mode: 'new',
+        to: 'alice@friend.test',
+        cc: '',
+        subject: 'Subject only',
+        text: '',
+        attachments: [],
+        remoteAttachments: []
+      })
+    )
+    useStore.setState({
+      compose: null,
+      accountId: 'a1',
+      settings: {
+        ...useStore.getState().settings,
+        signatureTemplates: [],
+        defaultSignature: ''
+      }
+    })
+    useStore.getState().openCompose()
+    expect(useStore.getState().compose).toMatchObject({
+      mode: 'new',
+      to: 'alice@friend.test',
+      subject: 'Subject only',
+      text: ''
+    })
   })
 
   it('applies the default signature and switches templates without duplicating it', () => {

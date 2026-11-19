@@ -813,6 +813,24 @@ autocomplete, and quick list filters.
   after 12 s instead of living until clicked. Only explicitly `sticky` condition toasts (sign-in
   needed) persist until resolved. Each toast records the `durationMs` it was scheduled with.
 
+## Compose reply routing and assistant insertion (MAIL-07, COMPOSE-01)
+
+- **Reply routing:** replies use the message's `Reply-To` header when present and fall back to
+  `From`. Reply-all applies the same precedence, then adds the original To/Cc recipients and
+  excludes the mailbox's own address. Replying to your own Sent copy targets the original
+  recipients instead of yourself. Forward subject detection accepts `Fwd:` and `Fw:`.
+- **Assistant insertion:** clicking **Insert** on a suggested reply with no compose window open
+  now opens a real reply, prefilled with the recipient, `Re:` subject, `In-Reply-To`,
+  `References` and quoted original. The generated text is inserted above the quote; when a reply
+  is already open the same ordering applies instead of appending below the quoted mail. Other
+  assistant output still inserts into a new message.
+- **Account ownership:** replies and forwards opened from a cross-account search result use the
+  account that owns the message, so the From line, draft save and send path cannot drift to the
+  currently selected account.
+- **Draft editing:** server drafts restore `In-Reply-To` and `References` from their stored headers,
+  and the compose title shows Reply when the draft is a reply. Local drafts with only recipients
+  and a subject (empty body) are restored instead of being discarded.
+
 ## Automatic rule offers (SORT-14)
 
 - An offer is emitted only for manual `learn` moves: three moves of the same sender into the same

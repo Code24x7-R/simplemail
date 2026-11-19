@@ -12,8 +12,8 @@ what was simplified, and what remains.
 | Sync / folder tree | Complete | Newest-500 first paint, progressive older-mail backfill, IDLE refresh, canonical special-use mapping, stale-folder pruning, indented collapsible hierarchy |
 | Folder/label CRUD | Complete | Create root/subfolder, rename, delete; system folders protected |
 | Read a message | Complete | Sandboxed viewer, remote images blocked, attachments grouped |
-| Compose / send | Complete | Plain text, To/Cc/Bcc, selectable signature templates, attachments, SMTP OAuth, local + server draft save |
-| Reply / Reply all / Forward | Complete | Reply all prefills sender + To + Cc; Forward carries document attachments |
+| Compose / send | Complete | Plain text, To/Cc/Bcc, selectable signature templates, attachments, SMTP OAuth, Reply-To routing, cross-account-safe ownership, local + server draft save |
+| Reply / Reply all / Forward | Complete | Reply-To precedence, own-Sent replies return to original recipients, Reply all prefills sender + To + Cc, Forward carries document attachments |
 | Read/unread | Complete | Single + batch toggle, `u`; auto-mark-read on open |
 | Star/unstar | Complete | Single + batch toggle, `s` |
 | Mark all read in folder | Complete | Header action, server `STORE 1:* \Seen` |
@@ -78,6 +78,10 @@ what was simplified, and what remains.
 25. **Unsubscribe follow-up:** after the grace period, new mail from an unsubscribed sender adds a
     “Still mailing” badge and a Report junk action.
 26. **In-app updates removed:** deploy a new package manually. Drag-and-drop is out of scope.
+27. **Compose reply routing and assistant insertion:** Reply-To precedence, own-Sent replies target
+    the original recipients, cross-account search replies stay on the owning account, assistant
+    suggested replies open prefilled reply drafts above the quote, and edited drafts restore reply
+    threading headers.
 
 ## Remaining gaps (prioritised)
 

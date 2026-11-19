@@ -640,6 +640,20 @@ function signatureSuffix(text: string): string {
   return text.trim() ? `\n\n-- \n${text.trimEnd()}` : ''
 }
 
+function replySubject(subject: string): string {
+  return /^\s*re:/i.test(subject) ? subject : `Re: ${subject}`
+}
+
+function forwardSubject(subject: string): string {
+  return /^\s*(fwd|fw):/i.test(subject) ? subject : `Fwd: ${subject}`
+}
+
+/** Insert a generated reply above the existing body and quoted original. */
+function prependReplyBody(existing: string, output: string): string {
+  const body = existing.replace(/^\n+/, '')
+  return body ? `${output}\n\n${body}` : output
+}
+
 function appendSignature(body: string, text: string): string {
   const suffix = signatureSuffix(text)
   return suffix ? `${body.trimEnd()}${suffix}` : body
@@ -1541,7 +1555,13 @@ export const useStore = create<State>((set, get) => ({
     clearDraftSyncTimer()
     const target = get().target
     const detail = get().detail
-    const accountId = draft?.accountId ?? get().accountId
+    const detailAccountId =
+      detail && detail.accountId && detail.accountId !== 'archive' ? detail.accountId : undefined
+    const usesDetail =
+      draft?.mode === 'reply' || draft?.mode === 'replyAll' || draft?.mode === 'forward'
+    // A message reached through cross-account search must reply from the
+    // account that owns it, not whichever account happens to be selected.
+    const accountId = draft?.accountId ?? (usesDetail ? detailAccountId : undefined) ?? get().accountId
     if (!accountId) return
     let base: ComposeDraft = {
       accountId,
@@ -1560,11 +1580,21 @@ export const useStore = create<State>((set, get) => ({
       const account = get().accounts.find((candidate) => candidate.id === accountId)
       const me = account?.email.toLowerCase()
       const from = detail.from[0]?.address ?? ''
-      const ccAddresses = parseAddressList(detail.headers['cc']?.[0])
-      let to = from
+      // Reply-To takes precedence over From for replies (RFC 5322).
+      const replyTo = parseAddressList(detail.headers['reply-to'])
+      const replyTargets = replyTo.length ? replyTo : detail.from
+      const ccAddresses = parseAddressList(detail.headers['cc'])
+      // A reply to your own Sent copy goes back to the original recipients.
+      const singleTargets = replyTargets.filter(
+        (address) => address.address.toLowerCase() !== me
+      )
+      const fallbackTargets = singleTargets.length
+        ? singleTargets
+        : detail.to.filter((address) => address.address.toLowerCase() !== me)
+      let to = fallbackTargets.map((address) => address.address).join(', ')
       let cc = ''
       if (draft.mode === 'replyAll') {
-        const recipients = dedupeAddresses([...detail.from, ...detail.to]).filter(
+        const recipients = dedupeAddresses([...replyTargets, ...detail.to]).filter(
           (address) => address.address.toLowerCase() !== me
         )
         const ccOnly = dedupeAddresses(ccAddresses).filter(
@@ -1582,10 +1612,12 @@ export const useStore = create<State>((set, get) => ({
         mode: draft.mode,
         to,
         cc,
-        subject: detail.subject.toLowerCase().startsWith('re:') ? detail.subject : `Re: ${detail.subject}`,
-        text: `\n\n---\nOn ${new Date(detail.date).toLocaleString()}, ${from} wrote:\n> ${(detail.text ?? detail.snippet).split('\n').join('\n> ')}`,
+        subject: replySubject(detail.subject),
+        text: `\n\n---\nOn ${new Date(detail.date).toLocaleString()}, ${from} wrote:\n> ${(detail.text || detail.snippet).split('\n').join('\n> ')}`,
         inReplyTo: detail.messageId,
-        references: [...(detail.headers['references']?.[0]?.split(/\s+/) ?? []), detail.messageId].filter(Boolean),
+        references: [...(detail.headers['references']?.join(' ').split(/\s+/) ?? []), detail.messageId].filter(
+          Boolean
+        ),
         source: detail
       }
     } else if (draft?.mode === 'forward' && detail) {
@@ -1601,8 +1633,8 @@ export const useStore = create<State>((set, get) => ({
       base = {
         ...base,
         mode: 'forward',
-        subject: detail.subject.toLowerCase().startsWith('fwd:') ? detail.subject : `Fwd: ${detail.subject}`,
-        text: `\n\n--- Forwarded message ---\nFrom: ${detail.from.map((a) => a.address).join(', ')}\nSubject: ${detail.subject}\n\n${detail.text ?? detail.snippet}`,
+        subject: forwardSubject(detail.subject),
+        text: `\n\n--- Forwarded message ---\nFrom: ${detail.from.map((a) => a.address).join(', ')}\nSubject: ${detail.subject}\n\n${detail.text || detail.snippet}`,
         remoteAttachments: detail.archiveId ? [] : forwarded,
         source: detail
       }
@@ -1610,7 +1642,7 @@ export const useStore = create<State>((set, get) => ({
     void target
     if (!draft && base.mode === 'new') {
       const saved = loadDraft(accountId)
-      if (saved && saved.text.trim()) {
+      if (saved && hasDraftContent(saved)) {
         const restored = { ...saved, sessionId: newComposeSessionId(), dirty: false }
         set({ compose: restored, draftSaving: false, draftSyncError: null })
         saveDraft(accountId, restored)
@@ -1745,8 +1777,14 @@ export const useStore = create<State>((set, get) => ({
   editDraft(detail) {
     const accountId = detail.accountId || get().accountId
     if (!accountId) return
-    const cc = parseAddressList(detail.headers['cc']?.[0])
-    const bcc = parseAddressList(detail.headers['bcc']?.[0])
+    const cc = parseAddressList(detail.headers['cc'])
+    const bcc = parseAddressList(detail.headers['bcc'])
+    const rawInReplyTo = detail.headers['in-reply-to']?.[0]?.trim().replace(/^<|>$/g, '')
+    const references = (detail.headers['references'] ?? [])
+      .join(' ')
+      .split(/\s+/)
+      .map((reference) => reference.replace(/^<|>$/g, ''))
+      .filter(Boolean)
     const documents = partitionAttachments(detail.attachments).documents.map((attachment) => ({
       accountId,
       folderPath: detail.folderPath,
@@ -1760,16 +1798,18 @@ export const useStore = create<State>((set, get) => ({
       accountId,
       sessionId: newComposeSessionId(),
       dirty: false,
-      mode: 'new',
+      mode: rawInReplyTo ? 'reply' : 'new',
       to: detail.to.map((address) => address.address).join(', '),
       cc: cc.map((address) => address.address).join(', '),
       bcc: bcc.map((address) => address.address).join(', '),
       subject: detail.subject,
-      text: detail.text ?? detail.snippet,
+      text: detail.text || detail.snippet,
       attachments: [],
       remoteAttachments: detail.archiveId ? [] : documents,
       draftUid: detail.uid,
       draftFolderPath: detail.folderPath,
+      ...(rawInReplyTo ? { inReplyTo: rawInReplyTo } : {}),
+      ...(references.length ? { references } : {}),
       ...(detail.readReceipt?.requested ? { requestReadReceipt: true } : {}),
       source: detail
     }
@@ -2344,13 +2384,29 @@ export const useStore = create<State>((set, get) => ({
   },
 
   insertLlmReply() {
-    const output = get().llmOutput
+    const output = get().llmOutput.trim()
     if (!output) return
+    const detail = get().detail
+    const isSuggestedReply = get().llmKind === 'suggestReply'
     const compose = get().compose
-    if (compose) {
-      get().updateCompose({ text: compose.text ? `${compose.text}\n\n${output}` : output })
+    if (!compose) {
+      if (isSuggestedReply && detail) {
+        // Open a real reply (recipient, subject and threading headers) instead
+        // of a blank new message, then put the generated text above the quote.
+        get().openCompose({ mode: 'reply' })
+        const reply = get().compose
+        if (reply) get().updateCompose({ text: prependReplyBody(reply.text, output) })
+      } else {
+        get().openCompose({ text: output })
+      }
     } else {
-      get().openCompose({ text: output })
+      const text =
+        compose.mode === 'reply' || compose.mode === 'replyAll'
+          ? prependReplyBody(compose.text, output)
+          : compose.text.trim()
+            ? `${compose.text.trimEnd()}\n\n${output}`
+            : output
+      get().updateCompose({ text })
     }
     get().toast('success', 'Inserted into the editor for you to review')
   },

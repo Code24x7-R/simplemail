@@ -1,7 +1,7 @@
 2026-11-19 verify (npm run verify):
   eslint .                         exit 0
   tsc node + web --noEmit          exit 0
-  vitest run --coverage            17 files / 246 tests passed; lines 88.50% branches 75.80%
+  vitest run --coverage            17 files / 256 tests passed; lines 88.50% branches 75.80%
   vitest integration               8 files / 108 tests passed
   npm run build                    exit 0
   playwright test                  15 passed
