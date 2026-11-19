@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import type { Logger } from '@shared/types'
 import { loadWindowState, saveWindowState } from './window-state'
 
-function isSafeExternal(url: string): boolean {
+export function isSafeExternal(url: string): boolean {
   try {
     const parsed = new URL(url)
     return parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'mailto:'
@@ -12,7 +12,7 @@ function isSafeExternal(url: string): boolean {
   }
 }
 
-async function confirmAndOpen(url: string, parent: BrowserWindow): Promise<void> {
+export async function confirmAndOpen(url: string, parent: BrowserWindow): Promise<void> {
   let hostname = url
   try {
     const parsed = new URL(url)

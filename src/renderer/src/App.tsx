@@ -55,6 +55,11 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'F1') {
+        event.preventDefault()
+        void window.simplemail.invoke('app:openHelp', {})
+        return
+      }
       const target = event.target as HTMLElement | null
       if (
         target &&

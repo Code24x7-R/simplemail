@@ -33,6 +33,28 @@ test('launches with the demo account and lists inbox mail', async () => {
   await expect(page.getByText('Welcome to SimpleMail').first()).toBeVisible({ timeout: 30_000 })
 })
 
+test('opens the bundled user manual from the Help button', async () => {
+  const helpWindow = application.waitForEvent('window')
+  await page.getByRole('button', { name: 'Open Help' }).click()
+  const help = await helpWindow
+  await help.waitForLoadState('domcontentloaded')
+  await expect(help.getByRole('heading', { name: 'SimpleMail User Manual' })).toBeVisible()
+  await expect(help.getByRole('navigation', { name: 'Help contents' })).toContainText(
+    'Accounts and provisioning'
+  )
+  await expect(help.getByText('Google (Gmail)').first()).toBeVisible()
+  await help.close()
+})
+
+test('opens Help with F1', async () => {
+  const helpWindow = application.waitForEvent('window')
+  await page.keyboard.press('F1')
+  const help = await helpWindow
+  await help.waitForLoadState('domcontentloaded')
+  await expect(help.getByRole('heading', { name: 'SimpleMail User Manual' })).toBeVisible()
+  await help.close()
+})
+
 test('opens a hostile HTML message without executing scripts or loading remote content', async () => {
   await page.getByText('Your account will be limited').first().click()
   await expect(page.getByText('This message looks suspicious.')).toBeVisible({ timeout: 20_000 })

@@ -37,6 +37,10 @@ window instead of starting a second copy.
 
 ### First launch
 
+Open Help at any time with **F1**, the **?** button at the bottom of the sidebar, **Help → SimpleMail
+Help** in the menu bar, or **About → Help**. The Help window is generated from this manual when the
+app is built.
+
 If no accounts are configured, the window shows a welcome panel. To get started:
 
 1. Click **+ Add account** in the left sidebar.

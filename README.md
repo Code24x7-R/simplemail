@@ -6,7 +6,8 @@ Built with Electron, React, TypeScript and SQLite. Mail is read over IMAP, sent 
 and rendered in a hardened, script-free viewer.
 
 The full product/build specification is in [`docs/SimpleMail-build-spec.md`](docs/SimpleMail-build-spec.md).
-The user manual is in [`manual.md`](manual.md).
+The user manual is in [`manual.md`](manual.md) and opens in the app from **Help → SimpleMail Help**
+(or F1).
 Decisions and known limitations are recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 
@@ -43,6 +44,7 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Read-only Outlook PST attach and import (own `archive.db`, resumable, cancellable, deduplicated).
 - Optional assistant (summarize, suggest reply, classify, draft) supporting LM Studio’s native API and OpenAI-compatible endpoints, off by default.
 - Background new-mail alerts while minimised or unfocused: a taskbar icon counter badge and flash, plus an optional generated WebAudio chime. Both are configured in Settings; returning to SimpleMail clears the badge.
+- In-app user manual generated from `manual.md`, opened with F1, the sidebar Help button, the Help menu or About. External help links open through the normal browser confirmation.
 
 ## Quick start (development)
 
@@ -66,8 +68,9 @@ contacts the network.
 
 | Script | Purpose |
 |---|---|
-| `npm run dev` | Electron + Vite dev server |
-| `npm run build` | Build main, preload and renderer into `out/` |
+| `npm run dev` | Electron + Vite dev server (regenerates the in-app Help) |
+| `npm run build` | Build main, preload, renderer and Help into `out/` |
+| `npm run build:help` | Regenerate `out/help/index.html` from `manual.md` |
 | `npm run verify` | lint → typecheck → unit+coverage → integration → build → E2E |
 | `npm run test:unit` | Vitest unit and component tests |
 | `npm run test:coverage` | Unit tests with coverage gates |

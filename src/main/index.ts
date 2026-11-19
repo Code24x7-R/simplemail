@@ -1,4 +1,4 @@
-import { app, dialog, protocol, shell, BrowserWindow } from 'electron'
+import { app, dialog, protocol, shell, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron'
 import { fileURLToPath } from 'node:url'
 import { mkdir } from 'node:fs/promises'
 import { openDatabase } from './db/database'
@@ -21,6 +21,7 @@ import { registerImageProtocol } from './images/protocol'
 import { configureDefaultSession } from './security'
 import { createMainWindow } from './window'
 import { NewMailIndicator } from './notify/new-mail-indicator'
+import { openHelpWindow } from './help'
 import { OpenAiCompatibleClient } from './llm/openai-client'
 import { registerIpc } from './ipc'
 import { DemoRuntime } from './demo/demo-service'
@@ -54,6 +55,28 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow: BrowserWindow | null = null
+
+function installApplicationMenu(): void {
+  const template: MenuItemConstructorOptions[] = [
+    { role: 'fileMenu' },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'SimpleMail Help',
+          accelerator: 'F1',
+          click: () => {
+            if (mainWindow) openHelpWindow(mainWindow)
+          }
+        }
+      ]
+    }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
 
 async function bootstrap(): Promise<void> {
   const logger = createLogger('main')
@@ -183,6 +206,7 @@ async function bootstrap(): Promise<void> {
     : fileURLToPath(new URL('../../public/android-chrome-512x512.png', import.meta.url))
   mainWindow = createMainWindow({ preload, devUrl, logger, icon: devIcon })
   newMailIndicator.attach(mainWindow)
+  installApplicationMenu()
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     logger.error('renderer process gone', { reason: details.reason })
   })
@@ -209,7 +233,10 @@ async function bootstrap(): Promise<void> {
       blockedRequests: security.state.blockedRequests.length
     }),
     isTrustedFrame,
-    demoAvailable: Boolean(demo)
+    demoAvailable: Boolean(demo),
+    openHelp: () => {
+      if (mainWindow) openHelpWindow(mainWindow)
+    }
   })
 
   if (demo) {

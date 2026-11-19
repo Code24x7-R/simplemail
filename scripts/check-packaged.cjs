@@ -38,6 +38,12 @@ async function main() {
     throw new Error(`Runtime dependencies missing from ${asarPath}: ${missing.join(', ')}`)
   }
 
+  const requiredAssets = ['manual.md', 'out/help/index.html']
+  const missingAssets = requiredAssets.filter((asset) => !entries.has(asset))
+  if (missingAssets.length) {
+    throw new Error(`Bundled documentation missing from ${asarPath}: ${missingAssets.join(', ')}`)
+  }
+
   const wire = await getCurrentFuseWire(exePath)
   const expected = new Map([
     ['RunAsNode', [FuseV1Options.RunAsNode, FUSE_DISABLED]],

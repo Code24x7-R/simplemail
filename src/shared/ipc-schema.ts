@@ -24,6 +24,7 @@ const mailServer = z.object({
 export const ipcRequest = {
   'app:info': z.object({}),
   'app:openInstallFolder': z.object({}),
+  'app:openHelp': z.object({}),
   'settings:get': z.object({}),
   'settings:update': z.object({
     patch: z.record(z.string(), z.unknown())

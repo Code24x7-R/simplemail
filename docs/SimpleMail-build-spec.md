@@ -96,6 +96,7 @@ shared/  (pure TypeScript, ZERO electron imports, no fs, no window)
 - **UX-05** Native window frame is acceptable; the design is compact, calm, and free of heavy shadows and gratuitous animation.
 - **UX-06** Window size and position restored and constrained to available monitors.
 - **UX-08** Background new-mail alerts: when the window is minimised or another app has focus, new unread INBOX mail updates a count badge on the Windows taskbar icon, flashes the taskbar, and optionally plays a generated WebAudio chime. The badge clears when the window regains focus. The badge is on by default; sound is opt-in in Settings.
+- **UX-09** In-app Help: `manual.md` is the single source for the user guide and is rendered into a local, script-free Help window during the build. Open it with **F1**, the sidebar **?** button, **Help → SimpleMail Help**, or **About → Help**. The Help window supports contents navigation and opens external links through the OS browser; the packaged build must contain both `manual.md` and the generated Help page.
 
 ### 2.3 Accounts and authentication
 

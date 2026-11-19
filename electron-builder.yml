@@ -5,6 +5,7 @@ directories:
   buildResources: build
 files:
   - out/**/*
+  - manual.md
   - package.json
 asarUnpack:
   - node_modules/better-sqlite3/**

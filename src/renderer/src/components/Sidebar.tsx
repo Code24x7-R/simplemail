@@ -464,6 +464,14 @@ export function Sidebar() {
           <button className="flex-1 rounded px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => void pickPst()}>
             Import PST…
           </button>
+          <button
+            className="rounded px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+            onClick={() => void invoke('app:openHelp', {})}
+            title="Help (F1)"
+            aria-label="Open Help"
+          >
+            ?
+          </button>
           <button className="rounded px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => void setView('settings')} title="Settings">
             ⚙
           </button>

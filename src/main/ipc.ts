@@ -22,6 +22,7 @@ export interface IpcDeps {
   getAppInfo: () => Record<string, unknown>
   isTrustedFrame: (url: string) => boolean
   demoAvailable: boolean
+  openHelp: () => void
 }
 
 function stripHtml(html: string | undefined): string {
@@ -66,6 +67,10 @@ export function registerIpc(deps: IpcDeps): void {
         shell.showItemInFolder(app.getPath('exe'))
         return { ok: true }
       }
+
+      case 'app:openHelp':
+        deps.openHelp()
+        return { ok: true }
 
       case 'settings:get':
         return {

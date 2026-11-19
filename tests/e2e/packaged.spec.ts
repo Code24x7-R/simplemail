@@ -55,6 +55,14 @@ test('packaged app launches, loads native SQLite and syncs the demo account', as
     await page.waitForLoadState('domcontentloaded')
     await expect(page.getByText('demo@simplemail.test')).toBeVisible({ timeout: 45_000 })
     await expect(page.getByText('Welcome to SimpleMail').first()).toBeVisible({ timeout: 45_000 })
+
+    const helpPage = context.waitForEvent('page')
+    await page.getByRole('button', { name: 'Open Help' }).click()
+    const help = await helpPage
+    await help.waitForLoadState('domcontentloaded')
+    await expect(help.getByRole('heading', { name: 'SimpleMail User Manual' })).toBeVisible({
+      timeout: 20_000
+    })
   } finally {
     await browser?.close().catch(() => {})
     application?.kill()

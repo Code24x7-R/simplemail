@@ -831,6 +831,19 @@ autocomplete, and quick list filters.
   and the compose title shows Reply when the draft is a reply. Local drafts with only recipients
   and a subject (empty body) are restored instead of being discarded.
 
+## In-app Help (UX-09)
+
+- `manual.md` is the single source for user documentation. `scripts/build-help.mjs` converts it to a
+  static local HTML page at `out/help/index.html` during `npm run build` (and before `npm run dev`),
+  so the Help window cannot drift from the committed manual by forgetting a copy step.
+- A dedicated `BrowserWindow` loads the generated file with no preload, Node access or scripts. It
+  has a contents sidebar, follows the system light/dark preference, and is single-instance: F1 or
+  the Help menu focuses the existing window instead of opening duplicates.
+- External links from Help use the same host confirmation as message links. Relative links to
+  repository-only developer docs are rendered as text because those files are not user content.
+- `electron-builder.yml` ships `manual.md`; the packaging guard additionally requires both
+  `manual.md` and `out/help/index.html` in the asar, so a release cannot silently omit Help.
+
 ## Automatic rule offers (SORT-14)
 
 - An offer is emitted only for manual `learn` moves: three moves of the same sender into the same

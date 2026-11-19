@@ -42,6 +42,9 @@ export function AboutModal() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button className="rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void invoke('app:openHelp', {})}>
+            Help
+          </button>
           <button className="rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void invoke('app:openInstallFolder', {})}>
             Open installation folder
           </button>

@@ -4,5 +4,5 @@
   vitest run --coverage            17 files / 256 tests passed; lines 88.50% branches 75.80%
   vitest integration               8 files / 108 tests passed
   npm run build                    exit 0
-  playwright test                  15 passed
+  playwright test                  17 passed
   npm run package:dir              exit 0 (packaging check passed)
