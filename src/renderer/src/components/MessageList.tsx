@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageSummary } from '@shared/types'
-import { useStore, type SearchScope } from '../store'
+import { groupThreads, type ThreadGroup } from '@shared/mail/threading'
+import {
+  useStore,
+  selectionIncludes,
+  selectionKeyFor,
+  type SearchScope
+} from '../store'
 
 const ROW_HEIGHT = 72
 
@@ -32,6 +38,12 @@ function Row({
   selectable,
   showCheckbox,
   threadCount,
+  indent,
+  folderLabel,
+  threadExpanded,
+  groupSelected,
+  groupSome,
+  onToggleThread,
   onOpen,
   onToggle,
   onRange
@@ -42,6 +54,12 @@ function Row({
   selectable: boolean
   showCheckbox: boolean
   threadCount?: number
+  indent?: boolean
+  folderLabel?: string
+  threadExpanded?: boolean
+  groupSelected?: boolean
+  groupSome?: boolean
+  onToggleThread?: () => void
   onOpen: () => void
   onToggle: () => void
   onRange: () => void
@@ -49,6 +67,7 @@ function Row({
   const sender = message.from[0]
   const name = sender?.name || sender?.address || '(unknown sender)'
   const unread = !message.flags.seen
+  const isThread = Boolean(onToggleThread)
   return (
     <div
       onClick={(event) => {
@@ -66,18 +85,40 @@ function Row({
       tabIndex={0}
       aria-selected={selected}
       role="option"
-      className={`absolute left-0 right-0 flex h-[72px] cursor-default items-start gap-2 border-b px-3 py-2 text-left ${
+      className={`absolute left-0 right-0 flex h-[72px] cursor-default items-start gap-2 border-b py-2 pr-3 text-left ${
+        indent ? 'pl-8' : 'pl-3'
+      } ${
         selected
           ? 'border-blue-200 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/40'
           : 'border-slate-100 hover:bg-slate-50 dark:border-slate-800/70 dark:hover:bg-slate-800/40'
       } ${focused ? 'border-l-2 border-l-blue-600' : ''}`}
       style={{ top: 0 }}
     >
+      {isThread && (
+        <button
+          className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-[11px] text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"
+          aria-label={threadExpanded ? 'Collapse conversation' : 'Expand conversation'}
+          aria-expanded={Boolean(threadExpanded)}
+          onClick={(event) => {
+            event.stopPropagation()
+            onToggleThread?.()
+          }}
+        >
+          {threadExpanded ? '▾' : '▸'}
+        </button>
+      )}
       {showCheckbox && (
         <input
           type="checkbox"
-          checked={selected}
-          aria-label={`Select message: ${message.subject || '(no subject)'}`}
+          checked={groupSelected ?? selected}
+          ref={(element) => {
+            if (element) element.indeterminate = Boolean(groupSome)
+          }}
+          aria-label={
+            isThread
+              ? `Select conversation: ${message.subject || '(no subject)'}`
+              : `Select message: ${message.subject || '(no subject)'}`
+          }
           onClick={(event) => event.stopPropagation()}
           onChange={onToggle}
           className="mt-1.5 h-3.5 w-3.5 shrink-0 accent-blue-700"
@@ -91,6 +132,14 @@ function Row({
         <span className="flex items-baseline justify-between gap-2">
           <span className={`truncate text-[13px] ${unread ? 'font-semibold' : 'font-normal'}`} title={sender?.address ?? name}>{name}</span>
           <span className="flex shrink-0 items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+            {folderLabel ? (
+              <span
+                className="max-w-20 truncate rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                title={folderLabel}
+              >
+                {folderLabel}
+              </span>
+            ) : null}
             {threadCount && threadCount > 1 ? (
               <span className="rounded-full bg-slate-200 px-1.5 text-[9.5px] font-medium text-slate-700 dark:bg-slate-700 dark:text-slate-200">
                 {threadCount}
@@ -130,6 +179,10 @@ function Row({
   )
 }
 
+type ListItem =
+  | { kind: 'thread'; key: string; group: ThreadGroup<MessageSummary> }
+  | { kind: 'message'; key: string; message: MessageSummary; indent?: boolean }
+
 export function MessageList() {
   const messages = useStore((s) => s.messages)
   const total = useStore((s) => s.total)
@@ -138,9 +191,11 @@ export function MessageList() {
   const loadMoreMessages = useStore((s) => s.loadMoreMessages)
   const selectedUid = useStore((s) => s.selectedUid)
   const selectedUids = useStore((s) => s.selectedUids)
+  const selectedRefs = useStore((s) => s.selectedRefs)
   const bulkSelecting = useStore((s) => s.bulkSelecting)
   const openMessage = useStore((s) => s.openMessage)
   const toggleSelected = useStore((s) => s.toggleSelected)
+  const selectMessages = useStore((s) => s.selectMessages)
   const selectRange = useStore((s) => s.selectRange)
   const selectAllLoaded = useStore((s) => s.selectAllLoaded)
   const clearSelection = useStore((s) => s.clearSelection)
@@ -154,9 +209,13 @@ export function MessageList() {
   const setListFilter = useStore((s) => s.setListFilter)
   const setListSort = useStore((s) => s.setListSort)
   const threading = useStore((s) => s.settings.threading)
+  const threadMembers = useStore((s) => s.threadMembers)
+  const expandedThreads = useStore((s) => s.expandedThreads)
+  const toggleThreadExpanded = useStore((s) => s.toggleThreadExpanded)
   const archives = useStore((s) => s.archives)
   const folders = useStore((s) => s.folders)
   const emptyTrash = useStore((s) => s.emptyTrash)
+  const emptyJunk = useStore((s) => s.emptyJunk)
   const markAllRead = useStore((s) => s.markAllRead)
   const runSearch = useStore((s) => s.runSearch)
   const clearSearch = useStore((s) => s.clearSearch)
@@ -186,30 +245,52 @@ export function MessageList() {
 
   const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 5)
   const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + 10
-  const threaded = threading && !search.trim() && target?.kind === 'mail'
-  const items = useMemo(() => {
+  const searchActive = Boolean(search.trim())
+  const threaded = threading && !searchActive && target?.kind === 'mail'
+  const selection = { selectedRefs, selectedUids }
+
+  const loadedMessages = useMemo(() => {
+    if (!threaded || !threadMembers.length) return messages
+    const seen = new Set(messages.map((message) => selectionKeyFor(message)))
+    return [...messages, ...threadMembers.filter((message) => !seen.has(selectionKeyFor(message)))]
+  }, [messages, threadMembers, threaded])
+
+  const items = useMemo<ListItem[]>(() => {
     if (!threaded) {
-      return messages.map((message) => ({ key: `m-${message.id}`, latest: message, count: 1 }))
+      return messages.map((message) => ({
+        kind: 'message',
+        key: `m-${message.folderPath}-${message.uid}`,
+        message
+      }))
     }
-    const groups = new Map<string, { key: string; latest: MessageSummary; count: number }>()
-    for (const message of messages) {
-      const key = message.threadKey || message.messageId || `u-${message.uid}`
-      const existing = groups.get(key)
-      if (!existing) {
-        groups.set(key, { key: `t-${key}`, latest: message, count: 1 })
-      } else {
-        existing.count += 1
-        if (message.date > existing.latest.date) existing.latest = message
+    // Group only conversations anchored in the current folder, but include
+    // their members from every cached folder.
+    const anchors = new Set(
+      messages.map((message) => message.threadKey || message.messageId || `u-${message.uid}`)
+    )
+    const groups = groupThreads(loadedMessages).filter((group) => anchors.has(group.key))
+    const result: ListItem[] = []
+    for (const group of groups) {
+      const expanded = expandedThreads.includes(group.key)
+      result.push({ kind: 'thread', key: `t-${group.key}`, group })
+      if (!expanded) continue
+      for (const message of group.messages) {
+        result.push({
+          kind: 'message',
+          key: `m-${message.folderPath}-${message.uid}`,
+          message,
+          indent: true
+        })
       }
     }
-    return [...groups.values()]
-  }, [messages, threaded])
+    return result
+  }, [messages, loadedMessages, threaded, expandedThreads])
   const visible = items.slice(start, start + visibleCount)
 
   // Infinite scroll: request the next cached page shortly before the end of
   // the list. Older mail that sync has backfilled is reachable this way.
   useEffect(() => {
-    if (loading || loadingMore || search.trim()) return
+    if (loading || loadingMore || searchActive) return
     if (messages.length >= total) return
     const element = viewportRef.current
     if (!element) return
@@ -218,7 +299,7 @@ export function MessageList() {
   }, [
     loading,
     loadingMore,
-    search,
+    searchActive,
     messages.length,
     total,
     scrollTop,
@@ -228,12 +309,19 @@ export function MessageList() {
   ])
 
   const title = target?.kind === 'virtual' ? 'Subscriptions' : (target?.name ?? 'Mail')
-  const selectable = !search.trim() && target?.kind === 'mail' && !threaded
+  const selectable = !searchActive && target?.kind === 'mail'
   const isTrash =
     target?.kind === 'mail' &&
     folders.find((folder) => folder.path === target.folderPath)?.specialUse === 'trash'
-  const allSelected = messages.length > 0 && selectedUids.length === messages.length
-  const someSelected = selectedUids.length > 0 && !allSelected
+  const isJunk =
+    target?.kind === 'mail' &&
+    folders.find((folder) => folder.path === target.folderPath)?.specialUse === 'junk'
+  const displayedMessages = threaded ? loadedMessages : messages
+  const allSelected =
+    displayedMessages.length > 0 &&
+    displayedMessages.every((message) => selectionIncludes(selection, message))
+  const someSelected =
+    !allSelected && displayedMessages.some((message) => selectionIncludes(selection, message))
 
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected
@@ -241,6 +329,9 @@ export function MessageList() {
   const inArchive = target?.kind === 'archive'
   const currentArchive = inArchive ? archives.find((a) => a.id === target.archiveId) : undefined
   const archiveLinked = currentArchive?.mode === 'attach'
+  const showListControls =
+    !searchActive &&
+    (target?.kind === 'mail' || (target?.kind === 'archive' && currentArchive?.mode === 'import'))
   const scopeLabel =
     searchScope === 'this-account'
       ? 'this account'
@@ -249,6 +340,11 @@ export function MessageList() {
         : searchScope === 'all-archives'
           ? 'all archives'
           : 'everything'
+
+  function folderLabelFor(folderPath: string): string | undefined {
+    if (!threaded || target?.kind !== 'mail' || folderPath === target.folderPath) return undefined
+    return folders.find((folder) => folder.path === folderPath)?.name ?? folderPath
+  }
 
   return (
     <section className="flex h-full w-[380px] shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -280,7 +376,7 @@ export function MessageList() {
             <h2 className="truncate text-sm font-semibold">{title}</h2>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {target?.kind === 'mail' && !search.trim() && (
+            {target?.kind === 'mail' && !searchActive && (
               <button
                 className="rounded border border-slate-300 px-1.5 py-0.5 text-[10.5px] text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 aria-label="Mark all messages in this folder as read"
@@ -298,6 +394,16 @@ export function MessageList() {
                 onClick={() => void emptyTrash()}
               >
                 Empty Trash
+              </button>
+            )}
+            {isJunk && (
+              <button
+                className="rounded border border-red-300 px-1.5 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 disabled:opacity-40 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
+                aria-label="Empty Junk permanently"
+                disabled={total === 0}
+                onClick={() => void emptyJunk()}
+              >
+                Empty Junk
               </button>
             )}
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -341,11 +447,11 @@ export function MessageList() {
         {selectable && bulkSelecting && (
           <div className="mt-1 flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
             <span>
-              {selectedUids.length === 0
-                ? 'Choose messages with the checkboxes'
-                : selectedUids.length === 1
+              {selectedRefs.length === 0
+                ? 'Choose messages or conversations with the checkboxes'
+                : selectedRefs.length === 1
                   ? '1 selected — choose at least one more'
-                  : `${selectedUids.length} selected · batch actions on the right`}
+                  : `${selectedRefs.length} selected · batch actions on the right`}
             </span>
             <button
               className="rounded px-1 hover:bg-slate-200 dark:hover:bg-slate-800"
@@ -356,7 +462,7 @@ export function MessageList() {
             </button>
           </div>
         )}
-        {target?.kind === 'mail' && !search.trim() && (
+        {showListControls && (
           <div className="mt-1 flex items-center gap-2 text-[10.5px] text-slate-500 dark:text-slate-400">
             <span className="flex items-center gap-1">
               <label htmlFor="list-filter">Show</label>
@@ -424,21 +530,52 @@ export function MessageList() {
           </div>
         )}
         <div style={{ height: items.length * ROW_HEIGHT, position: 'relative' }}>
-          {visible.map((item, i) => (
-            <div key={item.key} style={{ position: 'absolute', top: (start + i) * ROW_HEIGHT, left: 0, right: 0 }}>
-              <Row
-                message={item.latest}
-                threadCount={item.count}
-                selected={selectedUids.includes(item.latest.uid)}
-                focused={item.latest.uid === selectedUid}
-                selectable={selectable}
-                showCheckbox={selectable && bulkSelecting}
-                onOpen={() => void openMessage(item.latest.uid)}
-                onToggle={() => toggleSelected(item.latest.uid)}
-                onRange={() => selectRange(item.latest.uid)}
-              />
-            </div>
-          ))}
+          {visible.map((item, i) => {
+            if (item.kind === 'thread') {
+              const group = item.group
+              const selectedCount = group.messages.filter((message) =>
+                selectionIncludes(selection, message)
+              ).length
+              const allGroupSelected = selectedCount === group.messages.length
+              const someGroupSelected = selectedCount > 0 && !allGroupSelected
+              return (
+                <div key={item.key} style={{ position: 'absolute', top: (start + i) * ROW_HEIGHT, left: 0, right: 0 }}>
+                  <Row
+                    message={group.latest}
+                    threadCount={group.messages.length}
+                    threadExpanded={expandedThreads.includes(group.key)}
+                    groupSelected={allGroupSelected}
+                    groupSome={someGroupSelected}
+                    onToggleThread={() => toggleThreadExpanded(group.key)}
+                    selected={selectedCount > 0}
+                    focused={group.messages.some((message) => message.uid === selectedUid)}
+                    selectable={selectable}
+                    showCheckbox={selectable && bulkSelecting}
+                    onOpen={() => void openMessage(group.latest.uid, group.latest.folderPath)}
+                    onToggle={() => selectMessages(group.messages, !allGroupSelected)}
+                    onRange={() => selectRange(group.latest.uid)}
+                  />
+                </div>
+              )
+            }
+            const message = item.message
+            return (
+              <div key={item.key} style={{ position: 'absolute', top: (start + i) * ROW_HEIGHT, left: 0, right: 0 }}>
+                <Row
+                  message={message}
+                  indent={item.indent}
+                  folderLabel={folderLabelFor(message.folderPath)}
+                  selected={selectionIncludes(selection, message)}
+                  focused={message.uid === selectedUid}
+                  selectable={selectable}
+                  showCheckbox={selectable && bulkSelecting}
+                  onOpen={() => void openMessage(message.uid, message.folderPath)}
+                  onToggle={() => toggleSelected(message.uid, message.folderPath)}
+                  onRange={() => selectRange(message.uid)}
+                />
+              </div>
+            )
+          })}
         </div>
       </div>
     </section>

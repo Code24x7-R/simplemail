@@ -13,6 +13,7 @@ import { BulkActions } from '@renderer/components/BulkActions'
 import { ImapAccountModal } from '@renderer/components/ImapAccountModal'
 import { RulesSettings } from '@renderer/components/RulesSettings'
 import { QueueModal } from '@renderer/components/QueueModal'
+import { SettingsModal } from '@renderer/components/SettingsModal'
 import { PromotionsView } from '@renderer/components/PromotionsView'
 import { SubscriptionsView } from '@renderer/components/SubscriptionsView'
 import { useStore, type SubscriptionRow } from '@renderer/store'
@@ -57,8 +58,11 @@ beforeEach(() => {
     total: 0,
     selectedUid: null,
     selectedUids: [],
+    selectedRefs: [],
     selectionAnchor: null,
     bulkSelecting: false,
+    threadMembers: [],
+    expandedThreads: [],
     detail: null,
     search: '',
     searchScope: 'this-account',
@@ -333,6 +337,31 @@ describe('SubscriptionsView', () => {
     expect(screen.getByText(/Unsubscribed/)).toBeInTheDocument()
     confirm.mockRestore()
   })
+  it('offers per-row move/archive/delete and a follow-up junk action', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const target = row({ followUpDue: true, followUpDays: 14 })
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'sort:senderMessages') return [message(1)]
+      if (channel === 'mail:action') return { ok: true, moveId: 3, moved: 1 }
+      return {}
+    })
+    useStore.setState({ accountId: 'a1', subscriptions: [target] })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<SubscriptionsView />)
+    expect(screen.getByText(/Still mailing 14\+ days/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Report junk' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Archive 1 message from news@list.test/))
+    expect(invoke).toHaveBeenCalledWith('mail:action', {
+      accountId: 'a1',
+      folderPath: 'INBOX',
+      uids: [1],
+      action: 'archive'
+    })
+    confirm.mockRestore()
+  })
 })
 
 describe('RulesSettings', () => {
@@ -390,6 +419,49 @@ describe('RulesSettings', () => {
     })
     expect(screen.getByText(/news@example.test/)).toBeInTheDocument()
     confirm.mockRestore()
+  })
+
+  it('edits an existing rule in place', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const existing = {
+      id: 4,
+      matchType: 'sender' as const,
+      matchValue: 'news@example.test',
+      targetFolder: 'Archive',
+      enabled: true,
+      createdAt: 1
+    }
+    invoke.mockImplementation(async (channel: string, payload: any) => {
+      if (channel === 'rules:list') return [existing]
+      if (channel === 'rules:update') return { ...existing, ...payload }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      folders: [
+        { accountId: 'a1', path: 'Archive', name: 'Archive', delimiter: '/', specialUse: 'archive', attributes: [] },
+        { accountId: 'a1', path: 'Later', name: 'Later', delimiter: '/', specialUse: 'none', attributes: [] }
+      ]
+    })
+    render(<RulesSettings />)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Edit rule match value'), {
+      target: { value: 'updated@example.test' }
+    })
+    fireEvent.change(screen.getByLabelText('Edit rule destination folder'), {
+      target: { value: 'Later' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(invoke).toHaveBeenCalledWith('rules:update', {
+      accountId: 'a1',
+      id: 4,
+      matchType: 'sender',
+      matchValue: 'updated@example.test',
+      targetFolder: 'Later'
+    })
+    expect(screen.getByText(/updated@example.test → Later/)).toBeInTheDocument()
   })
 })
 
@@ -706,37 +778,6 @@ describe('folder tree', () => {
   })
 })
 
-describe('update install protection', () => {
-  it('flushes the open draft before asking the app to restart', async () => {
-    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
-    invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'mail:saveDraft') return { uid: 7, folderPath: 'Drafts' }
-      if (channel === 'updates:install') return {}
-      return {}
-    })
-    useStore.setState({
-      accountId: 'a1',
-      compose: {
-        accountId: 'a1',
-        sessionId: 'session-1',
-        dirty: true,
-        mode: 'new',
-        to: 'alice@test.test',
-        cc: '',
-        subject: 'Pending note',
-        text: 'Do not lose this',
-        attachments: [],
-        remoteAttachments: []
-      }
-    })
-    await useStore.getState().installUpdate()
-    const channels = invoke.mock.calls.map((call) => call[0])
-    expect(channels).toContain('mail:saveDraft')
-    expect(channels).toContain('updates:install')
-    expect(channels.indexOf('mail:saveDraft')).toBeLessThan(channels.indexOf('updates:install'))
-  })
-})
-
 describe('MessageList pagination', () => {
   it('appends the next page of older cached mail', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
@@ -970,6 +1011,130 @@ describe('quick filters, sorting and threading', () => {
     expect(container.querySelectorAll('[role="option"]')).toHaveLength(1)
     expect(screen.queryByLabelText('Select message: Message 1')).toBeNull()
   })
+
+  it('expands a conversation and selects the whole collapsed thread', () => {
+    useStore.setState({
+      settings: { ...useStore.getState().settings, threading: true },
+      messages: [
+        { ...message(1), threadKey: 'root@test', date: 100 },
+        { ...message(2), threadKey: 'root@test', date: 200 }
+      ],
+      total: 2,
+      bulkSelecting: true
+    })
+    const { container } = render(<MessageList />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand conversation' }))
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(3)
+    expect(screen.getByLabelText('Select message: Message 1')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select conversation: Message 2'))
+    expect(useStore.getState().selectedUids.sort()).toEqual([1, 2])
+    expect(useStore.getState().selectedRefs).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse conversation' }))
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(1)
+  })
+
+  it('groups conversation members from other folders and actions them by folder', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      if (channel === 'mail:action') return { ok: true, moved: 1 }
+      return {}
+    })
+    useStore.setState({
+      settings: { ...useStore.getState().settings, threading: true },
+      messages: [{ ...message(1), threadKey: 'root@test', date: 100 }],
+      threadMembers: [
+        { ...message(2), folderPath: 'Archive', threadKey: 'root@test', date: 200 }
+      ],
+      total: 1,
+      bulkSelecting: true,
+      folders: [
+        { accountId: 'a1', path: 'INBOX', name: 'Inbox', delimiter: '/', specialUse: 'inbox', attributes: [] },
+        { accountId: 'a1', path: 'Archive', name: 'Archive', delimiter: '/', specialUse: 'archive', attributes: [] }
+      ]
+    })
+    const { container } = render(<MessageList />)
+    expect(screen.getByText('2')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand conversation' }))
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(3)
+    expect(screen.getByTitle('Archive')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Select conversation: Message 2'))
+    const state = useStore.getState()
+    expect(state.selectedRefs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ uid: 1, folderPath: 'INBOX' }),
+        expect.objectContaining({ uid: 2, folderPath: 'Archive' })
+      ])
+    )
+    await state.action('archive')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const calls = invoke.mock.calls.filter((call) => call[0] === 'mail:action')
+    expect(calls).toEqual([
+      ['mail:action', expect.objectContaining({ folderPath: 'INBOX', uids: [1], action: 'archive' })],
+      ['mail:action', expect.objectContaining({ folderPath: 'Archive', uids: [2], action: 'archive' })]
+    ])
+  })
+
+  it('shows quick filters and sorting for imported archives', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:list') return { messages: [message(1)], total: 1 }
+      return {}
+    })
+    useStore.setState({
+      target: { kind: 'archive', archiveId: 'arc1', folderPath: 'Inbox', name: 'Legacy Inbox' },
+      archives: [
+        {
+          id: 'arc1',
+          name: 'Legacy',
+          sourcePath: 'C:\\legacy.pst',
+          mode: 'import',
+          pstFormat: 'unicode',
+          totalMessages: 1,
+          mailMessages: 1,
+          skipped: {},
+          createdAt: 1,
+          complete: true,
+          available: true
+        }
+      ],
+      messages: [message(1)],
+      total: 1
+    })
+    render(<MessageList />)
+    fireEvent.change(screen.getByLabelText('Filter messages'), { target: { value: 'unread' } })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    let call = invoke.mock.calls.filter((c) => c[0] === 'mail:list').at(-1)
+    expect(call?.[1]).toMatchObject({ archiveId: 'arc1', filter: 'unread', sort: 'newest' })
+    fireEvent.change(screen.getByLabelText('Sort messages'), { target: { value: 'subject' } })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    call = invoke.mock.calls.filter((c) => c[0] === 'mail:list').at(-1)
+    expect(call?.[1]).toMatchObject({ archiveId: 'arc1', filter: 'unread', sort: 'subject' })
+  })
+
+  it('hides filters for linked archives that are browsed in place', () => {
+    useStore.setState({
+      target: { kind: 'archive', archiveId: 'arc2', folderPath: 'Inbox', name: 'Linked Inbox' },
+      archives: [
+        {
+          id: 'arc2',
+          name: 'Linked',
+          sourcePath: 'C:\\linked.pst',
+          mode: 'attach',
+          pstFormat: 'unicode',
+          totalMessages: 1,
+          mailMessages: 1,
+          skipped: {},
+          createdAt: 1,
+          complete: true,
+          available: true
+        }
+      ]
+    })
+    render(<MessageList />)
+    expect(screen.queryByLabelText('Filter messages')).toBeNull()
+    expect(screen.queryByLabelText('Sort messages')).toBeNull()
+  })
 })
 
 describe('recipient autocomplete', () => {
@@ -1080,6 +1245,23 @@ describe('forward attachments and drafts', () => {
       draftUid: 7,
       draftFolderPath: 'Drafts'
     })
+  })
+
+  it('restores a saved read-receipt request when editing a draft', () => {
+    const draft = {
+      ...detail,
+      folderPath: 'Drafts',
+      readReceipt: { requested: true, to: 'alice@friend.test', sent: false }
+    }
+    useStore.setState({
+      folders: [
+        { accountId: 'a1', path: 'Drafts', name: 'Drafts', delimiter: '/', specialUse: 'drafts', attributes: [] }
+      ],
+      detail: draft,
+      accountId: 'a1'
+    })
+    useStore.getState().editDraft(draft)
+    expect(useStore.getState().compose?.requestReadReceipt).toBe(true)
   })
 })
 
@@ -1627,6 +1809,78 @@ describe('ComposeModal', () => {
     expect(send?.[1]).toMatchObject({ accountId: 'a1' })
   })
 
+  it('passes the read and delivery receipt choices to the send call', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:send') return { messageId: 'sent' }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      compose: {
+        accountId: 'a1',
+        mode: 'new',
+        to: 'alice@friend.test',
+        cc: '',
+        subject: 'Receipts',
+        text: 'Body',
+        attachments: [],
+        remoteAttachments: [],
+        requestReadReceipt: true,
+        requestDeliveryReceipt: true
+      }
+    })
+    render(<ComposeModal />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    const send = invoke.mock.calls.find((call) => call[0] === 'mail:send')
+    expect(send?.[1]).toMatchObject({
+      requestReadReceipt: true,
+      requestDeliveryReceipt: true
+    })
+  })
+
+  it('sends and drafts blind recipients through Bcc', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'mail:send') return { messageId: 'sent' }
+      if (channel === 'mail:saveDraft') return { uid: 9, folderPath: 'Drafts' }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a1',
+      compose: {
+        accountId: 'a1',
+        mode: 'new',
+        to: 'alice@friend.test',
+        cc: '',
+        bcc: '',
+        subject: 'Blind copy',
+        text: 'Body',
+        attachments: [],
+        remoteAttachments: []
+      }
+    })
+    render(<ComposeModal />)
+    fireEvent.change(screen.getByLabelText('Bcc'), {
+      target: { value: 'hidden@example.test, audit@example.test' }
+    })
+    expect(useStore.getState().compose?.bcc).toBe('hidden@example.test, audit@example.test')
+    await useStore.getState().saveDraftToServer(true)
+    const draft = invoke.mock.calls.filter((call) => call[0] === 'mail:saveDraft').at(-1)
+    expect(draft?.[1]).toMatchObject({
+      bcc: ['hidden@example.test', 'audit@example.test']
+    })
+    await useStore.getState().sendCompose()
+    const send = invoke.mock.calls.filter((call) => call[0] === 'mail:send').at(-1)
+    expect(send?.[1]).toMatchObject({
+      to: ['alice@friend.test'],
+      bcc: ['hidden@example.test', 'audit@example.test']
+    })
+    expect(send?.[1].cc).toBeUndefined()
+  })
+
   it('autosyncs server drafts after a debounce and replaces the same draft', async () => {
     vi.useFakeTimers()
     try {
@@ -1688,6 +1942,34 @@ describe('ComposeModal', () => {
     useStore.getState().openCompose()
     expect(useStore.getState().compose?.text).toBe('Restored body')
   })
+
+  it('applies the default signature and switches templates without duplicating it', () => {
+    useStore.setState({
+      accountId: 'a1',
+      compose: null,
+      settings: {
+        ...useStore.getState().settings,
+        signatureTemplates: [
+          { name: 'Work', text: 'Regards,\nAlex' },
+          { name: 'Personal', text: 'Best,\nAlex' }
+        ],
+        defaultSignature: 'Work'
+      }
+    })
+    useStore.getState().openCompose()
+    expect(useStore.getState().compose?.text).toContain('-- \nRegards,\nAlex')
+    expect(useStore.getState().compose?.signatureName).toBe('Work')
+
+    useStore.getState().applySignature('Personal')
+    const switched = useStore.getState().compose!
+    expect(switched.text).not.toContain('Regards')
+    expect(switched.text).toContain('Best,\nAlex')
+    expect(switched.signatureName).toBe('Personal')
+
+    useStore.getState().applySignature('')
+    expect(useStore.getState().compose?.text).not.toContain('\n\n-- \n')
+    expect(useStore.getState().compose?.signatureName).toBeUndefined()
+  })
 })
 
 describe('condition toasts', () => {
@@ -1715,6 +1997,110 @@ describe('condition toasts', () => {
     expect(useStore.getState().toasts.some((toast) => toast.key === 'sync-error:a1')).toBe(true)
     store.handleEvent('mail:sync-progress', { accountId: 'a1', folder: 'INBOX', done: 1, total: 4 })
     expect(useStore.getState().toasts.some((toast) => toast.key === 'sync-error:a1')).toBe(false)
+  })
+})
+
+describe('toast lifetimes', () => {
+  it('auto-dismisses non-critical toasts and keeps sticky conditions', () => {
+    vi.useFakeTimers()
+    try {
+      const store = useStore.getState()
+      store.toast('success', 'Draft saved')
+      store.toast('info', 'Queued for later')
+      store.toast('error', 'Sign in again', undefined, undefined, { key: 'auth:a1', sticky: true })
+      expect(useStore.getState().toasts).toHaveLength(3)
+
+      vi.advanceTimersByTime(5_100)
+      expect(useStore.getState().toasts.map((toast) => toast.message)).toEqual(['Sign in again'])
+
+      vi.advanceTimersByTime(60_000)
+      expect(useStore.getState().toasts.map((toast) => toast.message)).toEqual(['Sign in again'])
+      store.resolveToast('auth:a1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives action toasts a longer window but still clears them', () => {
+    vi.useFakeTimers()
+    try {
+      const store = useStore.getState()
+      const action = vi.fn()
+      store.toast('info', 'Create a rule?', 'Create rule', action)
+      expect(useStore.getState().toasts[0]?.durationMs).toBe(12_000)
+
+      vi.advanceTimersByTime(11_000)
+      expect(useStore.getState().toasts).toHaveLength(1)
+
+      vi.advanceTimersByTime(1_500)
+      expect(useStore.getState().toasts).toHaveLength(0)
+      expect(action).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('honours an explicit duration', () => {
+    vi.useFakeTimers()
+    try {
+      const store = useStore.getState()
+      store.toast('info', 'Short lived', undefined, undefined, { durationMs: 1_000 })
+      vi.advanceTimersByTime(1_100)
+      expect(useStore.getState().toasts).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('automatic rule offers', () => {
+  it('offers to create a rule and remembers a dismissal', () => {
+    const store = useStore.getState()
+    const offer = {
+      accountId: 'a1',
+      matchType: 'sender',
+      matchValue: 'deals@shop.test',
+      targetFolder: 'Shopping',
+      count: 3
+    }
+    store.handleEvent('sort:rule-offer', offer)
+    const toast = useStore.getState().toasts.find((row) => row.key?.startsWith('rule-offer:'))
+    expect(toast?.message).toMatch(/filed 3 messages from deals@shop\.test into Shopping/)
+    expect(toast?.actionLabel).toBe('Create rule')
+
+    store.dismissToast(toast!.id)
+    store.handleEvent('sort:rule-offer', offer)
+    expect(
+      useStore.getState().toasts.some((row) => row.key?.startsWith('rule-offer:'))
+    ).toBe(false)
+  })
+
+  it('creates the sender rule when the offer action is used', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'rules:create') return { id: 7 }
+      return {}
+    })
+    const store = useStore.getState()
+    store.handleEvent('sort:rule-offer', {
+      accountId: 'a1',
+      matchType: 'sender',
+      matchValue: 'news@letters.test',
+      targetFolder: 'Reading',
+      count: 4
+    })
+    const toast = useStore.getState().toasts.find((row) => row.key?.startsWith('rule-offer:'))
+    expect(toast?.key?.startsWith('rule-offer:')).toBe(true)
+    toast!.action?.()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(invoke).toHaveBeenCalledWith('rules:create', {
+      accountId: 'a1',
+      matchType: 'sender',
+      matchValue: 'news@letters.test',
+      targetFolder: 'Reading'
+    })
+    expect(useStore.getState().toasts.some((row) => /Rule created/.test(row.message))).toBe(true)
   })
 })
 
@@ -1798,5 +2184,36 @@ describe('tags, headers and read receipts', () => {
     )
     expect(useStore.getState().detail?.readReceipt?.sent).toBe(true)
     confirm.mockRestore()
+  })
+})
+
+describe('new mail alert settings', () => {
+  it('shows the background badge and opt-in chime controls', () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string, payload: any) => {
+      if (channel === 'settings:update') {
+        return {
+          settings: { ...useStore.getState().settings, ...payload.patch },
+          llmKeySet: false,
+          oauthSecretsSet: { google: false, microsoft: false },
+          vaultAvailable: false
+        }
+      }
+      return {}
+    })
+    useStore.setState({
+      settings: { ...useStore.getState().settings, newMailBadge: true, newMailSound: false }
+    })
+    render(<SettingsModal />)
+    const badge = screen.getByLabelText(/Show a new-message counter/i)
+    const sound = screen.getByLabelText(/Play a chime for new mail/i)
+    expect(badge).toBeChecked()
+    expect(sound).not.toBeChecked()
+
+    fireEvent.click(badge)
+    expect(invoke).toHaveBeenCalledWith('settings:update', { patch: { newMailBadge: false } })
+    fireEvent.click(sound)
+    expect(invoke).toHaveBeenCalledWith('settings:update', { patch: { newMailSound: true } })
+    expect(screen.getByRole('button', { name: 'Test sound' })).toBeInTheDocument()
   })
 })

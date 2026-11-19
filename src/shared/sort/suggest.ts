@@ -29,6 +29,24 @@ export function listKey(listId: string | undefined): string {
   return (listId ?? '').toLowerCase()
 }
 
+/**
+ * History keys are the only identifiers stored with a `sender:`/`list:` prefix.
+ * Every writer and reader must go through these helpers: a mismatch between the
+ * prefixed write and an unprefixed read silently hides history (as once happened
+ * with unsubscribe history).
+ */
+export function senderHistoryKey(address: string | undefined): string {
+  return `sender:${(address ?? '').toLowerCase()}`
+}
+
+export function senderHistoryKeyFrom(from: MailAddress[]): string {
+  return senderHistoryKey(senderKey(from))
+}
+
+export function listHistoryKey(listId: string | undefined): string {
+  return `list:${listKey(listId)}`
+}
+
 const UNWANTED = new Set(['junk', 'trash', 'deleted'])
 
 /**
@@ -44,8 +62,8 @@ export function suggestFolders(input: SuggestInput): FolderSuggestion[] {
   const lkey = listKey(input.listId)
   const available = new Set(input.folders)
 
-  const senderHistory = input.history.filter((h) => h.senderKey === `sender:${skey}`)
-  const listHistory = lkey ? input.history.filter((h) => h.senderKey === `list:${lkey}`) : []
+  const senderHistory = input.history.filter((h) => h.senderKey === senderHistoryKey(skey))
+  const listHistory = lkey ? input.history.filter((h) => h.senderKey === listHistoryKey(lkey)) : []
   const senderTotal = senderHistory.reduce((n, h) => n + h.count, 0)
 
   const scores = new Map<string, { sender: number; list: number; thread: number }>()

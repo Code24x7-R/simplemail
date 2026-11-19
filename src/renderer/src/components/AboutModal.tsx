@@ -4,10 +4,6 @@ import { invoke } from '../lib/api'
 export function AboutModal() {
   const info = useStore((s) => s.info)
   const setView = useStore((s) => s.setView)
-  const downloadUpdate = useStore((s) => s.downloadUpdate)
-  const checkForUpdates = useStore((s) => s.checkForUpdates)
-  const installUpdate = useStore((s) => s.installUpdate)
-  const status = info?.updateStatus
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6" role="dialog" aria-modal="true" aria-label="About SimpleMail">
@@ -37,14 +33,7 @@ export function AboutModal() {
           <dt className="text-slate-500">Cache encryption</dt>
           <dd>Not encrypted at rest (disclosed)</dd>
           <dt className="text-slate-500">Network</dt>
-          <dd>Mail provider OAuth/IMAP/SMTP · update source · assistant endpoint · remote images only when allowed</dd>
-          <dt className="text-slate-500">Updates</dt>
-          <dd>
-            {status?.state ?? 'unknown'}
-            {status?.version ? ` · ${status.version}` : ''}
-            {typeof status?.percent === 'number' ? ` · ${status.percent}%` : ''}
-            {status?.message ? ` · ${status.message}` : ''}
-          </dd>
+          <dd>Mail provider OAuth/IMAP/SMTP · assistant endpoint · remote images only when allowed</dd>
         </dl>
 
         <div className="mb-4 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[10.5px] leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
@@ -56,19 +45,6 @@ export function AboutModal() {
           <button className="rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void invoke('app:openInstallFolder', {})}>
             Open installation folder
           </button>
-          <button className="rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void checkForUpdates()}>
-            Check for updates
-          </button>
-          {status?.state === 'available' && (
-            <button className="rounded bg-blue-700 px-2 py-1 text-[11.5px] font-medium text-white hover:bg-blue-800" onClick={() => void downloadUpdate()}>
-              Download update
-            </button>
-          )}
-          {status?.state === 'ready' && (
-            <button className="rounded bg-blue-700 px-2 py-1 text-[11.5px] font-medium text-white hover:bg-blue-800" onClick={() => void installUpdate()}>
-              Restart and install
-            </button>
-          )}
         </div>
       </div>
     </div>

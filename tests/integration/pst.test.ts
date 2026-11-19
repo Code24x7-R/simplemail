@@ -161,6 +161,21 @@ describe('PST import', () => {
     expect(folders.length).toBeGreaterThan(1)
     const messages = await service.archiveMessages(archiveId, folders[0].path, 0, 50)
     expect(messages.length).toBeGreaterThan(0)
+    const unread = await service.archiveMessages(archiveId, folders[0].path, 0, 500, {
+      unreadOnly: true
+    })
+    expect(unread.length).toBeGreaterThan(0)
+    expect(unread.every((message) => !message.flags.seen)).toBe(true)
+    expect(await service.archiveCount(archiveId, folders[0].path, { unreadOnly: true })).toBe(
+      unread.length
+    )
+    const newest = await service.archiveMessages(archiveId, folders[0].path, 0, 500, {
+      sort: 'newest'
+    })
+    const oldest = await service.archiveMessages(archiveId, folders[0].path, 0, 500, {
+      sort: 'oldest'
+    })
+    expect(oldest[0].uid).toBe(newest[newest.length - 1].uid)
     // The message list must carry the archive ID (not the archive DB path) so
     // opening a message can resolve the archive again.
     expect(messages[0].archiveId).toBe(archiveId)

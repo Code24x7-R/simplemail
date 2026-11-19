@@ -34,13 +34,14 @@ export function MovePicker() {
   )
 
   if (!move) return null
+  const moveCount = move.count ?? move.uids.length
 
   async function createAndMove(): Promise<void> {
     if (!accountId) return
     if (
       move &&
-      move.uids.length > 50 &&
-      !window.confirm(`Create “${newName}” and move ${move.uids.length} messages into it?`)
+      moveCount > 50 &&
+      !window.confirm(`Create “${newName}” and move ${moveCount} messages into it?`)
     ) {
       return
     }
@@ -63,7 +64,7 @@ export function MovePicker() {
       <div className="w-[460px] rounded-xl bg-white p-3 shadow-2xl dark:bg-slate-900">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-semibold">
-            Move {move.uids.length} message{move.uids.length === 1 ? '' : 's'}
+            Move {moveCount} message{moveCount === 1 ? '' : 's'}
           </h2>
           <button className="rounded px-2 py-1 text-sm hover:bg-slate-100 dark:hover:bg-slate-800" onClick={close} aria-label="Close">
             ✕
@@ -82,7 +83,7 @@ export function MovePicker() {
                   className="rounded border border-slate-300 px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
                   aria-label={`Move to recent folder ${folder.name}`}
                   onClick={() => {
-                    if (move.uids.length > 50 && !window.confirm(`Move ${move.uids.length} messages to ${folder.path}?`)) return
+                    if (moveCount > 50 && !window.confirm(`Move ${moveCount} messages to ${folder.path}?`)) return
                     void performMove(folder.path)
                   }}
                 >
@@ -103,7 +104,7 @@ export function MovePicker() {
                 key={suggestion.folder}
                 className="mb-1 block w-full rounded bg-white px-2 py-1.5 text-left text-[12px] hover:bg-blue-100 dark:bg-slate-900 dark:hover:bg-slate-800"
                 onClick={() => {
-                  if (move.uids.length > 50 && !window.confirm(`Move ${move.uids.length} messages to ${suggestion.folder}?`)) return
+                  if (moveCount > 50 && !window.confirm(`Move ${moveCount} messages to ${suggestion.folder}?`)) return
                   void performMove(suggestion.folder)
                 }}
               >
@@ -176,7 +177,7 @@ export function MovePicker() {
               key={folder.path}
               className="block w-full rounded px-2 py-1.5 text-left text-[12.5px] hover:bg-slate-100 dark:hover:bg-slate-800"
               onClick={() => {
-                if (move.uids.length > 50 && !window.confirm(`Move ${move.uids.length} messages to ${folder.path}?`)) return
+                if (moveCount > 50 && !window.confirm(`Move ${moveCount} messages to ${folder.path}?`)) return
                 void performMove(folder.path)
               }}
             >

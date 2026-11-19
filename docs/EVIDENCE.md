@@ -1,13 +1,13 @@
 # SimpleMail — Final Evidence Report
 
-Build date: 2026-11-08. Host: Windows 11 x64, Node 23.11.0, Electron 45.2.3.
+Build date: 2026-11-08, updated 2026-11-18. Host: Windows 11 x64, Node 23.11.0, Electron 45.2.3.
 Evidence levels: **automated-pass** · **manual-pass** · **unverified-environment** · **failed** (cause).
 
 Commands used:
 
-- `npm run verify` → lint, both typechecks, 115 unit/component tests with coverage
-  (87.0% lines / 82.6% statements / 84.0% functions / 73.0% branches), 43 integration tests,
-  production build, 5 Playwright Electron journeys.
+- `npm run verify` → lint, both typechecks, 229 unit/component tests with coverage
+  (88.42% lines / 84.32% statements / 88.25% functions / 75.69% branches), 103 integration tests,
+  production build, 15 Playwright journeys (14 app + 1 packaged).
 - `npm run perf` → measured fixtures.
 - `npm run package` → `release/SimpleMail-Setup-0.1.0.exe`; packaged app launched and synced.
 
@@ -33,6 +33,7 @@ Commands used:
 | UX-05 | manual-pass | Compact light/dark design verified in the running app. |
 | UX-06 | manual-pass | Bounds persisted in `window-state.json`, min size enforced; multi-monitor clamping not exercised. |
 | UX-07 | automated-pass | Reading pane **Headers** toggle renders the stored internet headers sorted by name, with **Copy all**; component test asserts show/hide and values. Real-provider header sets remain `unverified-environment` (UV-HDR-01). |
+| UX-08 | automated-pass | Background new-mail alerts: incremental INBOX sync detects newly inserted unread arrivals (initial sync, UIDVALIDITY resets, backfill and locally moved rows are excluded) and emits one notice per sync. The main process accumulates a count while the window is minimised/unfocused, renders a generated 32x32 PNG taskbar overlay badge (`99+` cap), flashes the taskbar, and clears both on focus/restore. Settings expose an on-by-default badge and opt-in generated WebAudio chime with a **Test sound** button. Unit tests cover badge rendering/settings; mock-IMAP integration asserts one-shot arrival detection; component test covers the settings controls. Real Windows overlay rendering and audio output remain `unverified-environment` (UV-NOTIFY-01). |
 
 ## Accounts and authentication
 
@@ -59,18 +60,20 @@ Commands used:
 | MAIL-04 | automated-pass | IDLE is started/stopped via imapflow; unexpected socket close is detected and reconnects with 5 s/15 s/60 s/300 s backoff, then syncs INBOX. A 5-minute INBOX fallback poll covers all configured accounts (and servers without IDLE). Integration test destroys mock sockets and verifies reconnect/resync. Real provider IDLE behavior remains `unverified-environment`. |
 | MAIL-05 | failed | Optimistic flags (including immediate read/unread state), chunked moves, outbox queue/replay and selection-mode batch Move/Delete/Archive/Junk (2+ selected, single action surface in the reading pane) exist; Move can create a folder and move into it; Empty Trash per provider (`emptyMailbox`) is tested; the queue inspector supports retry/retry-all/cancel and surfaces replay errors, but automatic “folder renamed / message gone” conflict resolution is still absent. |
 | MAIL-06 | manual-pass | SMTP integration sends exactly one message; token refresh on mid-send auth failure implemented and unit-reachable; Sent copy appended for demo and generic IMAP (Gmail/Microsoft auto-save recorded). Password auth uses SMTP AUTH PLAIN/LOGIN through the same client. **Manual confirmation 2026-11-15 (UV-MAIL-04):** a real SMTP send produced exactly one Sent copy and an auth refresh mid-send still sent exactly once. |
-| MAIL-07 | failed | Plain-text compose/reply/forward, local draft autosave and debounced serialized server-draft autosync work (component tests); rich text remains unbuilt (Should). |
+| MAIL-07 | automated-pass | Plain-text compose/reply/forward with To/Cc/Bcc, selectable signature templates, recipient validation, local draft autosave and debounced server-draft sync. Rich-text/HTML compose is explicitly deferred by decision; MIME attachments already cover the plain-text path. Component tests cover signatures/Bcc and send/save payloads. |
 | MAIL-08 | automated-pass | Attachment list/save via dialog, magic-byte sniffing and mismatch/executable warnings tested; inline styling images are classified separately from documents (unit, MIME integration, component tests, real-archive E2E). |
 | MAIL-09 | automated-pass | Grammar, invalid-input degradation, FTS5 queries and tokens tested; scope selector: This account / This archive / All archives / Everything, with per-archive FTS and results that open correctly. |
-| MAIL-10 | failed | Threading is not built (Should). |
-| MAIL-11 | automated-pass | Folder/label CRUD: create (root and subfolder), rename with descendant path updates, delete with confirmation and children guard; system folders protected; pure name validation; mock IMAP CREATE/RENAME/DELETE; component + integration + E2E. Tags deferred. |
+| MAIL-10 | automated-pass | Optional conversation threading. `threadKeyFor` plus a persisted `thread_key` migration/backfill group cached summaries. List rows collapse/expand inline, cross-folder members are fetched for visible threads and labelled by folder, and a collapsed-thread checkbox selects every member. Batch actions group by source folder for archive/delete/junk/move/read/star, with multi-move undo. Reading pane shows the full cached conversation strip. Unit (`threading`, migration backfill), repository cross-folder query and component tests. Real-provider label/move quirks remain `unverified-environment`. |
+| MAIL-11 | automated-pass | Folder/label CRUD: create (root and subfolder), rename with descendant path updates, delete with confirmation and children guard; system folders protected; pure name validation; mock IMAP CREATE/RENAME/DELETE; component + integration + E2E. Local tags are separate metadata, covered by MAIL-18. |
 | MAIL-12 | automated-pass | Daily workflow completion: Reply All (To/Cc/self-exclusion), star/unstar for message and batch, mark-all-read in folder, undo for Archive/Delete; optimistic read/star state; shortcut `u`/`s`/`a`. Component + integration + E2E; workflow review in `docs/WORKFLOW-REVIEW.md`. |
 | MAIL-13 | automated-pass | Second completion pass: server-side drafts (save/replace/edit/delete-after-send), forward document attachments by reference, recent-recipient autocomplete, quick list filters/sort, optional conversation threading, move-destination MRU. Unit + component + integration + E2E; limitations in WORKFLOW-REVIEW. |
 | MAIL-14 | automated-pass | Reading-pane sender line and list sender names carry a `title` with the full address, so truncated long addresses remain discoverable on hover. Component test. |
 | MAIL-15 | automated-pass | Generic IMAP/SMTP accounts: per-account hosts/ports/TLS mode, implicit TLS or mandatory STARTTLS, IMAP folder check and SMTP AUTH verification before save, password SMTP sending, and Sent-folder append. Unit endpoint tests + mock-server integration add/re-auth test. Real third-party providers remain `unverified-environment`. |
 | MAIL-16 | automated-pass | Account isolation and cache coalescing: compose drafts are keyed by account and switching accounts saves/closes the owner’s draft; send/server-draft use the compose owner, not the selected account. Folder trees are cached per account and only replaced when their signature changes; cross-account sync events and stale message-list responses are ignored. Main-process full syncs coalesce for 60 s and manual Sync forces; non-selectable containers (Gmail's [Gmail]) are skipped. A bounded 24-window renderer cache paints folders/accounts before the SQLite refresh; search is uncached. Unit/component + integration tests. |
 | MAIL-18 | automated-pass | Local tags independent of folders/labels: `message_tags` keyed by account + Message-ID (fallback `folder:uid`), zod-validated `tags:list/add/remove` IPC, sidebar tag index with counts, tag chips and add/remove in the reading pane, `tag:` search token, and AI Classify also records the category as a removable tag. Repository + service integration tests cover add/count/filter/remove and category tagging; real-provider label independence is `unverified-environment` (UV-TAG-01/02). |
-| MAIL-19 | automated-pass | Read receipts: Compose can add `Disposition-Notification-To`; incoming `Disposition-Notification-To` / `Return-Receipt-To` requests are detected; an explicit confirmation sends one RFC 8098 `multipart/report` back to the message From address and records it so it cannot be re-sent. Settings offer Ask / Never / Always. Unit + integration tests assert header parsing, MDN structure, one-send semantics and the request header on send. Real provider MDN handling is `unverified-environment` (UV-RCPT-01/02). |
+| MAIL-19 | automated-pass | Read receipts: Compose can add `Disposition-Notification-To`; incoming `Disposition-Notification-To` / `Return-Receipt-To` requests are detected; an explicit confirmation sends one RFC 8098 `multipart/report` back to the message From address and records it so it cannot be re-sent. Settings offer Ask / Never / Always. Unit + integration tests assert header parsing, MDN structure, one-send semantics and the request header on send. The Compose choice now also reaches `mail:send` and survives a server-side draft. Delivery receipts use RFC 3461 DSN at the SMTP envelope (`NOTIFY=SUCCESS,FAILURE,DELAY`, `RET=HDRS`); a unit test mocks the transport and an integration test runs against a DSN-capable mock server. Real provider MDN handling and DSN support are `unverified-environment` (UV-RCPT-01/02/03). |
+| MAIL-20 | automated-pass | Compose exposes Bcc. Recipients are added to the SMTP envelope, never to the sent message headers, so other recipients cannot see them. Server-side drafts intentionally keep the `Bcc` header so reopening a draft restores blind recipients. Component test covers Bcc edit/draft/send payload; MIME unit test covers stripping on send vs keeping in drafts; mock-SMTP integration asserts envelope RCPT TO includes Bcc while the raw message contains no `Bcc:` header. Real-provider Bcc behaviour remains `unverified-environment` (UV-BCC-01). |
+| MAIL-21 | automated-pass | Plain-text signature templates are stored in settings, with an optional default applied when Compose opens and a Compose selector to switch templates or choose none. Switching removes only the previous trailing signature block. Component test covers default application, switching and removal. |
 | MAIL-17 | automated-pass | Promotion tagging: AI Classify persists the category in SQLite (LLM signals, classifier version), updates the open message and list badge, and offers a Promotions shortcut. The Promotions smart view groups cached promotion mail across folders by sender and performs cross-folder bulk move/archive/delete/read with confirmation. The view excludes Trash so a delete disappears immediately, and already-trashed selections explicitly tell the user to use Empty Trash. Component + integration tests. |
 
 ## Safe HTML rendering
@@ -137,19 +140,16 @@ index/100k          : 2765.8 ms
 search/100k         : 1.2 ms (100 hits)
 ```
 
-## Updates and installation
+## Installation and updates
 
 | ID | Status | Evidence |
 |---|---|---|
-| UPD-01 | manual-pass | NSIS built per-user with fixed `appId`. **Manual confirmation 2026-11-15 (UV-UPD-01):** SimpleMail 0.1.0 was installed, upgraded in place and uninstalled on Windows 11; the profile under `%APPDATA%\simplemail` was preserved across upgrade. |
-| UPD-02 | failed | `mailto:` handler registration not built (Should). |
-| UPD-03 | unverified-environment | `electron-updater` with generic feed from settings; `publish: null`; no publishing. |
-| UPD-04 | manual-pass | Launch check when enabled + URL set; download only after confirmation; preference persisted. |
-| UPD-05 | automated-pass | “Restart and install” flushes the open compose draft (local copy immediately, server draft when reachable) before invoking `updates:install`; the outbox is already persisted in SQLite. Component test asserts save-draft happens before the install request. |
-| UPD-06 | manual-pass | About shows version/edition/profile path/update controls; “Open installation folder” works. |
-| UPD-07 | manual-pass | Network disclosure in Settings/About/README lists exactly the permitted destinations; no telemetry. |
-| UPD-08 | unverified-environment | No localhost `latest.yml` update run was performed. |
-| UPD-09 | automated-pass | electron-builder flips RunAsNode off, Node options/inspector args off, cookie encryption + embedded ASAR integrity + only-load-from-ASAR on. `scripts/check-packaged.cjs` reads the fuse wire and fails packaging if any expected state is wrong; the packaged CDP smoke test launches the hardened executable. |
+| UPD-01 | manual-pass | NSIS built per-user with fixed `appId`. **Manual confirmation 2026-11-15 (UV-UPD-01):** SimpleMail 0.1.0 was installed, upgraded in place and uninstalled on Windows 11; the profile under `%APPDATA%simplemail` was preserved across upgrade. |
+| UPD-02 | failed | `mailto:` handler registration is deferred; viewer links open the OS default mail client. |
+| UPD-03 | obsolete | In-app update pathway removed. A new package is deployed manually; no feed check, download or restart prompt remains. `electron-updater` was removed from runtime dependencies. |
+| UPD-04 | manual-pass | About shows version/edition/profile path and “Open installation folder”; update controls were removed and SmartScreen wording remains. |
+| UPD-05 | manual-pass | Network disclosure lists only mail-provider OAuth/IMAP/SMTP, the opt-in assistant endpoint, and opt-in remote images; no update source and no telemetry. |
+| UPD-09 | automated-pass | Electron fuses remain part of packaging: runAsNode off, Node options/inspector args off, cookie encryption + embedded ASAR integrity + only-load-from-ASAR on. `scripts/check-packaged.cjs` reads the fuse wire and fails packaging if any expected state is wrong; the packaged CDP smoke test launches the hardened executable. |
 
 ## Security and privacy
 
@@ -161,7 +161,7 @@ search/100k         : 1.2 ms (100 hits)
 | SEC-04 | manual-pass | Permission request/check handlers deny everything; not asserted from E2E. |
 | SEC-05 | automated-pass | Native dialog-only saves, filename sanitizing unit tests. |
 | SEC-06 | automated-pass | Logger redaction implementation; no message bodies/tokens logged. |
-| SEC-07 | manual-pass | Local processing; network only provider/update/LLM/opt-in images. |
+| SEC-07 | manual-pass | Local processing; network only provider/LLM/opt-in images. |
 | SEC-08 | automated-pass | E2E: `process`, `require`, `simplemail` are `undefined` inside the viewer frame. |
 | SEC-09 | automated-pass | PST parsing remains isolated and sanitized. The worker has a 512 MB V8 heap, a 768 MB working-set monitor, idle heartbeat, request timeouts that kill the worker, and crash/exit rejection; fatal parser failures abort import without marking it complete. Real hostile PST cases were manually confirmed on 2026-11-15 (UV-PST-02). |
 
@@ -172,36 +172,36 @@ search/100k         : 1.2 ms (100 hits)
 | PST-01 | automated-pass | File picker/filter, absolute `.pst` check, `!BDN` magic check, `.ost` rejection with explanation; tests for extension, magic and OST. |
 | PST-02 | automated-pass | Scan reports format (ANSI/Unicode), folders, counts, skipped classes, size, estimate, mail-folder warnings and skipped Outlook-internal search folders. Verified read-only against a real Unicode PST (5,791 items) and with synthetic folder nodes. |
 | PST-03 | automated-pass | Import is the default; attach opens read-only and stays in place. |
-| PST-04 | failed | Attach browsing and Detach work. Linked archives now show “file missing” when the source disappears and offer **Locate…** (`archives:locate`), which re-reads the moved file; availability is derived from disk after restart. Automated test covers move + relocate. “Archive unavailable” recovery is therefore implemented, but “Index for search” is still absent (GAP-9). |
+| PST-04 | failed | Attach browsing, Detach and **Locate…** work; linked archives show “file missing” and can be re-pointed after a move. Attached-PST search indexing is explicitly deferred by decision rather than half-built. |
 | PST-05 | automated-pass | Parsing runs in an Electron `utilityProcess` with zod-validated replies, crash rejection, 512 MB V8 heap / 768 MB working-set limit, idle heartbeat, and fatal request timeout handling. Integration test makes the parser fail mid-import and asserts no `pst:done` and `complete=false`, so the archive stays resumable. Real hostile files remain `unverified-environment`. |
 | PST-06 | automated-pass | Transport-header preference, SMTP/EX address resolution, date normalization, HTML/text/RTF selection, synthesized Message-ID, dedupe key, class filtering, code-page best effort. |
 | PST-07 | failed | Attachment metadata/blobs work; PST inline images carry `contentId` and are separated from documents (migration reclassifies old archives); embedded-message opening is not implemented. |
 | PST-08 | automated-pass | PST HTML goes through the same sanitizer; XSS fixtures sanitized in import tests. |
 | PST-09 | manual-pass | Separate `archive.db` + content-addressed blobs, non-disposable, survives clear-cache test; message summaries carry the archive row ID (multi-archive verified); explicit remove/detach flow with consequence dialog (E2E deletes only local storage); one-time archive metadata migration (v1) reclassifies old attachments. No backup-before-migration path exists yet. |
 | PST-10 | automated-pass | Background import, progress (messages + folders), cancel + resume without duplicates, dedupe, per-item failures, saved cursor; the import dialog now selects a mail-folder subset (select all/none) and passes it to the importer (integration test). Measured on a real 5,772-message PST: 4 m 48 s, 5,755 imported + 17 duplicates, 0 failed; first progress at 11 s and cancel verified on the final build. |
-| PST-11 | failed | Archives group appears immediately after import (`archives:changed` + auto-expand), message opening works, per-archive search scope verified on a real archive, read-only server actions; local mark-read/star for imported archives is not implemented. |
+| PST-11 | failed | Archives group appears immediately after import (`archives:changed` + auto-expand), message opening works, per-archive search scope verified on a real archive, read-only server actions. Imported archives now support the same unread/starred/attachment filters and newest/oldest/sender/subject sorting as accounts (SQL over `archive.db`, component + store tests); attached PSTs intentionally stay unfiltered. Local mark-read/star for imported archives is not implemented. |
 | PST-12 | manual-pass | Locked/encrypted/corrupt/OST errors are actionable; inconsistent-index (`findBtreeItem`) errors map to ScanPST guidance and partial traversal keeps readable folders/items. Outlook search/config folders are skipped without false damage warnings. Unit + integration tests and a real-file read-only scan. **Manual confirmation 2026-11-15 (UV-PST-02):** real locked, password-protected/corrupt and mid-import-removed PST cases produced actionable errors without a crash, and failed imports stayed resumable. Out-of-disk remains `unverified-environment`. |
-| PST-13 | failed | Upload to IMAP not built (Should). |
+| PST-13 | failed | Deferred by decision; upload to IMAP is not built. |
 
 ## Smart sorting
 
 | ID | Status | Evidence |
 |---|---|---|
 | SORT-01 | manual-pass | No move/hide/unsubscribe without a user action; classification is local. |
-| SORT-02 | failed | Move picker with filter, recent folders, up to 3 suggestions + reasons, multi-selection and “New folder…” (create then move the batch); context menu and drag-and-drop are still absent. |
+| SORT-02 | failed | Move picker with filter, recent folders, up to 3 suggestions + reasons, multi-selection and “New folder…” (create then move the batch). Context-menu moves remain absent; drag-and-drop is intentionally out of scope. |
 | SORT-03 | automated-pass | `suggestFolders` tests: evidence threshold, recency decay, list/thread signals, deterministic tie-break, reasons, junk/trash content ban. |
 | SORT-04 | automated-pass | Learning only from user moves; rule-driven moves pass `learn:false`; reset tested. |
 | SORT-05 | failed | MOVE / COPY+UID EXPUNGE fallback, chunking, copy-UID capture, undo and confirmation are tested; multi-message moves use the full UID set; bulk-move cancel/progress is not implemented. |
-| SORT-06 | failed | “Junk” moves to the special-use folder; `$Junk` keyword setting and “Empty Junk” are not implemented. |
+| SORT-06 | automated-pass | Report junk moves to special-use Junk (by-name fallback) and sets `$Junk`/clears `$NotJunk` when keyword support is reported; Not junk reverses it. Junk hides its unread badge and has a confirmed Empty Junk. Integration test asserts move, keyword flags, restore and empty. |
 | SORT-07 | failed | High-severity messages hide unsubscribe and show warnings; extra image confirmation specifically for Junk is not implemented. |
 | SORT-08 | failed | `assessSender` + banner tested (auth results, display-name/reply-to spoof, lookalikes, link mismatch, provider spam); “Not suspicious” dismissal memory is not implemented. |
 | SORT-09 | automated-pass | Labelled classifier fixtures, conservative fallback, transactional-never-promotion safety test, versioned reclassification. |
 | SORT-10 | automated-pass | Category badges, Subscriptions and Promotions smart views, search tokens, hide-promotions setting (default off) with no moves; promotions are grouped by sender and can be bulk-managed across folders. The Promotions view adds unread-only filtering, sender/subject filtering, select-unread, per-sender drill-down with message opening, live totals and Trash exclusion after delete. Subscriptions adds text filter, sort by volume/recency/unread/rate, unsubscribe-request history badges (visible by default, optional hide), and excludes Trash from aggregation so a sender disappears once all its mail is deleted. Unsubscribe chooses one-click → mailto → browser per RFC order. Component/repository tests cover filtering, history, aggregation and method choice. |
-| SORT-11 | failed | Subscription aggregation + unsubscribe exist; per-row move/archive/trash of existing mail and bulk rows are not implemented. |
+| SORT-11 | automated-pass | Subscription rows now expose Move, Archive and Delete over all cached messages from that sender (excluding Trash), grouped by folder; moves share the multi-move undo path. Component test covers the row actions. Multi-row bulk selection remains a Should. |
 | SORT-12 | manual-pass | One-click (guarded POST), mailto (sends exactly once after confirmation, tested), browser flow; hidden for Junk/high severity. One-click success path is not exercised end-to-end (needs HTTPS). |
 | SORT-13 | automated-pass | Network guard: HTTPS only, credentials/private/loopback/link-local/metadata blocked, redirect re-checks, size/time limits, injectable DNS; tests. |
-| SORT-14 | failed | Rules backend, validation, Settings list/create/pause/delete, explicit confirmation, sync application and logging exist; automatic offers after repeated moves/blocks/unsubscribes and full edit-in-place remain missing (Should). |
-| SORT-15 | failed | Unsubscribe follow-up flagging not built (Should). |
+| SORT-14 | automated-pass | Rules backend, validation, Settings list/create/pause/delete, explicit confirmation, sync application and logging exist. Repeated manual moves (3+) of one sender into one folder now emit an actionable "Create rule" offer, suppressed for Junk/Trash, covered senders, and previously dismissed offers. Integration tests assert the offer payload, Junk suppression and rule coverage; component tests assert the toast action calls `rules:create` and that `rules:update` edits match type/value/destination in place. |
+| SORT-15 | automated-pass | Follow-up is due only when `unsubFollowUpDays` has elapsed since the request **and** new mail arrived afterwards; the Subscriptions row then offers Report junk. Integration test covers the grace-period boundary. |
 | SORT-16 | automated-pass | Reset sorting data deletes history/classifications; data stays local. |
 | SORT-17 | automated-pass | Server actions disabled for archives; no cross-account moves. |
 
@@ -231,6 +231,6 @@ The maintained, ID-by-ID register is [`docs/UNVERIFIED.md`](UNVERIFIED.md). The 
 3. Open a real newsletter; allow images per sender; confirm the request goes only to the sender.
 4. Install `release/SimpleMail-Setup-0.1.0.exe` per-user, launch, upgrade over it, uninstall.
 5. Import a small real Outlook PST (Unicode and ANSI); cancel and resume; confirm no duplicates and inline images.
-6. Point Settings → Updates at a local `latest.yml` feed and run a full download/restart cycle.
+6. Deploy a new NSIS package manually over an existing install and confirm the profile survives.
 7. Check Gmail label semantics and Outlook/Exchange junk behavior for moved messages.
 8. Verify SmartScreen behavior for the unsigned installer.

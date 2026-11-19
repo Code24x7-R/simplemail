@@ -11,6 +11,8 @@ export function ComposeModal() {
   const draftSaving = useStore((s) => s.draftSaving)
   const draftSyncError = useStore((s) => s.draftSyncError)
   const toast = useStore((s) => s.toast)
+  const applySignature = useStore((s) => s.applySignature)
+  const settings = useStore((s) => s.settings)
   const accountId = useStore((s) => s.accountId)
   const accounts = useStore((s) => s.accounts)
   const [busy, setBusy] = useState(false)
@@ -89,6 +91,33 @@ export function ComposeModal() {
             />
           </label>
           <label className="flex items-center gap-2">
+            <span className="w-14 text-slate-500">Bcc</span>
+            <input
+              className="flex-1 rounded border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+              value={compose.bcc ?? ''}
+              onChange={(e) => update({ bcc: e.target.value })}
+              aria-label="Bcc"
+              list="compose-contacts"
+              placeholder="optional — hidden from other recipients"
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            <span className="w-14 text-slate-500">Signature</span>
+            <select
+              className="flex-1 rounded border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+              value={compose.signatureName ?? ''}
+              onChange={(e) => applySignature(e.target.value)}
+              aria-label="Signature"
+            >
+              <option value="">No signature</option>
+              {settings.signatureTemplates.map((template) => (
+                <option key={template.name} value={template.name}>
+                  {template.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">
             <span className="w-14 text-slate-500">Subject</span>
             <input
               className="flex-1 rounded border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
@@ -104,6 +133,14 @@ export function ComposeModal() {
               onChange={(e) => update({ requestReadReceipt: e.target.checked })}
             />
             Request a read receipt (the recipient may decline)
+          </label>
+          <label className="ml-14 flex items-center gap-2 text-[11.5px] text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={Boolean(compose.requestDeliveryReceipt)}
+              onChange={(e) => update({ requestDeliveryReceipt: e.target.checked })}
+            />
+            Request a delivery receipt (only when your mail server supports it)
           </label>
         </div>
         <datalist id="compose-contacts">

@@ -20,8 +20,8 @@ import { InlineImageCache } from './images/inline-cache'
 import { registerImageProtocol } from './images/protocol'
 import { configureDefaultSession } from './security'
 import { createMainWindow } from './window'
+import { NewMailIndicator } from './notify/new-mail-indicator'
 import { OpenAiCompatibleClient } from './llm/openai-client'
-import { UpdateService } from './updates/update-service'
 import { registerIpc } from './ipc'
 import { DemoRuntime } from './demo/demo-service'
 import { systemClock } from '@shared/types'
@@ -34,7 +34,8 @@ import { archiveDbPath } from './paths'
 applyProfileOverride()
 app.setAppUserModelId('com.simplemail.desktop')
 
-// A single instance keeps the SQLite cache consistent (and avoids two updaters).
+// A single instance keeps the SQLite cache consistent (and avoids two processes
+// writing the same profile).
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 }
@@ -77,6 +78,16 @@ async function bootstrap(): Promise<void> {
   })
   const repo = new Repository(db)
   const settings = new SettingsStore(logger)
+  const newMailIndicator = new NewMailIndicator({
+    getWindow: () => mainWindow,
+    getSettings: () => settings.get(),
+    emit: (channel, payload) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('simplemail:event', { channel, payload })
+      }
+    },
+    logger
+  })
   const vault = new VaultTokenStore({ repository: repo, clock: systemClock, logger })
   const secrets = new SecretStore()
   const inlineCache = new InlineImageCache()
@@ -121,7 +132,8 @@ async function bootstrap(): Promise<void> {
     http,
     openExternal: (url) => shell.openExternal(url),
     inlineCache,
-    demoToken: demo?.token
+    demoToken: demo?.token,
+    onNewMail: (notice) => newMailIndicator.notify(notice)
   })
   mail.startPolling()
   try {
@@ -156,11 +168,6 @@ async function bootstrap(): Promise<void> {
   })
 
   const llm = new OpenAiCompatibleClient(settings, secrets, systemClock, logger)
-  const updates = new UpdateService(settings, (channel, payload) => {
-    if (mainWindow && !mainWindow.webContents.isDestroyed()) {
-      mainWindow.webContents.send('simplemail:event', { channel, payload })
-    }
-  }, logger)
 
   const security = configureDefaultSession(logger, devUrl)
   registerImageProtocol(inlineCache, http, logger)
@@ -175,6 +182,7 @@ async function bootstrap(): Promise<void> {
     ? undefined
     : fileURLToPath(new URL('../../public/android-chrome-512x512.png', import.meta.url))
   mainWindow = createMainWindow({ preload, devUrl, logger, icon: devIcon })
+  newMailIndicator.attach(mainWindow)
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     logger.error('renderer process gone', { reason: details.reason })
   })
@@ -185,7 +193,6 @@ async function bootstrap(): Promise<void> {
     settings,
     secrets,
     llm,
-    updates,
     logger,
     getWindow: () => mainWindow,
     getAppInfo: () => ({
@@ -212,11 +219,6 @@ async function bootstrap(): Promise<void> {
     } catch (err) {
       logger.error('demo bootstrap failed', { reason: err instanceof Error ? err.message : 'unknown' })
     }
-  }
-
-  const settingsNow = settings.get()
-  if (settingsNow.updateCheck && settingsNow.updateUrl) {
-    void updates.check()
   }
 
   app.on('second-instance', () => {

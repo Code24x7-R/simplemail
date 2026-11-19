@@ -72,6 +72,26 @@ test('compose window sends exactly one message through the demo SMTP server', as
   await page.getByLabel('Subject', { exact: true }).fill('E2E subject')
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.getByText('Message sent')).toBeVisible({ timeout: 20_000 })
+  // Non-critical toasts clear themselves instead of stacking in the corner.
+  await expect(page.getByText('Message sent')).toBeHidden({ timeout: 15_000 })
+})
+
+test('compose exposes read and delivery receipt options', async () => {
+  await page.getByRole('button', { name: 'Compose' }).click()
+  const readReceipt = page.getByLabel(/Request a read receipt/)
+  const deliveryReceipt = page.getByLabel(/Request a delivery receipt/)
+  await expect(readReceipt).not.toBeChecked()
+  await expect(deliveryReceipt).not.toBeChecked()
+
+  await readReceipt.check()
+  await deliveryReceipt.check()
+  await expect(readReceipt).toBeChecked()
+  await expect(deliveryReceipt).toBeChecked()
+
+  await page.getByLabel('To', { exact: true }).fill('alice@friend.test')
+  await page.getByLabel('Subject', { exact: true }).fill('Receipt options')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Message sent')).toBeVisible({ timeout: 20_000 })
 })
 
 test('forwards a message with its original attachment', async () => {

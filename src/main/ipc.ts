@@ -10,7 +10,6 @@ import type { PstService } from './pst/pst-service'
 import type { SettingsStore } from './settings-store'
 import type { SecretStore } from './auth/secrets'
 import type { OpenAiCompatibleClient } from './llm/openai-client'
-import type { UpdateService } from './updates/update-service'
 
 export interface IpcDeps {
   mail: MailService
@@ -18,7 +17,6 @@ export interface IpcDeps {
   settings: SettingsStore
   secrets: SecretStore
   llm: OpenAiCompatibleClient
-  updates: UpdateService
   logger: Logger
   getWindow: () => BrowserWindow | null
   getAppInfo: () => Record<string, unknown>
@@ -60,8 +58,7 @@ export function registerIpc(deps: IpcDeps): void {
         return {
           ...deps.getAppInfo(),
           settings: deps.settings.get(),
-          llmKeySet: Boolean(deps.secrets.getLlmApiKey()),
-          updateStatus: deps.updates.getStatus()
+          llmKeySet: Boolean(deps.secrets.getLlmApiKey())
         }
 
       case 'app:openInstallFolder': {
@@ -178,13 +175,24 @@ export function registerIpc(deps: IpcDeps): void {
         const params = data as IpcRequestMap['mail:list']
         if (params.archiveId) {
           if (!params.folderPath) return { messages: [], total: 0 }
+          const archiveOptions = {
+            unreadOnly: params.filter === 'unread',
+            starredOnly: params.filter === 'starred',
+            hasAttachments: params.filter === 'attachments',
+            sort: params.sort
+          }
           const messages = await deps.pst.archiveMessages(
             params.archiveId,
             params.folderPath,
             params.offset,
-            params.limit
+            params.limit,
+            archiveOptions
           )
-          const total = await deps.pst.archiveCount(params.archiveId, params.folderPath)
+          const total = await deps.pst.archiveCount(
+            params.archiveId,
+            params.folderPath,
+            archiveOptions
+          )
           return { messages, total }
         }
         const messages = deps.mail.listMessages({
@@ -211,6 +219,15 @@ export function registerIpc(deps: IpcDeps): void {
             category: params.category,
             excludeFolderPath: params.excludeFolderPath,
             tag: params.tag
+          })
+        }
+      }
+
+      case 'mail:threads': {
+        const params = data as IpcRequestMap['mail:threads']
+        return {
+          messages: deps.mail.listThreadMembers(params.accountId, params.threadKeys, {
+            excludeFolderPath: params.excludeFolderPath
           })
         }
       }
@@ -262,8 +279,16 @@ export function registerIpc(deps: IpcDeps): void {
         return { ok: true }
       }
 
+      case 'mail:junk': {
+        const params = data as IpcRequestMap['mail:junk']
+        return deps.mail.reportJunk(params.accountId, params.folderPath, params.uids, params.action)
+      }
+
       case 'mail:emptyTrash':
         return deps.mail.emptyTrash((data as IpcRequestMap['mail:emptyTrash']).accountId)
+
+      case 'mail:emptyJunk':
+        return deps.mail.emptyJunk((data as IpcRequestMap['mail:emptyJunk']).accountId)
 
       case 'outbox:list':
         return deps.mail.listOutbox((data as IpcRequestMap['outbox:list']).accountId)
@@ -292,6 +317,11 @@ export function registerIpc(deps: IpcDeps): void {
       case 'rules:setEnabled': {
         const params = data as IpcRequestMap['rules:setEnabled']
         return deps.mail.setRuleEnabled(params.accountId, params.id, params.enabled)
+      }
+
+      case 'rules:update': {
+        const params = data as IpcRequestMap['rules:update']
+        return deps.mail.updateRule(params.accountId, params.id, params)
       }
 
       case 'rules:delete': {
@@ -391,6 +421,11 @@ export function registerIpc(deps: IpcDeps): void {
       case 'sort:subscriptions':
         return deps.mail.subscriptions((data as IpcRequestMap['sort:subscriptions']).accountId)
 
+      case 'sort:senderMessages': {
+        const params = data as IpcRequestMap['sort:senderMessages']
+        return deps.mail.listSenderMessages(params.accountId, params.address)
+      }
+
       case 'sort:unsubscribe': {
         const params = data as IpcRequestMap['sort:unsubscribe']
         return deps.mail.unsubscribe(params.accountId, params.folderPath, params.uid, params.method)
@@ -468,16 +503,6 @@ export function registerIpc(deps: IpcDeps): void {
         }
         return { kind: params.kind, category }
       }
-
-      case 'updates:check':
-        return deps.updates.check()
-
-      case 'updates:download':
-        return deps.updates.download()
-
-      case 'updates:install':
-        deps.updates.install()
-        return { ok: true }
 
       case 'privacy:clearCache':
         deps.mail.clearCache()

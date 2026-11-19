@@ -18,13 +18,13 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Local FTS5 search with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:subscription`,
   `is:promo`, `before:`, `after:`, `in:archive`, `list:`; scope selector for this account,
   this archive, all archives, or everything.
-- Compose / reply / reply-all / forward, attachments, local draft autosave, SMTP OAuth2 or password sending.
+- Compose / reply / reply-all / forward, To/Cc/Bcc recipients, selectable plain-text signature templates, attachments, local draft autosave, SMTP OAuth2 or password sending.
 - Read/unread and star toggles for one message or a batch, Mark all read, and Undo for archive/delete moves.
 - Add Google/Microsoft by OAuth, or any standard IMAP/SMTP mailbox with a password/app password
   over SSL/TLS or STARTTLS; both servers are checked before the account is saved.
 - Server-side drafts with debounced autosync (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
-- Confirmed sender/domain rules in Settings with pause/delete and explicit move confirmation.
-- Quick list filters (unread/starred/attachments), sorting (newest/oldest/sender/subject), optional conversation threads, and recent move folders.
+- Confirmed sender/domain rules in Settings with inline edit, pause/delete and explicit move confirmation.
+- Quick list filters (unread/starred/attachments) and sorting (newest/oldest/sender/subject) for accounts and imported archives, optional conversation threads with inline expand/collapse, cross-folder members and whole-thread batch actions, and recent move folders.
 - Promotion tagging and a Promotions smart view grouped by sender, with cross-folder bulk move, archive, delete and read toggles.
 - Compose drafts are scoped to their account; switching accounts closes compose and never reuses another account’s reply context.
 - Offline queue inspector with retry, retry-all, conflict messages and cancel.
@@ -34,13 +34,14 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Safe provider styling: colour/background declarations from email `<style>` blocks are filtered and
   inlined, low-contrast text is corrected, and truncated sender addresses show a full-address tooltip.
 - Document attachments separated from inline styling images (logos/backgrounds collapse behind a toggle).
-- Selection mode (Select button or Ctrl/Shift-click) reveals checkboxes; batch actions for move, archive, delete, junk and a read/unread toggle appear once two or more messages are selected (in the reading pane only). The reading pane also has a single-message read/unread toggle. Checking a row does not open or mark it read. Move can create a new folder and move into it.
-- Create, rename and delete folders/labels (system folders protected); tags are deferred.
-- Empty Trash permanently deletes the Trash mailbox after confirmation.
+- Selection mode (Select button or Ctrl/Shift-click) reveals checkboxes; batch actions for move, archive, delete, junk/not-junk and a read/unread toggle appear once two or more messages are selected (in the reading pane only). The reading pane also has a single-message read/unread toggle. Checking a row does not open or mark it read. Move can create a new folder and move into it.
+- Create, rename and delete folders/labels (system folders protected); local tags are separate from folders/labels.
+- Junk workflow sets/clears `$Junk`/`$NotJunk` keywords when supported, offers **Not junk**, hides the Junk unread badge, and has a confirmed **Empty Junk** action. Empty Trash permanently deletes the Trash mailbox after confirmation.
 - Smart move picker with local suggestions and reasons, undoable moves.
-- Local classification (receipts, lists, promotions, alerts), subscriptions view, unsubscribe.
+- Local classification (receipts, lists, promotions, alerts), subscriptions view with per-sender move/archive/delete, unsubscribe, and a grace-period follow-up when a sender keeps mailing.
 - Read-only Outlook PST attach and import (own `archive.db`, resumable, cancellable, deduplicated).
 - Optional assistant (summarize, suggest reply, classify, draft) supporting LM Studio’s native API and OpenAI-compatible endpoints, off by default.
+- Background new-mail alerts while minimised or unfocused: a taskbar icon counter badge and flash, plus an optional generated WebAudio chime. Both are configured in Settings; returning to SimpleMail clears the badge.
 
 ## Quick start (development)
 
@@ -100,8 +101,10 @@ use only generated fixtures — never real accounts, real mail, real PST files, 
 
 ## Known gaps
 
-See `docs/EVIDENCE.md` for every requirement ID. Notable *Should*-level or partial items:
-rich-text compose, richer thread collapse, PST detach/index/upload, automatic rule offers,
-unsubscribe follow-up, mailto: handler registration, Electron fuses, and a local updater
-end-to-end test. Real-provider, real-PST, and CI-runner behavior is marked
-`unverified-environment`.
+See `docs/EVIDENCE.md` for every requirement ID. Deferred by decision: rich-text/HTML
+compose (plain text with signatures is the supported path), attached-PST search indexing,
+PST upload to IMAP, and `mailto:` app registration. Context-menu moves remain a gap;
+drag-and-drop is intentionally out of scope. In-app updates were removed: deploy a new
+package manually. Real-provider, real-PST, and CI-runner behavior is marked
+`unverified-environment`. Delivery receipts require a server that advertises SMTP DSN;
+Gmail and Microsoft consumer mailboxes do not, so the checkbox is a no-op there.

@@ -1,10 +1,8 @@
-import { useEffect } from 'react'
 import { useStore } from '../store'
 
 export function Toasts() {
   const toasts = useStore((s) => s.toasts)
   const dismiss = useStore((s) => s.dismissToast)
-  useEffect(() => undefined, [toasts])
   if (!toasts.length) return null
   return (
     <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-96 flex-col gap-2">

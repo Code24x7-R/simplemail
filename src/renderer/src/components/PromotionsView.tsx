@@ -138,7 +138,7 @@ export function PromotionsView() {
       folderPath: message.folderPath,
       name: message.folderPath
     })
-    await openMessage(message.uid)
+    await openMessage(message.uid, message.folderPath)
   }
 
   async function apply(action: BulkAction): Promise<void> {

@@ -64,6 +64,11 @@ export const ipcRequest = {
     excludeFolderPath: folderPath.optional(),
     tag: z.string().trim().min(1).max(40).optional()
   }),
+  'mail:threads': z.object({
+    accountId: id,
+    threadKeys: z.array(z.string().trim().min(1).max(400)).min(1).max(500),
+    excludeFolderPath: folderPath.optional()
+  }),
   'mail:get': z.object({
     accountId: id.optional(),
     folderPath: folderPath.optional(),
@@ -87,7 +92,14 @@ export const ipcRequest = {
     confirm: z.boolean().optional()
   }),
   'mail:undoMove': z.object({ accountId: id, moveId: z.number().int().positive() }),
+  'mail:junk': z.object({
+    accountId: id,
+    folderPath,
+    uids,
+    action: z.enum(['junk', 'notJunk'])
+  }),
   'mail:emptyTrash': z.object({ accountId: id }),
+  'mail:emptyJunk': z.object({ accountId: id }),
   'outbox:list': z.object({ accountId: id }),
   'outbox:retry': z.object({ accountId: id, id: z.number().int().positive() }),
   'outbox:retryAll': z.object({ accountId: id }),
@@ -100,6 +112,13 @@ export const ipcRequest = {
     targetFolder: folderPath
   }),
   'rules:setEnabled': z.object({ accountId: id, id: z.number().int().positive(), enabled: z.boolean() }),
+  'rules:update': z.object({
+    accountId: id,
+    id: z.number().int().positive(),
+    matchType: z.enum(['sender', 'domain']),
+    matchValue: z.string().trim().min(1).max(320),
+    targetFolder: folderPath
+  }),
   'rules:delete': z.object({ accountId: id, id: z.number().int().positive() }),
   'mail:markAllRead': z.object({ accountId: id, folderPath }),
   'mail:send': z.object({
@@ -128,7 +147,8 @@ export const ipcRequest = {
       .optional(),
     draftUid: uid.optional(),
     draftFolderPath: folderPath.optional(),
-    requestReadReceipt: z.boolean().optional()
+    requestReadReceipt: z.boolean().optional(),
+    requestDeliveryReceipt: z.boolean().optional()
   }),
   'mail:sendReceipt': z.object({ accountId: id, folderPath, uid, confirm: z.boolean() }),
   'mail:saveDraft': z.object({
@@ -143,6 +163,7 @@ export const ipcRequest = {
     inReplyTo: z.string().max(1000).optional(),
     references: z.array(z.string().max(1000)).max(50).optional(),
     attachmentPaths: z.array(z.string().max(4000)).max(20).optional(),
+    requestReadReceipt: z.boolean().optional(),
     remoteAttachments: z
       .array(
         z.object({
@@ -199,6 +220,10 @@ export const ipcRequest = {
   'sort:suggest': z.object({ accountId: id, folderPath, uids }),
   'sort:classify': z.object({ accountId: id, force: z.boolean().optional() }),
   'sort:subscriptions': z.object({ accountId: id }),
+  'sort:senderMessages': z.object({
+    accountId: id,
+    address: z.string().trim().email().max(320)
+  }),
   'sort:unsubscribe': z.object({
     accountId: id,
     folderPath,
@@ -227,9 +252,6 @@ export const ipcRequest = {
     uid: uid.optional(),
     prompt: z.string().max(4000).optional()
   }),
-  'updates:check': z.object({}),
-  'updates:download': z.object({}),
-  'updates:install': z.object({}),
   'privacy:clearCache': z.object({}),
   'viewer:openExternal': z.object({ url: z.string().max(4000) })
 } as const

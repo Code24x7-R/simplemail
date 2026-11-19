@@ -176,6 +176,8 @@ export interface ComposeInput {
   references?: string[]
   headers?: Record<string, string>
   attachments?: Array<{ filename: string; content: Uint8Array; contentType: string }>
+  /** Drafts keep the Bcc header so reopening them restores blind recipients. */
+  keepBcc?: boolean
 }
 
 /**
@@ -203,12 +205,21 @@ export async function composeRawMessage(input: ComposeInput): Promise<Buffer> {
       contentType: a.contentType
     }))
   })
-  return new Promise<Buffer>((resolve, reject) => {
+  const compiled = await new Promise<Buffer>((resolve, reject) => {
     composer.compile().build((err, message) => {
       if (err) reject(err)
       else resolve(message)
     })
   })
+  if (!input.keepBcc || !input.bcc?.length) return compiled
+  // Nodemailer strips Bcc from generated MIME (so SMTP cannot leak blind
+  // recipients). A saved draft needs it back for editing.
+  const value = input.bcc
+    .map((address) => address.replace(/[\r\n]/g, '').trim())
+    .filter(Boolean)
+    .join(', ')
+  if (!value) return compiled
+  return Buffer.concat([Buffer.from(`Bcc: ${value}\r\n`, 'utf8'), compiled])
 }
 
 export interface DispositionNotificationInput {

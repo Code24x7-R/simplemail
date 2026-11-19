@@ -13,7 +13,7 @@ import type {
   PstReader,
   PstScanResult
 } from '@shared/types'
-import { ArchiveStore } from '../db/archive-store'
+import { ArchiveStore, type ArchiveListOptions } from '../db/archive-store'
 import type { Repository } from '../db/repository'
 import { sanitizeForStorage } from '../html/sanitizer'
 import { advanceProgress, emptyProgress, planImport } from '@shared/pst/import-planner'
@@ -483,50 +483,61 @@ export class PstService {
     return reader.folders()
   }
 
-  async archiveCount(archiveId: string, folderPath: string): Promise<number> {
-    const row = this.deps.repo.getArchive(archiveId)
-    if (!row) throw new Error('Archive not found')
-    if (String(row.mode) === 'import') return this.store(archiveId).countMessages(folderPath)
-    const reader = await this.readerFor(archiveId)
-    let counts = this.attachedMailCounts.get(archiveId)
-    if (!counts) {
-      counts = new Map()
-      this.attachedMailCounts.set(archiveId, counts)
+  private mapAttachedSummary(item: import('@shared/types').PstItemSummary, archiveId: string): MessageSummary {
+    return {
+      id: item.uid,
+      accountId: 'archive',
+      folderPath: item.folderPath,
+      uid: item.uid,
+      messageId: item.messageId,
+      subject: item.subject,
+      from: item.from,
+      to: item.to,
+      date: item.date,
+      size: item.size,
+      flags: item.flags,
+      snippet: item.snippet,
+      hasAttachments: item.hasAttachments,
+      archiveId
     }
-    const cached = counts.get(folderPath)
-    if (cached != null) return cached
-    let total = 0
-    let index = 0
-    while (index < 100_000) {
-      const page = await reader.listMessages(folderPath, index, 500)
-      if (!page.length) break
-      total += page.filter((item) => isMailMessageClass(item.messageClass)).length
-      index += page.length
-      if (page.length < 500) break
-    }
-    counts.set(folderPath, total)
-    return total
   }
 
-  async archiveMessages(
-    archiveId: string,
-    folderPath: string,
-    offset: number,
-    limit: number
-  ): Promise<MessageSummary[]> {
-    const row = this.deps.repo.getArchive(archiveId)
-    if (!row) throw new Error('Archive not found')
-    if (String(row.mode) === 'import') {
-      return this.store(archiveId).listMessages(folderPath, offset, limit)
+  private filterArchiveItems(items: MessageSummary[], options: ArchiveListOptions): MessageSummary[] {
+    return items.filter((item) => {
+      if (options.unreadOnly && item.flags.seen) return false
+      if (options.starredOnly && !item.flags.flagged) return false
+      if (options.hasAttachments && !item.hasAttachments) return false
+      return true
+    })
+  }
+
+  private sortArchiveItems(items: MessageSummary[], sort: ArchiveListOptions['sort']): MessageSummary[] {
+    const sorted = [...items]
+    if (sort === 'oldest') {
+      sorted.sort((a, b) => a.date - b.date || a.uid - b.uid)
+    } else if (sort === 'sender') {
+      sorted.sort((a, b) => {
+        const left = a.from[0]?.name || a.from[0]?.address || ''
+        const right = b.from[0]?.name || b.from[0]?.address || ''
+        const compared = left.localeCompare(right, undefined, { sensitivity: 'base' })
+        return compared !== 0 ? compared : b.date - a.date
+      })
+    } else if (sort === 'subject') {
+      sorted.sort(
+        (a, b) =>
+          a.subject.localeCompare(b.subject, undefined, { sensitivity: 'base' }) || b.date - a.date
+      )
+    } else {
+      sorted.sort((a, b) => b.date - a.date || b.uid - a.uid)
     }
+    return sorted
+  }
+
+  private async attachedMailItems(archiveId: string, folderPath: string): Promise<MessageSummary[]> {
     const reader = await this.readerFor(archiveId)
-    // Offsets are in *mail* items, but the reader pages over every item in the
-    // folder (contacts, appointments, …). Scan forward so pagination stays
-    // correct instead of silently skipping messages.
     const collected: import('@shared/types').PstItemSummary[] = []
-    const need = offset + limit
     let index = 0
-    while (collected.length < need && index < 100_000) {
+    while (index < 100_000) {
       const page = await reader.listMessages(folderPath, index, 500)
       if (!page.length) break
       for (const item of page) {
@@ -535,22 +546,78 @@ export class PstService {
       index += page.length
       if (page.length < 500) break
     }
-    return collected.slice(offset, offset + limit).map((item) => ({
-        id: item.uid,
-        accountId: 'archive',
-        folderPath: item.folderPath,
-        uid: item.uid,
-        messageId: item.messageId,
-        subject: item.subject,
-        from: item.from,
-        to: item.to,
-        date: item.date,
-        size: item.size,
-        flags: item.flags,
-        snippet: item.snippet,
-        hasAttachments: item.hasAttachments,
-        archiveId
-      }))
+    return collected.map((item) => this.mapAttachedSummary(item, archiveId))
+  }
+
+  async archiveCount(
+    archiveId: string,
+    folderPath: string,
+    options: ArchiveListOptions = {}
+  ): Promise<number> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'import') return this.store(archiveId).countMessages(folderPath, options)
+    const reader = await this.readerFor(archiveId)
+    const filtered = Boolean(options.unreadOnly || options.starredOnly || options.hasAttachments)
+    if (!filtered) {
+      let counts = this.attachedMailCounts.get(archiveId)
+      if (!counts) {
+        counts = new Map()
+        this.attachedMailCounts.set(archiveId, counts)
+      }
+      const cached = counts.get(folderPath)
+      if (cached != null) return cached
+      let total = 0
+      let index = 0
+      while (index < 100_000) {
+        const page = await reader.listMessages(folderPath, index, 500)
+        if (!page.length) break
+        total += page.filter((item) => isMailMessageClass(item.messageClass)).length
+        index += page.length
+        if (page.length < 500) break
+      }
+      counts.set(folderPath, total)
+      return total
+    }
+    const items = await this.attachedMailItems(archiveId, folderPath)
+    return this.filterArchiveItems(items, options).length
+  }
+
+  async archiveMessages(
+    archiveId: string,
+    folderPath: string,
+    offset: number,
+    limit: number,
+    options: ArchiveListOptions = {}
+  ): Promise<MessageSummary[]> {
+    const row = this.deps.repo.getArchive(archiveId)
+    if (!row) throw new Error('Archive not found')
+    if (String(row.mode) === 'import') {
+      return this.store(archiveId).listMessages(folderPath, offset, limit, options)
+    }
+    const filtered = Boolean(options.unreadOnly || options.starredOnly || options.hasAttachments)
+    const sorted = Boolean(options.sort && options.sort !== 'newest')
+    if (!filtered && !sorted) {
+      const reader = await this.readerFor(archiveId)
+      // Offsets are in *mail* items, but the reader pages over every item in
+      // the folder (contacts, appointments, …). Scan forward so pagination
+      // stays correct instead of silently skipping messages.
+      const collected: import('@shared/types').PstItemSummary[] = []
+      const need = offset + limit
+      let index = 0
+      while (collected.length < need && index < 100_000) {
+        const page = await reader.listMessages(folderPath, index, 500)
+        if (!page.length) break
+        for (const item of page) {
+          if (isMailMessageClass(item.messageClass)) collected.push(item)
+        }
+        index += page.length
+        if (page.length < 500) break
+      }
+      return collected.slice(offset, offset + limit).map((item) => this.mapAttachedSummary(item, archiveId))
+    }
+    const all = await this.attachedMailItems(archiveId, folderPath)
+    return this.sortArchiveItems(this.filterArchiveItems(all, options), options.sort).slice(offset, offset + limit)
   }
 
   /** Full-text search inside one imported archive (linked PSTs are not indexed). */

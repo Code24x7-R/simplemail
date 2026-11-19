@@ -67,7 +67,7 @@ function testFolder(accountId: string, path: string, specialUse: 'inbox' | 'tras
 describe('database and repository', () => {
   it('runs all migrations and records the schema version', () => {
     const db = openDatabase(':memory:', { memory: true })
-    expect(Number(db.pragma('user_version', { simple: true }))).toBe(6)
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(7)
     expect(
       db.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('message_tags','read_receipts')`).get()
     ).toEqual({ n: 2 })
@@ -88,12 +88,17 @@ describe('database and repository', () => {
       `INSERT INTO messages (account_id, folder_id, uid, uid_validity, message_id, subject, date, created_at)
        VALUES ('old', 1, 1, 1, 'm1', 'Hello', 0, 0)`
     ).run()
-    expect(migrate(db)).toBe(6)
+    expect(migrate(db)).toBe(7)
     const columns = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
     expect(columns.some((c) => c.name === 'suspicious_json')).toBe(true)
     const folderColumns = db.prepare(`PRAGMA table_info(folders)`).all() as Array<{ name: string }>
     expect(folderColumns.some((c) => c.name === 'backfill_uid')).toBe(true)
     expect(db.prepare(`SELECT backfill_uid FROM folders WHERE path = 'INBOX'`).get()).toEqual({ backfill_uid: 0 })
+    const threadColumns = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
+    expect(threadColumns.some((c) => c.name === 'thread_key')).toBe(true)
+    expect(db.prepare(`SELECT thread_key FROM messages WHERE message_id = 'm1'`).get()).toEqual({
+      thread_key: 'm1'
+    })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM accounts`).get()).toEqual({ n: 1 })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM messages`).get()).toEqual({ n: 1 })
     expect(db.prepare(`SELECT COUNT(*) AS n FROM message_tags`).get()).toEqual({ n: 0 })
@@ -115,7 +120,7 @@ describe('database and repository', () => {
     expect(recovered).toHaveLength(1)
     expect(recovered[0].backupPath).toContain('.corrupt-')
     expect(existsSync(recovered[0].backupPath)).toBe(true)
-    expect(Number(db.pragma('user_version', { simple: true }))).toBe(6)
+    expect(Number(db.pragma('user_version', { simple: true }))).toBe(7)
     expect(db.prepare('SELECT COUNT(*) AS n FROM messages').get()).toEqual({ n: 0 })
     db.close()
   })
@@ -329,7 +334,7 @@ describe('database and repository', () => {
               ('a1', 1, 7, 9, 'current@test', 'Current', 0, 0)`
     ).run()
 
-    expect(migrate(db)).toBe(6)
+    expect(migrate(db)).toBe(7)
     const rows = db.prepare(`SELECT uid, uid_validity, message_id FROM messages ORDER BY uid, message_id`).all()
     expect(rows).toEqual([
       { uid: 5, uid_validity: 9, message_id: 'stale@test' },
@@ -382,6 +387,39 @@ describe('database and repository', () => {
     expect(repo.listMessages({ accountId: 'a1', hasAttachments: true })[0].uid).toBe(1)
     expect(repo.listMessages({ accountId: 'a1', sort: 'oldest' })[0].uid).toBe(1)
     expect(repo.listMessages({ accountId: 'a1', sort: 'sender' })[0].from[0].name).toBe('Alice')
+    repo.upsertFolders('a1', [
+      { accountId: 'a1', path: 'Archive', name: 'Archive', delimiter: '/', specialUse: 'archive', attributes: [] }
+    ])
+    repo.upsertHeaders(
+      'a1',
+      'Archive',
+      1,
+      [
+        {
+          uid: 9,
+          messageId: 'archive-reply@test',
+          subject: 'C',
+          from: [{ name: 'Alice', address: 'alice@test.test' }],
+          to: [{ address: 'a@example.test' }],
+          date: 300,
+          size: 1,
+          flags: { seen: true, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+          hasAttachments: false,
+          snippet: 'third',
+          inReplyTo: '<root@test>',
+          references: ['<root@test>'],
+          headers: {}
+        }
+      ],
+      1
+    )
+    const thread = repo.listThreadMembers('a1', ['root@test'])
+    expect(thread.map((message) => message.folderPath)).toEqual(['INBOX', 'INBOX', 'Archive'])
+    expect(thread.every((message) => message.threadKey === 'root@test')).toBe(true)
+    const crossFolder = repo.listThreadMembers('a1', ['root@test'], { excludeFolderPath: 'INBOX' })
+    expect(crossFolder).toHaveLength(1)
+    expect(crossFolder[0]).toMatchObject({ folderPath: 'Archive', uid: 9 })
+    expect(repo.listThreadMembers('a1', [])).toEqual([])
     const contacts = repo.recentContacts('a1')
     expect(contacts.some((c) => c.address === 'alice@test.test')).toBe(true)
     expect(contacts.some((c) => c.address === 'zed@test.test')).toBe(true)
@@ -510,6 +548,80 @@ describe('archive store', () => {
     expect(store.listMessages('Inbox', 0, 10)).toHaveLength(1)
     expect(store.search('"legacy"', 10)).toHaveLength(1)
     expect(store.countMessages('Inbox')).toBe(1)
+    store.close()
+  })
+
+  it('filters and sorts imported archive messages', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplemail-archive-filter-'))
+    const store = new ArchiveStore(join(dir, 'archive.db'))
+    store.addFolder({ path: 'Inbox', name: 'Inbox', depth: 0, messageCount: 3, mailCount: 3 })
+    const base = {
+      to: [{ address: 'c@d.test' }],
+      size: 10,
+      messageClass: 'IPM.Note',
+      folderPath: 'Inbox',
+      html: '<p>body</p>',
+      text: 'body',
+      attachments: [],
+      headers: {}
+    }
+    store.insertMessage(
+      {
+        ...base,
+        uid: 1,
+        subject: 'Zebra',
+        from: [{ name: 'Zed', address: 'zed@test.test' }],
+        date: 300,
+        flags: { seen: false, flagged: true, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: false,
+        snippet: 'z',
+        messageId: 'z@test'
+      },
+      'z',
+      1
+    )
+    store.insertMessage(
+      {
+        ...base,
+        uid: 2,
+        subject: 'Alpha',
+        from: [{ name: 'Alice', address: 'alice@test.test' }],
+        date: 100,
+        flags: { seen: true, flagged: false, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: true,
+        snippet: 'a',
+        messageId: 'a@test'
+      },
+      'a',
+      1
+    )
+    store.insertMessage(
+      {
+        ...base,
+        uid: 3,
+        subject: 'Middle',
+        from: [{ name: 'Mia', address: 'mia@test.test' }],
+        date: 200,
+        flags: { seen: true, flagged: true, answered: false, deleted: false, draft: false, junk: false, notJunk: false },
+        hasAttachments: false,
+        snippet: 'm',
+        messageId: 'm@test'
+      },
+      'm',
+      1
+    )
+
+    expect(store.listMessages('Inbox', 0, 10, { sort: 'newest' }).map((m) => m.uid)).toEqual([1, 3, 2])
+    expect(store.listMessages('Inbox', 0, 10, { sort: 'oldest' }).map((m) => m.uid)).toEqual([2, 3, 1])
+    expect(store.listMessages('Inbox', 0, 10, { sort: 'sender' }).map((m) => m.uid)).toEqual([2, 3, 1])
+    expect(store.listMessages('Inbox', 0, 10, { sort: 'subject' }).map((m) => m.uid)).toEqual([2, 3, 1])
+    expect(store.listMessages('Inbox', 0, 10, { unreadOnly: true }).map((m) => m.uid)).toEqual([1])
+    expect(store.countMessages('Inbox', { unreadOnly: true })).toBe(1)
+    expect(store.listMessages('Inbox', 0, 10, { starredOnly: true }).map((m) => m.uid)).toEqual([1, 3])
+    expect(store.countMessages('Inbox', { starredOnly: true })).toBe(2)
+    expect(store.listMessages('Inbox', 0, 10, { hasAttachments: true }).map((m) => m.uid)).toEqual([2])
+    expect(store.countMessages('Inbox', { hasAttachments: true })).toBe(1)
+    expect(store.listMessages('Inbox', 1, 1, { sort: 'oldest' }).map((m) => m.uid)).toEqual([3])
     store.close()
   })
 

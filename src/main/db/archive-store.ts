@@ -51,6 +51,13 @@ export interface ArchiveInsertResult {
   duplicate: boolean
 }
 
+export interface ArchiveListOptions {
+  unreadOnly?: boolean
+  starredOnly?: boolean
+  hasAttachments?: boolean
+  sort?: 'newest' | 'oldest' | 'sender' | 'subject'
+}
+
 /**
  * Per-archive storage (PST-09). Archives are not disposable: they are never
  * rebuilt automatically and are only removed by an explicit user action.
@@ -212,12 +219,6 @@ export class ArchiveStore {
     return { inserted: true, duplicate: false }
   }
 
-  updateFlags(uid: number, folderPath: string, flags: MessageFlags): void {
-    this.db
-      .prepare(`UPDATE archive_messages SET flags_json = ? WHERE uid = ? AND folder_path = ?`)
-      .run(JSON.stringify(flags), uid, folderPath)
-  }
-
   private mapSummary(row: Record<string, unknown>): MessageSummary {
     return {
       id: Number(row.id),
@@ -237,19 +238,43 @@ export class ArchiveStore {
     }
   }
 
-  listMessages(folderPath: string, offset: number, limit: number): MessageSummary[] {
+  listMessages(
+    folderPath: string,
+    offset: number,
+    limit: number,
+    options: ArchiveListOptions = {}
+  ): MessageSummary[] {
+    const conditions = ['folder_path = ?']
+    const params: unknown[] = [folderPath]
+    if (options.unreadOnly) conditions.push(`(flags_json NOT LIKE '%"seen":true%')`)
+    if (options.starredOnly) conditions.push(`(flags_json LIKE '%"flagged":true%')`)
+    if (options.hasAttachments) conditions.push('has_attachments = 1')
+    const order =
+      options.sort === 'oldest'
+        ? 'date ASC, id ASC'
+        : options.sort === 'sender'
+          ? `json_extract(from_json, '$[0].name') COLLATE NOCASE ASC, date DESC`
+          : options.sort === 'subject'
+            ? 'subject COLLATE NOCASE ASC, date DESC'
+            : 'date DESC, id DESC'
+    params.push(limit, offset)
     const rows = this.db
       .prepare(
-        `SELECT * FROM archive_messages WHERE folder_path = ? ORDER BY date DESC, id DESC LIMIT ? OFFSET ?`
+        `SELECT * FROM archive_messages WHERE ${conditions.join(' AND ')} ORDER BY ${order} LIMIT ? OFFSET ?`
       )
-      .all(folderPath, limit, offset) as Array<Record<string, unknown>>
+      .all(...params) as Array<Record<string, unknown>>
     return rows.map((r) => this.mapSummary(r))
   }
 
-  countMessages(folderPath: string): number {
+  countMessages(folderPath: string, options: ArchiveListOptions = {}): number {
+    const conditions = ['folder_path = ?']
+    const params: unknown[] = [folderPath]
+    if (options.unreadOnly) conditions.push(`(flags_json NOT LIKE '%"seen":true%')`)
+    if (options.starredOnly) conditions.push(`(flags_json LIKE '%"flagged":true%')`)
+    if (options.hasAttachments) conditions.push('has_attachments = 1')
     const row = this.db
-      .prepare(`SELECT COUNT(*) AS n FROM archive_messages WHERE folder_path = ?`)
-      .get(folderPath) as { n: number }
+      .prepare(`SELECT COUNT(*) AS n FROM archive_messages WHERE ${conditions.join(' AND ')}`)
+      .get(...params) as { n: number }
     return row.n
   }
 

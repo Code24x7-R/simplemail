@@ -53,7 +53,6 @@ No POP3; no calendar, contacts, or tasks; no PGP or S/MIME; no general rules or 
 | `jsdom` | ^24.0.0 | DOM for main-process sanitization and renderer tests |
 | `file-type` | ^19.0.0 | Attachment MIME sniffing from magic bytes |
 | `pst-extractor` (candidate) | evaluate | Read-only parsing of Outlook PST files (section 2.11); an equivalent reader may be substituted with justification |
-| `electron-updater` | current stable | In-app updates |
 
 **Dev dependencies:** `vitest`, `@vitest/coverage-v8`, `@testing-library/react`, `jsdom`, `playwright` (Electron launcher), `smtp-server`, `nock` (or MSW), `mock-oauth2-server` (or an equivalent local OAuth2 server), `electron-builder`, `eslint`.
 
@@ -96,6 +95,7 @@ shared/  (pure TypeScript, ZERO electron imports, no fs, no window)
 - **UX-04** Clear states: empty folder, loading, offline (banner with queued-action count), auth expired (re-sign-in prompt), and actionable errors. No silent failures.
 - **UX-05** Native window frame is acceptable; the design is compact, calm, and free of heavy shadows and gratuitous animation.
 - **UX-06** Window size and position restored and constrained to available monitors.
+- **UX-08** Background new-mail alerts: when the window is minimised or another app has focus, new unread INBOX mail updates a count badge on the Windows taskbar icon, flashes the taskbar, and optionally plays a generated WebAudio chime. The badge clears when the window regains focus. The badge is on by default; sound is opt-in in Settings.
 
 ### 2.3 Accounts and authentication
 
@@ -117,7 +117,7 @@ shared/  (pure TypeScript, ZERO electron imports, no fs, no window)
 - **MAIL-04** IDLE for the selected folder with reconnect and exponential backoff; re-issue IDLE periodically within server limits; clean up on folder switch, account removal, and shutdown.
 - **MAIL-05** Actions: mark read/unread, star, move (execution rules in SORT-05), archive, delete. Each is applied optimistically, queued in the **outbox** when offline, and replayed in order on reconnect with conflict handling (message already gone, folder renamed).
 - **MAIL-06** SMTP send via Nodemailer with OAuth2. A token expiring mid-send refreshes and retries once. Sent messages are copied to the Sent folder when the provider does not do so automatically (record per-provider behavior).
-- **MAIL-07** Compose: plain-text compose with quoted reply and forward; recipient validation; local draft autosave that survives restart (debounced). Basic rich text (bold, italic, lists, links) is a *Should* and, if built, passes through the same sanitization pipeline. Sync of drafts to the Drafts folder is a *Should*.
+- **MAIL-07** Compose: plain-text compose with quoted reply and forward, To/Cc/Bcc, and user-selectable plain-text signature templates; recipient validation; local draft autosave that survives restart (debounced). Rich-text/HTML compose is explicitly deferred; plain text with MIME attachments is the supported path.
 - **MAIL-08** Attachments: list, save via a native dialog (sanitized filename, validated path), and attach on send with a configurable size limit. MIME type is sniffed from magic bytes with `file-type` and compared to the declared type; mismatches and executable types show a warning. Attachments are never auto-opened.
 - **MAIL-09** Local search over cached headers and body text via SQLite FTS5 with a defined query grammar: free text, quoted phrases, `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `before:`, `after:`, `in:archive`, `is:subscription`, `is:promo`, `list:`. Invalid input never throws; it degrades to free text.
 - **MAIL-10** Threading by `References`/`In-Reply-To` is a *Should*; the default is a flat, date-sorted list.
@@ -146,7 +146,7 @@ shared/  (pure TypeScript, ZERO electron imports, no fs, no window)
 
 | Data | Where | Why |
 |---|---|---|
-| Theme, window bounds, remote-image policy, LLM opt-in and endpoint, update preferences | Atomically written JSON in `userData`, owned by the main process | Survives database problems |
+| Theme, window bounds, remote-image policy, LLM opt-in and endpoint, signature templates | Atomically written JSON in `userData`, owned by the main process | Survives database problems |
 | Accounts metadata, folders, message headers and bodies, FTS index, outbox, token blobs (`safeStorage`-encrypted) | SQLite (`better-sqlite3`), one connection reused, WAL mode | Offline cache and search |
 | LLM API key | `safeStorage`-encrypted blob | Secret |
 | Imported PST archives (messages, attachment blobs) | Separate `archive.db` plus content-addressed files in `userData` | Not disposable: may be the only copy (PST-09) |
@@ -181,17 +181,13 @@ shared/  (pure TypeScript, ZERO electron imports, no fs, no window)
 - **PERF-07** PST import budgets (starting values; measure and report): with a synthetic 100,000-message `PstReader`, resident memory stays under 500 MB, the UI stays responsive during import (input latency within the PERF-01 envelope), and cancel takes effect within 2 seconds. Report import throughput (messages per second) on a stated machine.
 - **PERF-08** Smart-sorting budgets (starting values; measure and report): classifying 100,000 cached messages runs in the background without blocking the UI (input latency within the PERF-01 envelope); the Subscriptions view loads in under 1 second from 100,000 cached messages; `suggestFolders` returns in under 50 ms with 100,000 history rows; a bulk move of 5,000 messages runs in chunks with progress and cancel.
 
-### 2.9 Updates and installation
+### 2.9 Installation and updates
 
 - **UPD-01** NSIS installer, **per-user** install by default (record the decision), fixed `appId` (`com.simplemail.desktop`), shortcuts, and upgrade-in-place with no duplicate installs.
-- **UPD-02** Registering as a `mailto:` handler is a *Should*; if built, it routes to a new compose window and never auto-sends.
-- **UPD-03** `electron-updater` with a **configurable** update source (generic URL or GitHub owner/repo from config). Publishing is disabled unless I pass an explicit flag.
-- **UPD-04** Default: check on launch, download only after confirmation; the preference is persisted; when disabled, no update traffic occurs. Show progress, readiness, and actionable errors.
-- **UPD-05** Before an update restart, protect unsaved drafts and queued outbox items.
-- **UPD-06** **About SimpleMail** shows version, edition, install location, update controls, and an "Open installation folder" action, and explains that Windows security, SmartScreen, and elevation prompts may still appear (unsigned builds trigger SmartScreen).
-- **UPD-07** Network disclosure (replaces any blanket "no network" claim): the app contacts only the mail providers' OAuth, IMAP, and SMTP endpoints, the update source, the user-configured LLM endpoint (when enabled), and remote images (only when the user opts in). PST import and attach are entirely local. Unsubscribe requests (SORT-12) go to the sender's URL only when the user confirms. No telemetry or analytics. Show this in Settings.
-- **UPD-08** Test updates locally with a generic provider on a localhost server serving `latest.yml`, plus `forceDevUpdateConfig`.
-- **UPD-09** (*Should*) Flip Electron Fuses at package time (disable `RunAsNode`, node CLI inspect arguments, and loading from outside the asar where compatible); verify the packaged app still launches.
+- **UPD-02** Registering as a `mailto:` handler is deferred; links in messages open the OS default mail client.
+- **UPD-03** In-app updates are removed. A new package is deployed manually; the app performs no update check, download or restart.
+- **UPD-04** **About SimpleMail** shows version, edition, install location and an "Open installation folder" action, and explains that Windows security, SmartScreen, and elevation prompts may still appear (unsigned builds trigger SmartScreen).
+- **UPD-05** Network disclosure: the app contacts only the mail providers' OAuth, IMAP, and SMTP endpoints, the user-configured LLM endpoint (when enabled), and remote images (only when the user opts in). PST import and attach are entirely local. Unsubscribe requests (SORT-12) go to the sender's URL only when the user confirms. No telemetry or analytics. Show this in Settings.
 
 ### 2.10 Security and privacy
 
@@ -209,10 +205,10 @@ shared/  (pure TypeScript, ZERO electron imports, no fs, no window)
 
 Read-only support for Outlook Personal Folders (`.pst`, ANSI and Unicode formats) so users can browse or migrate legacy local mail. Only mail items are in scope. PST files are **untrusted input**.
 
-- **PST-01** Entry points: "Import or attach Outlook data file (.pst)..." in the File menu and the folder pane, via a native file dialog or drag-and-drop. Validate the path (absolute, `.pst` extension) and check the file header magic bytes before parsing. `.ost` files (Exchange cache files tied to a profile) are rejected with an explanation and the alternatives (connect the account with OAuth, or export a PST from Outlook).
+- **PST-01** Entry points: "Import or attach Outlook data file (.pst)..." in the File menu and the folder pane, via a native file dialog. Validate the path (absolute, `.pst` extension) and check the file header magic bytes before parsing. `.ost` files (Exchange cache files tied to a profile) are rejected with an explanation and the alternatives (connect the account with OAuth, or export a PST from Outlook).
 - **PST-02** **Scan before commit.** Show format (ANSI or Unicode), the folder tree with message counts, items by message class, total size, and an estimated time. Mail items (`IPM.Note` and subclasses that render as mail) are in scope. Calendar, contacts, tasks, notes, journal, and other classes are skipped and **counted in a report**, never silently dropped.
 - **PST-03** Two modes, chosen per file (default: **Import**, because attached files can be moved, deleted, or locked by Outlook; record the decision): **Attach** (read-only, browse in place; the file must stay accessible) and **Import** (copy mail into a local archive). Optional folder subset selection is a *Should*.
-- **PST-04** **Attach mode:** open the file read-only (never write to it); read the folder tree and message lists on demand into a virtualized list; if the file is missing or moved, show "archive unavailable" with Locate and Detach actions; "Index for search" is an optional, cancellable background step that fills the FTS index; Detach removes the association and leaves the file untouched.
+- **PST-04** **Attach mode:** open the file read-only (never write to it); read the folder tree and message lists on demand into a virtualized list; if the file is missing or moved, show "archive unavailable" with Locate and Detach actions; Attached-PST search indexing is deferred; Detach removes the association and leaves the file untouched.
 - **PST-05** **Isolation.** Parse in an Electron **utility process** (or worker) behind the `PstReader` interface, with memory and time limits and a heartbeat. A malformed or hostile PST must never crash or hang the main process or UI; the parser process is restarted on failure. Results cross the boundary as zod-validated, size-bounded messages.
 - **PST-06** **Message mapping** (pure functions in `shared/`, unit-tested): use transport headers when present, otherwise MAPI properties; resolve sender and recipient addresses preferring SMTP addresses, with a best-effort fallback for Exchange (EX) addresses and unresolved ones flagged; normalize sent and received dates; choose the body in the order HTML, plain text, then RTF (RTF-only bodies are converted to plain text on a best-effort basis and flagged); handle ANSI code pages; synthesize a deterministic Message-ID when missing; preserve read state, importance, attachment flags, and the folder path.
 - **PST-07** **Attachments:** file attachments, inline images (resolved through `cid:` under the HTML-05 rules), and embedded messages (opened through the same viewer) are supported. MIME is sniffed with `file-type` and warnings follow MAIL-08. Nothing is auto-opened; saves use the native dialog. Attachments over the size cap are skipped with an entry in the report.
@@ -221,7 +217,7 @@ Read-only support for Outlook Personal Folders (`.pst`, ANSI and Unicode formats
 - **PST-10** **Import job:** runs in the background; batched in transactions with yields to the event loop; shows progress (folders, messages, bytes, skipped, failed); is **cancellable** and **resumable** (a cursor per folder is persisted; resuming after a cancel or crash creates no duplicates); never reads the whole file into memory. Per-item failures go into an import report (item, folder, reason) and do not abort the job. It ends with counts: imported, duplicates skipped, unsupported classes skipped, failed.
 - **PST-11** **Browsing and integration:** archives appear as a separate top-level "Archives" group in the folder pane, preserving the PST folder hierarchy. Server-affecting actions are disabled (including smart move, junk reporting, and unsubscribe; SORT-17); mark-read and star are local-only in imported archives and unavailable in attached ones. Reply and forward from an archived message work through the active account. Local search covers archives with a scope selector and the `in:archive` token (MAIL-09), and works offline.
 - **PST-12** Actionable errors for: file locked (Outlook has it open: close Outlook or copy the file; no temporary copy without the user's approval), encryption or password protection the reader cannot handle (never attempt to bypass or crack a password), truncated or corrupt file (import what is readable and report the rest), unsupported format variants, out of disk space, and the file disappearing mid-import.
-- **PST-13** (*Should*) Upload an imported archive folder to an IMAP account folder via `APPEND`, with folder mapping, a dry-run count, confirmation, deduplication against the server by Message-ID, rate limiting, and resume. Record provider limits in `DECISIONS.md`.
+- **PST-13** (*Should, deferred*) Uploading an imported archive to IMAP via `APPEND` is not built; local archives remain read-only.
 
 #### 2.11.1 Pinned decisions: PST
 
@@ -235,7 +231,7 @@ Read-only support for Outlook Personal Folders (`.pst`, ANSI and Unicode formats
 Local-first, deterministic helpers that suggest where mail belongs and make unwanted mail easy to manage. **Principles:** suggestions, never silent actions; every action is undoable; Inbox is never altered by default; all signals stay on the device; the LLM is optional and never acts. Applies to server accounts only (SORT-17).
 
 - **SORT-01** Nothing is moved, hidden, deleted, or unsubscribed without a user action or a user-confirmed rule (SORT-14). Classification and suggestions run locally with no network access.
-- **SORT-02** **Move picker:** "Move to..." from a shortcut, context menu, and drag-and-drop, working on a multi-selection. It offers fuzzy folder search, recent folders, and up to three **smart suggestions**, each with a one-line reason (for example "You moved 5 of your last 6 messages from this sender here").
+- **SORT-02** **Move picker:** "Move to..." from the shortcut, context menu and the picker, working on a multi-selection. Drag-and-drop is intentionally out of scope. It offers fuzzy folder search, recent folders, and up to three **smart suggestions**, each with a one-line reason (for example "You moved 5 of your last 6 messages from this sender here").
 - **SORT-03** **Suggestion engine** (pure `suggestFolders` in `shared/`): signals are sender address and domain history, `List-Id` history, and folders of other messages in the same thread found in the cache (via `References`/`In-Reply-To`). Recency-weighted; requires a minimum evidence threshold (at least 2 prior moves) and a minimum confidence; never suggests Junk or Trash from content signals (only from the user's own history); deterministic tie-breaking; returns reasons.
 - **SORT-04** **Learning** comes only from the user's explicit moves, not from server-side moves, PST imports, or sync. Stored locally per account, capped and decayed. "Reset sorting data" in Settings deletes it. It is never included in LLM prompts.
 - **SORT-05** **Move execution:** use IMAP `MOVE` when advertised; otherwise `COPY`, then `STORE \Deleted` and `UID EXPUNGE` (UIDPLUS), never a plain `EXPUNGE` that could remove other messages. Use chunked UID sets, capture `COPYUID` for undo, and record per-provider behavior (for example Gmail label semantics) in `DECISIONS.md`. Moves are optimistic, queued in the outbox when offline, and replayed with conflict handling (message gone, folder renamed). Bulk moves show progress and can be cancelled; moves over 50 messages ask for confirmation with the count. **Every move is undoable** (undo toast and an "Undo last move" command) by inverse moves; failures are reported.
@@ -275,7 +271,7 @@ Local-first, deterministic helpers that suggest where mail belongs and make unwa
 | M6 | PST import and attach: `PstReader` adapter in a utility process, scan, attach, import job, `archive.db`, archive UI and search | Fake-reader and fixture integration tests pass; cancel and resume create no duplicates; corrupt and non-PST files never crash the main process; XSS corpus passes through PST fixtures; real-file parsing verified or marked unverified-environment |
 | M7 | LLM assistant and smart sorting: LLM client, schemas, streaming, opt-in, injection corpus; move picker and suggestions, junk actions, suspicious banner, bulk classification, Subscriptions manager, unsubscribe, undo | Mocked-HTTP tests; invalid LLM output rejected; injection corpus yields no action and no unescaped rendering; sorting integration and E2E tests pass; no unconfirmed move, hide, or unsubscribe occurs |
 | M8 | Hardening and performance: security E2E, session blocking, fuses, performance fixtures and report | Security E2E passes; budgets measured and reported; leak test passes |
-| M9 | Packaging, updater, About, CI workflow, final evidence report | Installer built (or marked unverified-environment); local update test; CI workflow file committed; all requirement IDs tagged |
+| M9 | Packaging, About, CI workflow, final evidence report | Installer built (or marked unverified-environment); CI workflow file committed; all requirement IDs tagged |
 
 ### 3.2 Environment fallbacks
 

@@ -75,7 +75,7 @@ export default function App() {
       const index = state.messages.findIndex((m) => m.uid === state.selectedUid)
       const openAt = (next: number): void => {
         const message = state.messages[next]
-        if (message) void state.openMessage(message.uid)
+        if (message) void state.openMessage(message.uid, message.folderPath)
       }
       switch (event.key) {
         case 'j':
@@ -110,7 +110,12 @@ export default function App() {
           void state.openMove()
           break
         case 'x':
-          if (canSelect && state.selectedUid != null) state.toggleSelected(state.selectedUid)
+          if (canSelect && state.selectedUid != null) {
+            const current = [...state.messages, ...state.threadMembers].find(
+              (message) => message.uid === state.selectedUid
+            )
+            state.toggleSelected(state.selectedUid, current?.folderPath)
+          }
           break
         case 'u':
           if (canSelect) void state.toggleRead()

@@ -41,7 +41,10 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   const toast = useStore((s) => s.toast)
   const unsubscribe = useStore((s) => s.unsubscribe)
   const reportJunkStore = useStore((s) => s.reportJunk)
+  const reportNotJunkStore = useStore((s) => s.reportNotJunk)
+  const selectedRefs = useStore((s) => s.selectedRefs)
   const selectedUids = useStore((s) => s.selectedUids)
+  const threadMembers = useStore((s) => s.threadMembers)
   const bulkSelecting = useStore((s) => s.bulkSelecting)
   const openMessage = useStore((s) => s.openMessage)
   const clearSelection = useStore((s) => s.clearSelection)
@@ -70,8 +73,13 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   if (loading) {
     return <div className="flex flex-1 items-center justify-center text-sm text-slate-500">Loading message…</div>
   }
-  if (bulkSelecting && selectedUids.length === 1) {
-    const uid = selectedUids[0]
+  const selectionCount = selectedRefs.length || selectedUids.length
+  if (bulkSelecting && selectionCount === 1) {
+    const uid = selectedRefs[0]?.uid ?? selectedUids[0]
+    const folderPath =
+      selectedRefs[0]?.folderPath ??
+      detail?.folderPath ??
+      (target && target.kind !== 'virtual' ? target.folderPath : '')
     return (
       <section className="flex min-w-0 flex-1 flex-col gap-3 bg-white p-6 dark:bg-slate-900">
         <div>
@@ -84,7 +92,7 @@ export function ReadingPane({ dark }: { dark: boolean }) {
         <div className="flex flex-wrap gap-2">
           <button
             className="rounded border border-slate-300 px-2.5 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-            onClick={() => void openMessage(uid)}
+            onClick={() => void openMessage(uid, folderPath)}
           >
             Open message
           </button>
@@ -105,8 +113,8 @@ export function ReadingPane({ dark }: { dark: boolean }) {
     )
   }
 
-  if (bulkSelecting && selectedUids.length >= 2) {
-    const count = selectedUids.length
+  if (bulkSelecting && selectionCount >= 2) {
+    const count = selectionCount
     return (
       <section className="flex min-w-0 flex-1 flex-col gap-3 bg-white p-6 dark:bg-slate-900">
         <div>
@@ -138,18 +146,43 @@ export function ReadingPane({ dark }: { dark: boolean }) {
   )
   const threadMessages =
     threading && detail.threadKey
-      ? messages
+      ? [...messages, ...threadMembers]
           .filter((message) => message.threadKey === detail.threadKey)
+          .filter(
+            (message, index, all) =>
+              all.findIndex(
+                (candidate) =>
+                  candidate.uid === message.uid && candidate.folderPath === message.folderPath
+              ) === index
+          )
           .slice()
           .sort((a, b) => a.date - b.date)
       : []
   const info = parseListUnsubscribe(detail.headers)
   const junk = folders.find((f) => f.specialUse === 'junk')
+  const inJunk =
+    target?.kind === 'mail' &&
+    folders.find((folder) => folder.path === target.folderPath)?.specialUse === 'junk'
   const from = detail.from[0]
   const senderDomain = from?.address.split('@')[1] ?? ''
 
+  function confirmAllowImages(scope: 'message' | 'sender') {
+    if (inJunk || detail!.suspicious?.severity === 'high') {
+      const label = inJunk
+        ? 'This message is in Junk. Loading remote images confirms that you opened it. Continue?'
+        : 'This message looks suspicious. Loading remote images can confirm that you opened it. Continue?'
+      if (!window.confirm(label)) return
+    }
+    void allowImages(scope)
+  }
+
   function reportJunk() {
-    if (!target || target.kind !== 'mail' || !junk) return
+    if (!target || target.kind !== 'mail') return
+    if (inJunk) {
+      void reportNotJunkStore([detail!.uid])
+      return
+    }
+    if (!junk) return
     void reportJunkStore([detail!.uid])
   }
 
@@ -271,8 +304,8 @@ export function ReadingPane({ dark }: { dark: boolean }) {
                 <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void action('archive')}>
                   Archive
                 </button>
-                <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void reportJunk()} disabled={!junk}>
-                  Junk
+                <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void reportJunk()} disabled={!inJunk && !junk}>
+                  {inJunk ? 'Not junk' : 'Junk'}
                 </button>
                 <button className="rounded border px-2 py-1 text-[11px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void action('delete')}>
                   Delete
@@ -317,7 +350,7 @@ export function ReadingPane({ dark }: { dark: boolean }) {
                   message.uid === detail.uid ? 'border-blue-400 font-medium text-blue-900 dark:text-blue-100' : 'border-slate-300 dark:border-slate-700'
                 }`}
                 aria-label={`Open conversation message from ${message.from[0]?.name ?? message.from[0]?.address ?? 'sender'} on ${new Date(message.date).toLocaleDateString()}`}
-                onClick={() => void openMessage(message.uid)}
+                onClick={() => void openMessage(message.uid, message.folderPath)}
               >
                 {new Date(message.date).toLocaleDateString([], { month: 'short', day: 'numeric' })} ·{' '}
                 {(message.from[0]?.name || message.from[0]?.address || 'Unknown').slice(0, 18)}
@@ -375,12 +408,12 @@ export function ReadingPane({ dark }: { dark: boolean }) {
 
         <div className="mt-2 flex flex-wrap items-center gap-1">
           {detail.hasBlockedImages && (
-            <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => void allowImages('message')}>
+            <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => confirmAllowImages('message')}>
               Show images for this message
             </button>
           )}
           {detail.hasBlockedImages && from && (
-            <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => void allowImages('sender')}>
+            <button className="rounded bg-slate-100 px-2 py-1 text-[11px] hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" onClick={() => confirmAllowImages('sender')}>
               Always show images from {senderDomain}
             </button>
           )}

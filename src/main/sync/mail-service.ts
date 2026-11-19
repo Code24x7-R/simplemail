@@ -13,11 +13,13 @@ import type {
   MailServerConfig,
   MessageDetail,
   MessageFlags,
+  NewMailNotice,
   OutgoingMessage,
   OAuthProviderId,
   OutboxItem,
   RandomSource,
   RemoteFolder,
+  RemoteHeader,
   TokenSet
 } from '@shared/types'
 import { TokenManager } from '@shared/oauth/token-manager'
@@ -41,7 +43,13 @@ import { emailDomain } from '@shared/mail/addresses'
 import { ruleMatches, validateRuleInput, type RuleInput } from '@shared/mail/rules'
 import { assessSender } from '@shared/sort/assess'
 import { classifyBulk, CLASSIFIER_VERSION } from '@shared/sort/classify'
-import { senderKey, suggestFolders } from '@shared/sort/suggest'
+import {
+  listHistoryKey,
+  senderHistoryKey,
+  senderHistoryKeyFrom,
+  senderKey,
+  suggestFolders
+} from '@shared/sort/suggest'
 import { parseMailtoUnsubscribe } from '@shared/sort/network-guard'
 import { sanitizeForStorage } from '../html/sanitizer'
 import { SANITIZER_VERSION } from '@shared/html/policy'
@@ -75,6 +83,8 @@ export interface MailServiceDeps {
   openExternal: (url: string) => Promise<void>
   inlineCache: InlineImageCache
   demoToken?: string
+  /** Called when a sync discovers new unread mail in an INBOX. */
+  onNewMail?: (notice: NewMailNotice) => void
   /** Injectable backoff for reconnect tests; production uses the defaults. */
   reconnectDelaysMs?: number[]
 }
@@ -121,6 +131,8 @@ const MAX_INITIAL = 500
 const BACKFILL_PAGE = 500
 const FETCH_BATCH = 100
 const MOVE_CHUNK = 100
+/** Manual moves of one sender into one folder before a rule is offered. */
+const RULE_OFFER_THRESHOLD = 3
 
 const yieldToLoop = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
@@ -156,6 +168,8 @@ function flagsFromJson(json: string): MessageFlags {
  */
 export class MailService {
   private readonly runtimes = new Map<string, Runtime>()
+  /** Offers already emitted in this session, so one move does not repeat them. */
+  private readonly offeredRules = new Set<string>()
   private readonly lastFullSync = new Map<string, number>()
   private pollTimer?: NodeJS.Timeout
   private polling = false
@@ -750,7 +764,11 @@ export class MailService {
         this.deps.logger.info('removed stale cached folders', { accountId, folders: pruned })
       }
       const syncable = remote.filter(isSelectableFolder)
-      const selectedFolders = syncable.filter((folder) => !folders || folders.includes(folder.path))
+      // Fetch INBOX first so a new message is cached (and recognised as new)
+      // before another label such as Gmail's All Mail inserts the same row.
+      const selectedFolders = syncable
+        .filter((folder) => !folders || folders.includes(folder.path))
+        .sort((a, b) => Number(b.specialUse === 'inbox') - Number(a.specialUse === 'inbox'))
       let processed = 0
       for (const folder of selectedFolders) {
         processed += 1
@@ -807,8 +825,11 @@ export class MailService {
       { maxInitial: MAX_INITIAL }
     )
     if (plan.reset) this.deps.repo.resetFolder(accountId, folder.path)
+    const forwardHeaders: RemoteHeader[] = []
     for (const [from, to] of plan.fetchRanges) {
-      await this.fetchHeaderRange(runtime, folder.path, state.uidValidity, from, to)
+      forwardHeaders.push(
+        ...(await this.fetchHeaderRange(runtime, folder.path, state.uidValidity, from, to))
+      )
     }
     if (plan.kind === 'flags') {
       const cachedRows = this.deps.repo.listMessages({
@@ -870,6 +891,43 @@ export class MailService {
       total: state.exists,
       backfillUid
     })
+    // Only forward syncs after a prior baseline are new arrivals. Initial/reset
+    // syncs would otherwise announce the whole mailbox, and backfill pages are
+    // history rather than new mail. Read messages do not alert either.
+    if (plan.kind === 'incremental' && folder.specialUse === 'inbox' && forwardHeaders.length) {
+      const unread = forwardHeaders.filter((header) => !header.flags.seen)
+      if (unread.length) this.reportNewMail(runtime, folder.path, unread)
+    }
+  }
+
+  private reportNewMail(
+    runtime: Runtime,
+    folderPath: string,
+    headers: RemoteHeader[]
+  ): void {
+    if (!this.deps.onNewMail) return
+    const notice: NewMailNotice = {
+      accountId: runtime.account.id,
+      accountEmail: runtime.account.email,
+      folderPath,
+      count: headers.length,
+      messages: headers.slice(0, 50).map((header) => ({
+        accountId: runtime.account.id,
+        accountEmail: runtime.account.email,
+        folderPath,
+        uid: header.uid,
+        subject: header.subject,
+        from: header.from,
+        date: header.date
+      })),
+      at: this.deps.clock.now()
+    }
+    this.deps.logger.info('new mail arrived', {
+      accountId: notice.accountId,
+      folderPath,
+      count: notice.count
+    })
+    this.deps.onNewMail(notice)
   }
 
   private async fetchHeaderRange(
@@ -878,18 +936,22 @@ export class MailService {
     uidValidity: number,
     from: number,
     to: number
-  ): Promise<void> {
-    if (to < from) return
+  ): Promise<RemoteHeader[]> {
+    if (to < from) return []
     const accountId = runtime.account.id
+    const inserted: RemoteHeader[] = []
     const all: number[] = []
     for (let uid = from; uid <= to; uid++) all.push(uid)
     for (const chunk of chunkUids(all, FETCH_BATCH)) {
       const headers = await runtime.provider.fetchHeaders(folderPath, chunk[0], chunk[chunk.length - 1])
       if (headers.length) {
-        this.deps.repo.upsertHeaders(accountId, folderPath, uidValidity, headers, this.deps.clock.now())
+        inserted.push(
+          ...this.deps.repo.upsertHeaders(accountId, folderPath, uidValidity, headers, this.deps.clock.now())
+        )
       }
       await yieldToLoop()
     }
+    return inserted
   }
 
   private async startIdle(runtime: Runtime): Promise<void> {
@@ -977,6 +1039,14 @@ export class MailService {
       hidePromotions:
         options.category === 'promotion' ? false : this.deps.settings.get().hidePromotions
     })
+  }
+
+  listThreadMembers(
+    accountId: string,
+    threadKeys: string[],
+    options: { excludeFolderPath?: string; limit?: number } = {}
+  ): ReturnType<Repository['listThreadMembers']> {
+    return this.deps.repo.listThreadMembers(accountId, threadKeys, options)
   }
 
   // ------------------------------------------------------------------- tags
@@ -1239,7 +1309,7 @@ export class MailService {
     to: string,
     uids: number[],
     opts: { confirm?: boolean } = {}
-  ): Promise<{ moveId: number; count: number; queued: boolean }> {
+  ): Promise<{ moveId: number; count: number; queued: boolean; destinationUids?: number[] }> {
     if (uids.length > 50 && !opts.confirm) {
       throw new Error(`Moving ${uids.length} messages needs confirmation`)
     }
@@ -1254,6 +1324,63 @@ export class MailService {
     }
     const result = await this.executeMove(runtime, from, to, uids)
     return { ...result, queued: false }
+  }
+
+  /** SORT-06: move to Junk/Inbox and maintain the $Junk/$NotJunk keywords. */
+  async reportJunk(
+    accountId: string,
+    folderPath: string,
+    uids: number[],
+    action: 'junk' | 'notJunk'
+  ): Promise<{ ok: true; moved: number; target: string; keywordApplied: boolean; queued: boolean }> {
+    const account = this.deps.repo.getAccount(accountId)
+    if (!account) throw new Error('Unknown account')
+    const folders = this.deps.repo.listFolders(accountId)
+    const target =
+      action === 'junk'
+        ? (findSpecialUse(folders, 'junk') ?? folders.find((folder) => /^junk$/i.test(folder.name)))
+        : (findSpecialUse(folders, 'inbox') ?? folders.find((folder) => /^inbox$/i.test(folder.name)))
+    if (!target) {
+      throw new Error(action === 'junk' ? 'This account has no Junk folder' : 'This account has no Inbox folder')
+    }
+    let destinationUids = uids
+    let moved = 0
+    let queued = false
+    if (target.path !== folderPath) {
+      const result = await this.moveMessages(accountId, folderPath, target.path, uids, { confirm: true })
+      moved = result.count
+      queued = result.queued
+      destinationUids = result.destinationUids ?? []
+    } else {
+      moved = uids.length
+    }
+    let keywordApplied = false
+    if (!queued && destinationUids.length && this.capabilities(await this.runtimeFor(account)).keywords) {
+      const runtime = await this.runtimeFor(account)
+      try {
+        if (action === 'junk') {
+          await runtime.provider.addKeywords(target.path, destinationUids, ['$Junk'])
+          await runtime.provider.removeKeywords(target.path, destinationUids, ['$NotJunk']).catch(() => {})
+        } else {
+          await runtime.provider.addKeywords(target.path, destinationUids, ['$NotJunk'])
+          await runtime.provider.removeKeywords(target.path, destinationUids, ['$Junk']).catch(() => {})
+        }
+        keywordApplied = true
+        this.deps.repo.setFlags(
+          accountId,
+          target.path,
+          destinationUids,
+          action === 'junk' ? { junk: true, notJunk: false } : { junk: false, notJunk: true }
+        )
+      } catch (err) {
+        this.deps.logger.warn('junk keyword update failed', {
+          accountId,
+          action,
+          reason: err instanceof Error ? err.message : 'unknown'
+        })
+      }
+    }
+    return { ok: true, moved, target: target.path, keywordApplied, queued }
   }
 
   /**
@@ -1287,7 +1414,7 @@ export class MailService {
     to: string,
     uids: number[],
     learn = true
-  ): Promise<{ moveId: number; count: number }> {
+  ): Promise<{ moveId: number; count: number; destinationUids: number[] }> {
     const accountId = runtime.account.id
     const caps = this.capabilities(runtime)
     const commands = planMoveCommands(caps, uids.length)
@@ -1315,6 +1442,7 @@ export class MailService {
       await yieldToLoop()
     }
     const messageIds: number[] = []
+    const learnedSenders = new Set<string>()
     for (const uid of uids) {
       const row = this.deps.repo.getMessageRow(accountId, from, uid)
       if (!row) continue
@@ -1322,9 +1450,12 @@ export class MailService {
         const fromAddresses = JSON.parse(row.from_json) as MailAddress[]
         const keys: string[] = []
         const addr = senderKey(fromAddresses)
-        if (addr) keys.push(`sender:${addr}`)
+        if (addr) {
+          keys.push(senderHistoryKey(addr))
+          learnedSenders.add(addr)
+        }
         const listId = listIdValue(parseHeaders(row.headers_json))
-        if (listId) keys.push(`list:${listId}`)
+        if (listId) keys.push(listHistoryKey(listId))
         for (const key of keys) {
           this.deps.repo.recordSenderMove(accountId, key, to, this.deps.clock.now())
         }
@@ -1345,7 +1476,43 @@ export class MailService {
       this.deps.clock.now()
     )
     this.deps.emit('mail:updated', { accountId })
-    return { moveId, count: moved }
+    for (const address of learnedSenders) this.maybeOfferRule(accountId, address, to)
+    return { moveId, count: moved, destinationUids: copyUidMap.map(([, destinationUid]) => destinationUid) }
+  }
+
+  /**
+   * SORT-14 follow-up: after the user has manually filed several messages from
+   * the same sender into the same folder, offer to automate it. The offer is
+   * advisory only: nothing is created until the renderer confirms it, and a
+   * dismissed offer stays dismissed (tracked by the renderer).
+   */
+  private maybeOfferRule(accountId: string, address: string, folder: string): void {
+    const target = this.deps.repo.listFolders(accountId).find((f) => f.path === folder)
+    if (!target) return
+    if (target.specialUse === 'inbox' || target.specialUse === 'trash' || target.specialUse === 'junk') return
+    if (/^(junk|trash|deleted)$/i.test(target.name)) return
+    const history = this.deps.repo
+      .loadHistory(accountId)
+      .find((entry) => entry.senderKey === senderHistoryKey(address) && entry.folder === folder)
+    if (!history || history.count < RULE_OFFER_THRESHOLD) return
+    const domain = emailDomain(address)
+    const covered = this.deps.repo.listRules(accountId).some(
+      (rule) =>
+        rule.targetFolder === folder &&
+        ((rule.matchType === 'sender' && rule.matchValue === address) ||
+          (rule.matchType === 'domain' && rule.matchValue === domain))
+    )
+    if (covered) return
+    const seenKey = `${accountId}\u0000${address}\u0000${folder}`
+    if (this.offeredRules.has(seenKey)) return
+    this.offeredRules.add(seenKey)
+    this.deps.emit('sort:rule-offer', {
+      accountId,
+      matchType: 'sender',
+      matchValue: address,
+      targetFolder: folder,
+      count: history.count
+    })
   }
 
   async undoMove(accountId: string, moveId: number): Promise<void> {
@@ -1451,18 +1618,32 @@ export class MailService {
   // -------------------------------------------------------------------- send
 
   async emptyTrash(accountId: string): Promise<{ deleted: number }> {
+    return this.emptySpecialFolder(accountId, 'trash', 'Trash')
+  }
+
+  async emptyJunk(accountId: string): Promise<{ deleted: number }> {
+    return this.emptySpecialFolder(accountId, 'junk', 'Junk')
+  }
+
+  private async emptySpecialFolder(
+    accountId: string,
+    specialUse: 'trash' | 'junk',
+    label: string
+  ): Promise<{ deleted: number }> {
     const account = this.deps.repo.getAccount(accountId)
     if (!account) throw new Error('Unknown account')
     const runtime = await this.runtimeFor(account)
     if (!(await this.ensureConnected(runtime))) {
-      throw new Error('Reconnect before emptying Trash')
+      throw new Error(`Reconnect before emptying ${label}`)
     }
     const folders = this.deps.repo.listFolders(accountId)
-    const trash = findSpecialUse(folders, 'trash') ?? folders.find((f) => /^trash$/i.test(f.name))
-    if (!trash) throw new Error('This account has no Trash folder')
-    const deleted = await runtime.provider.emptyMailbox(trash.path)
-    this.deps.repo.resetFolder(accountId, trash.path)
-    this.deps.repo.updateFolderState(accountId, trash.path, { total: 0, unread: 0 })
+    const folder =
+      findSpecialUse(folders, specialUse) ??
+      folders.find((candidate) => new RegExp(`^${label}$`, 'i').test(candidate.name))
+    if (!folder) throw new Error(`This account has no ${label} folder`)
+    const deleted = await runtime.provider.emptyMailbox(folder.path)
+    this.deps.repo.resetFolder(accountId, folder.path)
+    this.deps.repo.updateFolderState(accountId, folder.path, { total: 0, unread: 0 })
     this.deps.emit('mail:updated', { accountId })
     return { deleted }
   }
@@ -1507,6 +1688,7 @@ export class MailService {
       references?: string[]
       attachmentPaths?: string[]
       remoteAttachments?: RemoteAttachmentRef[]
+      requestReadReceipt?: boolean
     }
   ): Promise<{ uid?: number; folderPath: string }> {
     const account = this.deps.repo.getAccount(accountId)
@@ -1527,6 +1709,11 @@ export class MailService {
       text: input.text,
       inReplyTo: input.inReplyTo,
       references: input.references,
+      // Kept in the draft so reopening it preserves the receipt request and Bcc.
+      ...(input.requestReadReceipt
+        ? { headers: { 'Disposition-Notification-To': account.email } }
+        : {}),
+      keepBcc: true,
       attachments
     })
     const appended = await runtime.provider.append(drafts.path, raw, ['\\Draft', '\\Seen'])
@@ -1561,6 +1748,7 @@ export class MailService {
       draftUid?: number
       draftFolderPath?: string
       requestReadReceipt?: boolean
+      requestDeliveryReceipt?: boolean
     }
   ): Promise<{ messageId: string }> {
     const account = this.deps.repo.getAccount(accountId)
@@ -1582,6 +1770,7 @@ export class MailService {
       ...(input.requestReadReceipt
         ? { headers: { 'Disposition-Notification-To': account.email } }
         : {}),
+      ...(input.requestDeliveryReceipt ? { deliveryReceipt: true } : {}),
       attachments
     }
     const auth: SmtpAuthProvider = {
@@ -1807,16 +1996,30 @@ export class MailService {
     folderPath: string
     uid: number
     requestedAt?: number
+    followUpDue: boolean
+    followUpDays: number
   }> {
     const rows = this.deps.repo.subscriptionAggregates(accountId)
     const requested = new Map(
       this.deps.repo.listUnsubscribes(accountId).map((row) => [row.senderKey, row.requestedAt])
     )
+    const followUpDays = this.deps.settings.get().unsubFollowUpDays
+    const now = this.deps.clock.now()
     return rows.map((row) => {
       const messageRow = this.deps.repo.getMessageRow(accountId, row.folderPath, row.uid)
       const headers = parseHeaders(messageRow?.headers_json ?? null)
       const info = parseListUnsubscribe(headers)
-      const ageDays = Math.max(1, (this.deps.clock.now() - (row.firstDate || row.lastDate)) / 86_400_000)
+      const ageDays = Math.max(1, (now - (row.firstDate || row.lastDate)) / 86_400_000)
+      // Unsubscribes are stored under the prefixed history key (`sender:<address>`).
+      const requestedAt = requested.get(senderHistoryKey(row.address))
+      // A follow-up is due only when new mail arrived after the request and the
+      // configured grace period has passed. Without both conditions the badge
+      // would either nag immediately or repeat forever.
+      const followUpDue = Boolean(
+        requestedAt &&
+          row.lastDate > requestedAt &&
+          now - requestedAt >= followUpDays * 86_400_000
+      )
       return {
         name: row.name || row.address,
         address: row.address,
@@ -1831,11 +2034,15 @@ export class MailService {
         hasHttps: Boolean(info.https),
         folderPath: row.folderPath,
         uid: row.uid,
-        ...(requested.get(senderKey([{ address: row.address }]))
-          ? { requestedAt: requested.get(senderKey([{ address: row.address }])) }
-          : {})
+        ...(requestedAt ? { requestedAt } : {}),
+        followUpDue,
+        followUpDays
       }
     })
+  }
+
+  listSenderMessages(accountId: string, address: string): ReturnType<Repository['listMessagesBySender']> {
+    return this.deps.repo.listMessagesBySender(accountId, address)
   }
 
   async unsubscribe(
@@ -1861,7 +2068,7 @@ export class MailService {
     }
     const info = parseListUnsubscribe(headers)
     if (!info.available) throw new Error(info.reason ?? 'This sender offers no unsubscribe link')
-    const unsubscribeKey = `sender:${senderKey(from)}`
+    const unsubscribeKey = senderHistoryKeyFrom(from)
     if (method === 'oneClick') {
       if (!info.oneClick || !info.https) throw new Error('One-click unsubscribe is not offered by this sender')
       const response = await this.deps.http.request({
@@ -1894,6 +2101,7 @@ export class MailService {
   }
 
   resetSortingData(accountId: string): void {
+    this.offeredRules.clear()
     this.deps.repo.resetSortingData(accountId)
     this.deps.emit('mail:updated', { accountId })
   }
@@ -1971,6 +2179,41 @@ export class MailService {
     this.deps.repo.setRuleEnabled(accountId, id, enabled)
     this.deps.logger.info('rule state changed', { accountId, ruleId: id, enabled })
     return { ...rule, enabled }
+  }
+
+  updateRule(accountId: string, id: number, input: RuleInput): MailRule {
+    const existing = this.deps.repo.getRule(accountId, id)
+    if (!existing) throw new Error('Rule not found')
+    const validation = validateRuleInput(input)
+    if (!validation.ok || !validation.value) throw new Error(validation.error ?? 'Invalid rule')
+    const target = this.deps.repo
+      .listFolders(accountId)
+      .find((folder) => folder.path === input.targetFolder)
+    if (!target) throw new Error('Choose an existing destination folder')
+    if (target.specialUse === 'inbox') throw new Error('Rules must move mail to a folder other than Inbox')
+    const duplicate = this.deps.repo
+      .listRules(accountId)
+      .find(
+        (rule) =>
+          rule.id !== id &&
+          rule.matchType === input.matchType &&
+          rule.matchValue === validation.value &&
+          rule.targetFolder === target.path
+      )
+    if (duplicate) throw new Error('That rule already exists')
+    this.deps.repo.updateRule(accountId, id, input.matchType, validation.value, target.path)
+    this.deps.logger.info('rule updated', {
+      accountId,
+      ruleId: id,
+      matchType: input.matchType,
+      targetFolder: target.path
+    })
+    return {
+      ...existing,
+      matchType: input.matchType,
+      matchValue: validation.value,
+      targetFolder: target.path
+    }
   }
 
   deleteRule(accountId: string, id: number): void {

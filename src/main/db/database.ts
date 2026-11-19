@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import type { Database as Db } from 'better-sqlite3'
 import { existsSync, renameSync } from 'node:fs'
+import { threadKeyFor } from '@shared/mail/threading'
 
 export type DbHandle = Db
 
@@ -256,6 +257,41 @@ export const migrations: Migration[] = [
           }
         }
       }
+    }
+  },
+  {
+    version: 7,
+    up: (db) => {
+      const cols = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>
+      if (!cols.some((c) => c.name === 'thread_key')) {
+        db.exec(`ALTER TABLE messages ADD COLUMN thread_key TEXT NOT NULL DEFAULT ''`)
+      }
+      // Backfill existing caches so cross-folder grouping works without a
+      // full re-sync. New rows are written with the same helper.
+      const rows = db
+        .prepare(`SELECT id, message_id, in_reply_to, refs FROM messages WHERE thread_key = ''`)
+        .all() as Array<{ id: number; message_id: string; in_reply_to: string | null; refs: string }>
+      if (rows.length) {
+        const update = db.prepare(`UPDATE messages SET thread_key = ? WHERE id = ?`)
+        for (const row of rows) {
+          let references: string[] = []
+          try {
+            const parsed = JSON.parse(row.refs) as unknown
+            if (Array.isArray(parsed)) references = parsed.filter((value): value is string => typeof value === 'string')
+          } catch {
+            /* malformed legacy row: fall back to Message-ID */
+          }
+          update.run(
+            threadKeyFor({
+              messageId: row.message_id,
+              inReplyTo: row.in_reply_to ?? undefined,
+              references
+            }),
+            row.id
+          )
+        }
+      }
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_thread_key ON messages(account_id, thread_key, date DESC)`)
     }
   }
 ]

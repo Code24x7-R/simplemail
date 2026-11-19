@@ -1,7 +1,8 @@
-2026-11-11 verify (split):
+2026-11-19 verify (npm run verify):
   eslint .                         exit 0
   tsc node + web --noEmit          exit 0
-  vitest run --coverage            13 files / 209 tests passed; lines 87.49% branches 74.95%
-  vitest integration               7 files / 85 tests passed
+  vitest run --coverage            17 files / 246 tests passed; lines 88.50% branches 75.80%
+  vitest integration               8 files / 108 tests passed
   npm run build                    exit 0
-  playwright test                  14 passed
+  playwright test                  15 passed
+  npm run package:dir              exit 0 (packaging check passed)

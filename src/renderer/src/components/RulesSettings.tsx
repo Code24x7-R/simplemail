@@ -11,6 +11,10 @@ export function RulesSettings(): React.JSX.Element {
   const [ruleType, setRuleType] = useState<'sender' | 'domain'>('sender')
   const [ruleValue, setRuleValue] = useState('')
   const [ruleTarget, setRuleTarget] = useState('')
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editType, setEditType] = useState<'sender' | 'domain'>('sender')
+  const [editValue, setEditValue] = useState('')
+  const [editTarget, setEditTarget] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -82,6 +86,35 @@ export function RulesSettings(): React.JSX.Element {
     }
   }
 
+  async function saveEdit(rule: MailRule, event: FormEvent): Promise<void> {
+    event.preventDefault()
+    if (!accountId || !editValue.trim() || !editTarget) return
+    setBusy(true)
+    try {
+      const updated = (await invoke('rules:update', {
+        accountId,
+        id: rule.id,
+        matchType: editType,
+        matchValue: editValue.trim(),
+        targetFolder: editTarget
+      })) as MailRule
+      setRules((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+      setEditingId(null)
+      toast('success', 'Rule updated')
+    } catch (err) {
+      toast('error', errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function startEdit(rule: MailRule): void {
+    setEditingId(rule.id)
+    setEditType(rule.matchType)
+    setEditValue(rule.matchValue)
+    setEditTarget(rule.targetFolder)
+  }
+
   async function removeRule(rule: MailRule): Promise<void> {
     if (!accountId) return
     if (!window.confirm(`Delete the rule for ${rule.matchValue} → ${rule.targetFolder}?`)) return
@@ -113,26 +146,82 @@ export function RulesSettings(): React.JSX.Element {
           {rules.map((rule) => (
             <li
               key={rule.id}
-              className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1 text-[11.5px] dark:border-slate-700"
+              className="rounded border border-slate-200 px-2 py-1 text-[11.5px] dark:border-slate-700"
             >
-              <label className="flex min-w-0 items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={rule.enabled}
-                  onChange={() => void toggleRule(rule)}
-                  aria-label={`Enable rule for ${rule.matchValue}`}
-                />
-                <span className="truncate">
-                  {rule.matchType === 'domain' ? '@' : ''}
-                  {rule.matchValue} → {rule.targetFolder}
-                </span>
-              </label>
-              <button
-                className="rounded border border-red-300 px-1.5 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
-                onClick={() => void removeRule(rule)}
-              >
-                Delete
-              </button>
+              {editingId === rule.id ? (
+                <form className="flex flex-wrap items-end gap-1.5" onSubmit={(event) => void saveEdit(rule, event)}>
+                  <select
+                    className="rounded border border-slate-300 px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                    value={editType}
+                    onChange={(event) => setEditType(event.target.value as 'sender' | 'domain')}
+                    aria-label="Edit rule match type"
+                  >
+                    <option value="sender">Sender address</option>
+                    <option value="domain">Sender domain</option>
+                  </select>
+                  <input
+                    className="min-w-32 flex-1 rounded border border-slate-300 px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                    value={editValue}
+                    onChange={(event) => setEditValue(event.target.value)}
+                    aria-label="Edit rule match value"
+                  />
+                  <select
+                    className="rounded border border-slate-300 px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                    value={editTarget}
+                    onChange={(event) => setEditTarget(event.target.value)}
+                    aria-label="Edit rule destination folder"
+                  >
+                    {targets.map((folder) => (
+                      <option key={folder.path} value={folder.path}>
+                        {folder.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    className="rounded bg-blue-700 px-1.5 py-0.5 text-[10.5px] font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                    disabled={busy || !editValue.trim() || !editTarget}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded border px-1.5 py-0.5 text-[10.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                    onClick={() => setEditingId(null)}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex min-w-0 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={() => void toggleRule(rule)}
+                      aria-label={`Enable rule for ${rule.matchValue}`}
+                    />
+                    <span className="truncate">
+                      {rule.matchType === 'domain' ? '@' : ''}
+                      {rule.matchValue} → {rule.targetFolder}
+                    </span>
+                  </label>
+                  <span className="flex shrink-0 gap-1">
+                    <button
+                      className="rounded border px-1.5 py-0.5 text-[10.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                      onClick={() => startEdit(rule)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="rounded border border-red-300 px-1.5 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
+                      onClick={() => void removeRule(rule)}
+                    >
+                      Delete
+                    </button>
+                  </span>
+                </div>
+              )}
             </li>
           ))}
         </ul>

@@ -5,8 +5,10 @@ export const defaultSettings: AppSettings = {
   theme: 'system',
   remoteImages: 'block',
   hidePromotions: false,
-  updateCheck: true,
-  updateUrl: '',
+  newMailBadge: true,
+  newMailSound: false,
+  signatureTemplates: [],
+  defaultSignature: '',
   llmEnabled: false,
   llmEndpoint: '',
   llmModel: '',
@@ -24,8 +26,18 @@ export const settingsSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']).default('system'),
   remoteImages: z.enum(['block', 'ask', 'allow']).default('block'),
   hidePromotions: z.boolean().default(false),
-  updateCheck: z.boolean().default(true),
-  updateUrl: z.string().default(''),
+  newMailBadge: z.boolean().default(true),
+  newMailSound: z.boolean().default(false),
+  signatureTemplates: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(80),
+        text: z.string().max(5000)
+      })
+    )
+    .max(20)
+    .default([]),
+  defaultSignature: z.string().max(80).default(''),
   llmEnabled: z.boolean().default(false),
   llmEndpoint: z.string().default(''),
   llmModel: z.string().default(''),
@@ -40,6 +52,15 @@ export const settingsSchema = z.object({
 })
 
 export function mergeSettings(partial: Partial<AppSettings> | null | undefined): AppSettings {
-  const parsed = settingsSchema.partial().safeParse(partial ?? {})
-  return { ...defaultSettings, ...(parsed.success ? parsed.data : {}) }
+  const input = partial ?? {}
+  const parsed = settingsSchema.partial().safeParse(input)
+  if (parsed.success) return { ...defaultSettings, ...parsed.data }
+  // One invalid field must not wipe every other preference. Parse each key
+  // independently and keep the valid values.
+  const merged: Record<string, unknown> = { ...defaultSettings }
+  for (const key of Object.keys(settingsSchema.shape) as Array<keyof AppSettings>) {
+    const result = settingsSchema.shape[key].safeParse(input[key])
+    if (result.success) merged[key] = result.data
+  }
+  return merged as unknown as AppSettings
 }

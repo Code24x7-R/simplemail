@@ -4,8 +4,17 @@ import { simpleParser } from 'mailparser'
 export interface ReceivedSmtpMessage {
   raw: Buffer
   from: string
+  /** SMTP envelope RCPT TO addresses (includes Bcc recipients). */
+  envelopeTo: string[]
   to: string[]
   subject: string
+  /** DSN parameters requested by the client, when the server advertises DSN. */
+  dsn?: { ret?: string; notify?: string[] }
+}
+
+export interface MockSmtpOptions {
+  /** Advertise the RFC 3461 DSN extension so delivery-receipt requests arrive. */
+  deliveryReceipts?: boolean
 }
 
 /**
@@ -18,7 +27,10 @@ export class MockSmtpServer {
   readonly authLog: Array<{ method: string; user?: string; tokenPresent: boolean }> = []
   private token = 'demo-token'
 
-  constructor(private readonly user = 'demo@simplemail.test') {}
+  constructor(
+    private readonly user = 'demo@simplemail.test',
+    private readonly options: MockSmtpOptions = {}
+  ) {}
 
   setToken(token: string): void {
     this.token = token
@@ -30,6 +42,7 @@ export class MockSmtpServer {
       authOptional: false,
       allowInsecureAuth: true,
       disableReverseLookup: true,
+      hideDSN: !this.options.deliveryReceipts,
       logger: false,
       authMethods: ['XOAUTH2', 'OAUTHBEARER', 'PLAIN', 'LOGIN'],
       onAuth: (auth, _session, callback) => {
@@ -46,8 +59,17 @@ export class MockSmtpServer {
         err.responseCode = 535
         return callback(err)
       },
-      onData: (stream, _session, callback) => {
+      onData: (stream, session, callback) => {
         const chunks: Buffer[] = []
+        const mailDsn = session.envelope.dsn
+        const rcptDsn = session.envelope.rcptTo[0]?.dsn
+        const dsn =
+          mailDsn?.ret || rcptDsn?.notify?.length
+            ? {
+                ...(mailDsn?.ret ? { ret: mailDsn.ret } : {}),
+                ...(rcptDsn?.notify?.length ? { notify: rcptDsn.notify } : {})
+              }
+            : undefined
         stream.on('data', (chunk: Buffer) => chunks.push(chunk))
         stream.on('end', () => {
           const raw = Buffer.concat(chunks)
@@ -59,8 +81,10 @@ export class MockSmtpServer {
               this.messages.push({
                 raw,
                 from: parsed.from?.value[0]?.address ?? '',
+                envelopeTo: session.envelope.rcptTo.map((recipient) => recipient.address),
                 to,
-                subject: parsed.subject ?? ''
+                subject: parsed.subject ?? '',
+                ...(dsn ? { dsn } : {})
               })
               callback()
             })

@@ -292,6 +292,11 @@ export interface OutgoingMessage {
   references?: string[]
   /** Extra RFC 822 headers, e.g. Disposition-Notification-To. */
   headers?: Record<string, string>
+  /**
+   * Requests a delivery-status notification (DSN, RFC 3461) for the SMTP
+   * envelope. Only servers advertising DSN act on it; others ignore it.
+   */
+  deliveryReceipt?: boolean
   attachments?: Array<{ filename: string; content: Uint8Array; contentType: string }>
   /** Pre-built raw MIME (used for read-receipt reports). */
   raw?: Uint8Array
@@ -391,12 +396,22 @@ export interface UnsubscribeInfo {
   reason?: string
 }
 
+export interface SignatureTemplate {
+  name: string
+  text: string
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark' | 'system'
   remoteImages: 'block' | 'ask' | 'allow'
   hidePromotions: boolean
-  updateCheck: boolean
-  updateUrl: string
+  /** Show a taskbar/app-icon badge when new mail arrives in the background. */
+  newMailBadge: boolean
+  /** Play a generated chime when new mail arrives in the background. */
+  newMailSound: boolean
+  /** Plain-text signatures selectable in Compose. */
+  signatureTemplates: SignatureTemplate[]
+  defaultSignature: string
   llmEnabled: boolean
   llmEndpoint: string
   llmModel: string
@@ -409,6 +424,26 @@ export interface AppSettings {
   unsubFollowUpDays: number
   /** Whether a sender's read-receipt request is answered. Default is to ask. */
   readReceipts: 'ask' | 'never' | 'always'
+}
+
+export interface NewMailPreview {
+  accountId: string
+  accountEmail: string
+  folderPath: string
+  uid: number
+  subject: string
+  from: MailAddress[]
+  date: number
+}
+
+/** Emitted once per sync that discovers new unread INBOX mail. */
+export interface NewMailNotice {
+  accountId: string
+  accountEmail: string
+  folderPath: string
+  count: number
+  messages: NewMailPreview[]
+  at: number
 }
 
 export interface PstItemSummary {

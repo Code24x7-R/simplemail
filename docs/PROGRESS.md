@@ -1,6 +1,6 @@
 # SimpleMail — Progress
 
-Updated: 2026-11-08. This file is the resumable checklist for the build.
+Updated: 2026-11-19. This file is the resumable checklist for the build.
 
 ## Environment (audited)
 
@@ -12,7 +12,7 @@ Updated: 2026-11-08. This file is the resumable checklist for the build.
   additional real IMAP accounts; real SMTP send/Sent copy/auth refresh; NSIS install, in-place
   upgrade and uninstall; and real locked/encrypted/corrupt/mid-import-removed PST failures.
 - Not verified here: Microsoft/Google consent flows beyond the accounts already used, other real
-  IMAP provider quirks, end-to-end large PST import, real update feed, code signing, GitHub
+  IMAP provider quirks, end-to-end large PST import, code signing, GitHub
   Actions runners, and SmartScreen/permission prompts (manual testing did not trigger them).
 
 ## Milestones
@@ -24,11 +24,11 @@ Updated: 2026-11-08. This file is the resumable checklist for the build.
 | M2 | Mock OAuth/IMAP/SMTP, auth flows, vault | **done** | OAuth integration (4), SASL payload assertion, vault round-trip + no-plaintext test |
 | M3 | IMAP sync/cache, UIDVALIDITY, IDLE, actions, move + undo + fallback | **done** | MailService integration includes socket-drop reconnect and fallback polling |
 | M4 | UI shell, virtualized list, sandboxed viewer, image policy, search | **done** | Component + E2E; viewer has no Node/bridge/scripts; CSP asserted |
-| M5 | Compose, drafts, attachments, SMTP send | **done (partial)** | Send tested E2E + integration; local draft autosave; rich text/server draft sync not built |
-| M6 | PST attach/import, archive.db, utility process | **done (partial)** | 9 PST integration tests with fake reader; real-file parsing unverified; detach/index/upload missing |
-| M7 | LLM + smart sorting UI | **done (partial)** | LLM integration 5 tests; sorting unit/integration; rules/follow-up/bulk subscription actions missing |
+| M5 | Compose, drafts, attachments, SMTP send | **done** | Send tested E2E + integration; To/Cc/Bcc, plain-text signatures, local + server draft autosave. Rich text is deferred by decision. |
+| M6 | PST attach/import, archive.db, utility process | **done (partial)** | 9 PST integration tests with fake reader; real-file parsing unverified; detach/locate done; attached indexing and upload deferred |
+| M7 | LLM + smart sorting UI | **done** | LLM integration 5 tests; sorting unit/integration; inline rules, unsubscribe follow-up and per-sender subscription actions covered by component/integration tests |
 | M8 | Hardening + performance | **done (partial)** | Source-scan invariants, security E2E, measured fixtures; per-budget fps/memory not profiled |
-| M9 | Packaging, updater, CI, report | **done (partial)** | NSIS built, packaged app launched; updater not tested against a feed; CI file committed but unrun |
+| M9 | Packaging, CI, report | **done (partial)** | NSIS built, packaged app launched; in-app updates removed in favour of manual deployment; CI file committed but unrun |
 
 ## Working checks
 
@@ -47,7 +47,7 @@ npm run package      # NSIS installer in release/
    warnings, and real locked/encrypted/corrupt/mid-import-removed failures were manually confirmed
    on 2026-11-15. Importing that file end-to-end and large-file streaming still need a user run.
    Logic is also covered by a deterministic fake reader.
-3. **Updater** behaviour against a real feed is untested. Publishing is disabled (`publish: null`); update-restart draft protection and Electron fuses are implemented and packaged. NSIS install/upgrade/uninstall is manually confirmed.
+3. **In-app updates were removed.** A new package is deployed manually. Electron fuses and the packaged smoke test remain. NSIS install/upgrade/uninstall is manually confirmed.
 4. `mailto:` handler registration was not built (Should/optional).
 5. **Visual design** was verified in the running app but not with a formal design review.
 6. Message cache and imported archives are unencrypted at rest (documented decision).
@@ -61,8 +61,10 @@ npm run package      # NSIS installer in release/
     send/Sent/auth-refresh is manually confirmed; other real IMAP providers, app-password
     policies and STARTTLS quirks remain `unverified-environment`. Certificates are always verified.
 11. The complete human-verification register is `docs/UNVERIFIED.md` (OAuth consent,
-    real PST files, updater feed, NSIS install, real IMAP/SMTP quirks, CI runner, perf
+    real PST files, NSIS install, real IMAP/SMTP quirks, CI runner, perf
     measurements) plus the new tags / read-receipt / header-toggle / smart-view checks.
 12. Local tags are implemented independently of folders/labels; AI Classify also adds the
     category as a removable tag. Read receipts (request + RFC 8098 MDN) and a full header
     toggle are implemented. Linked PSTs now expose a **Locate…** recovery path.
+13. Background new-mail badge, taskbar flash and optional generated chime are implemented
+    (`UX-08`); the real Windows overlay/audio behavior is in `UV-NOTIFY-01`.

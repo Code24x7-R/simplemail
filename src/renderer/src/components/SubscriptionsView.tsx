@@ -6,6 +6,8 @@ type SortMode = 'volume' | 'recent' | 'unread' | 'rate'
 export function SubscriptionsView() {
   const subscriptions = useStore((s) => s.subscriptions)
   const unsubscribe = useStore((s) => s.unsubscribe)
+  const openSenderMove = useStore((s) => s.openSenderMove)
+  const actionSender = useStore((s) => s.actionSender)
   const selectAccount = useStore((s) => s.selectAccount)
   const selectTarget = useStore((s) => s.selectTarget)
   const openMessage = useStore((s) => s.openMessage)
@@ -19,7 +21,7 @@ export function SubscriptionsView() {
   async function open(row: { folderPath: string; uid: number }) {
     if (!accountId) return
     await selectTarget({ kind: 'mail', accountId, folderPath: row.folderPath, name: row.folderPath })
-    await openMessage(row.uid)
+    await openMessage(row.uid, row.folderPath)
   }
 
   function ask(row: (typeof subscriptions)[number]) {
@@ -161,6 +163,11 @@ export function SubscriptionsView() {
                         Unsubscribed {new Date(row.requestedAt).toLocaleDateString()}
                       </span>
                     ) : null}
+                    {row.followUpDue ? (
+                      <span className="mt-0.5 block text-[10px] text-amber-800 dark:text-amber-300">
+                        Still mailing {row.followUpDays ?? 14}+ days after unsubscribe
+                      </span>
+                    ) : null}
                   </td>
                   <td className="px-2 py-2">{row.count}</td>
                   <td className="px-2 py-2">{row.approxPerMonth}</td>
@@ -177,13 +184,41 @@ export function SubscriptionsView() {
                     {row.lastDate ? new Date(row.lastDate).toLocaleDateString() : '—'}
                   </td>
                   <td className="px-4 py-2 text-right">
-                    {row.unsubscribeAvailable ? (
-                      <button className="rounded border px-2 py-0.5 text-[11px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => ask(row)}>
-                        {row.requestedAt ? 'Unsubscribe again' : 'Unsubscribe'}
+                    <div className="flex flex-wrap justify-end gap-1">
+                      <button
+                        className="rounded border px-1.5 py-0.5 text-[10.5px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                        onClick={() => void openSenderMove(row.address)}
+                      >
+                        Move
                       </button>
-                    ) : (
-                      <span className="text-[10.5px] text-slate-400">no unsubscribe offered</span>
-                    )}
+                      <button
+                        className="rounded border px-1.5 py-0.5 text-[10.5px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                        onClick={() => void actionSender(row.address, 'archive')}
+                      >
+                        Archive
+                      </button>
+                      <button
+                        className="rounded border px-1.5 py-0.5 text-[10.5px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                        onClick={() => void actionSender(row.address, 'delete')}
+                      >
+                        Delete
+                      </button>
+                      {row.followUpDue && (
+                        <button
+                          className="rounded border border-amber-300 px-1.5 py-0.5 text-[10.5px] text-amber-900 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 dark:hover:bg-amber-950"
+                          onClick={() => void actionSender(row.address, 'junk')}
+                        >
+                          Report junk
+                        </button>
+                      )}
+                      {row.unsubscribeAvailable ? (
+                        <button className="rounded border px-2 py-0.5 text-[11px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => ask(row)}>
+                          {row.requestedAt ? 'Unsubscribe again' : 'Unsubscribe'}
+                        </button>
+                      ) : (
+                        <span className="text-[10.5px] text-slate-400">no unsubscribe offered</span>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

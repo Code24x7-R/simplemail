@@ -90,7 +90,12 @@ export class SmtpClient {
         })
     const envelope = {
       from: message.from.address,
-      to: [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].map((a) => a.address)
+      to: [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].map((a) => a.address),
+      // RFC 3461: ask for a success/failure/delay report. Nodemailer only sends
+      // these parameters when the server advertises the DSN extension.
+      ...(message.deliveryReceipt
+        ? { dsn: { ret: 'HDRS' as const, notify: ['SUCCESS', 'FAILURE', 'DELAY'] as const } }
+        : {})
     }
     const attempt = async (token: TokenSet): Promise<string> => {
       const transport = this.transporter(token, fromUser)

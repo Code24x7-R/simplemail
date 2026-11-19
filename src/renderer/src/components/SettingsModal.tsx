@@ -3,6 +3,7 @@ import type { AppSettings } from '@shared/types'
 import { useStore } from '../store'
 import { RulesSettings } from './RulesSettings'
 import { invoke, errorMessage } from '../lib/api'
+import { playNewMailChime } from '../lib/sound'
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -26,7 +27,6 @@ export function SettingsModal() {
   const setView = useStore((s) => s.setView)
   const clearCache = useStore((s) => s.clearCache)
   const resetSorting = useStore((s) => s.resetSortingData)
-  const checkForUpdates = useStore((s) => s.checkForUpdates)
   const refreshAll = useStore((s) => s.refreshAll)
   const removeAccount = useStore((s) => s.removeAccount)
   const reauth = useStore((s) => s.reauth)
@@ -101,6 +101,116 @@ export function SettingsModal() {
               <option value="always">Send automatically when requested</option>
             </select>
           </Field>
+          <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">New mail alerts</h3>
+          <p className="mb-2 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+            Alerts fire only when SimpleMail is minimised or another app has focus. The badge
+            clears when you return to SimpleMail.
+          </p>
+          <label className="mb-2 flex items-center gap-2 text-[12.5px]">
+            <input
+              type="checkbox"
+              checked={draft.newMailBadge}
+              onChange={(e) => patch('newMailBadge', e.target.checked)}
+            />
+            Show a new-message counter on the app icon and flash the taskbar
+          </label>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-[12.5px]">
+              <input
+                type="checkbox"
+                checked={draft.newMailSound}
+                onChange={(e) => patch('newMailSound', e.target.checked)}
+              />
+              Play a chime for new mail
+            </label>
+            <button
+              className="rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              onClick={() => playNewMailChime()}
+            >
+              Test sound
+            </button>
+          </div>
+          <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Compose signatures</h3>
+          <Field
+            label="Default signature"
+            hint="Plain-text templates. Compose can switch to another template or none."
+          >
+            <select
+              className="w-full rounded border border-slate-300 px-2 py-1 text-[12.5px] dark:border-slate-700 dark:bg-slate-950"
+              value={draft.defaultSignature}
+              onChange={(e) => patch('defaultSignature', e.target.value)}
+              aria-label="Default signature"
+            >
+              <option value="">None</option>
+              {draft.signatureTemplates.map((template) => (
+                <option key={template.name} value={template.name}>
+                  {template.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div className="mb-3 space-y-2">
+            {draft.signatureTemplates.map((template, index) => (
+              <div key={index} className="rounded border border-slate-200 p-2 dark:border-slate-700">
+                <div className="mb-1 flex gap-1">
+                  <input
+                    className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1 text-[12px] dark:border-slate-700 dark:bg-slate-950"
+                    value={template.name}
+                    aria-label={`Signature ${index + 1} name`}
+                    placeholder="Template name"
+                    onChange={(e) => {
+                      const name = e.target.value
+                      const next = draft.signatureTemplates.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, name } : item
+                      )
+                      patch('signatureTemplates', next)
+                      if (draft.defaultSignature === template.name) patch('defaultSignature', name)
+                    }}
+                  />
+                  <button
+                    className="rounded border border-red-300 px-1.5 py-0.5 text-[10.5px] text-red-800 hover:bg-red-50 dark:border-red-900 dark:text-red-200 dark:hover:bg-red-950"
+                    onClick={() => {
+                      const removed = template.name
+                      patch(
+                        'signatureTemplates',
+                        draft.signatureTemplates.filter((_item, itemIndex) => itemIndex !== index)
+                      )
+                      if (draft.defaultSignature === removed) patch('defaultSignature', '')
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+                <textarea
+                  className="min-h-16 w-full rounded border border-slate-300 px-2 py-1 text-[12px] dark:border-slate-700 dark:bg-slate-950"
+                  value={template.text}
+                  aria-label={`Signature ${index + 1} text`}
+                  placeholder="Name, title, phone…"
+                  onChange={(e) => {
+                    const next = draft.signatureTemplates.map((item, itemIndex) =>
+                      itemIndex === index ? { ...item, text: e.target.value } : item
+                    )
+                    patch('signatureTemplates', next)
+                  }}
+                />
+              </div>
+            ))}
+            <button
+              className="rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+              onClick={() => {
+                let number = draft.signatureTemplates.length + 1
+                while (draft.signatureTemplates.some((template) => template.name === `Signature ${number}`)) {
+                  number += 1
+                }
+                patch('signatureTemplates', [
+                  ...draft.signatureTemplates,
+                  { name: `Signature ${number}`, text: '' }
+                ])
+              }}
+            >
+              Add signature template
+            </button>
+          </div>
           <Field label="Local cache cap (MB)">
             <input
               type="number"
@@ -285,23 +395,6 @@ export function SettingsModal() {
               <span className="text-[10.5px] text-slate-500 dark:text-slate-400">{llmTestResult}</span>
             )}
           </div>
-
-          <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Updates</h3>
-          <label className="mb-2 flex items-center gap-2 text-[12.5px]">
-            <input type="checkbox" checked={draft.updateCheck} onChange={(e) => patch('updateCheck', e.target.checked)} />
-            Check for updates on launch (download only after confirmation)
-          </label>
-          <Field label="Update source (generic URL)">
-            <input
-              className="w-full rounded border border-slate-300 px-2 py-1 text-[12.5px] dark:border-slate-700 dark:bg-slate-950"
-              value={draft.updateUrl}
-              onChange={(e) => patch('updateUrl', e.target.value)}
-              placeholder="https://example.com/simplemail/updates"
-            />
-          </Field>
-          <button className="mb-4 rounded border px-2 py-1 text-[11.5px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" onClick={() => void checkForUpdates()}>
-            Check now
-          </button>
 
           <h3 className="mb-2 mt-4 text-[12px] font-semibold uppercase tracking-wide text-slate-500">Storage disclosure</h3>
           <ul className="mb-2 list-disc pl-5 text-[10.5px] leading-relaxed text-slate-600 dark:text-slate-300">

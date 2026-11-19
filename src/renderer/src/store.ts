@@ -12,6 +12,7 @@ import type {
 } from '@shared/types'
 import type { EventChannel } from '@shared/api'
 import { invoke, errorMessage } from './lib/api'
+import { playNewMailChime } from './lib/sound'
 import { mergeSettings } from '@shared/settings'
 import { folderLeaf, isPathInside } from '@shared/mail/folders'
 import { dedupeAddresses, parseAddressList } from '@shared/mail/addresses'
@@ -29,7 +30,6 @@ export interface AppInfo {
   settings: AppSettings
   llmKeySet: boolean
   oauthSecretsSet: { google: boolean; microsoft: boolean }
-  updateStatus: { state: string; version?: string; percent?: number; message?: string }
 }
 
 export interface ArchiveInfo {
@@ -62,6 +62,9 @@ export interface SubscriptionRow {
   uid: number
   /** When this sender was last asked to unsubscribe (local history). */
   requestedAt?: number
+  /** New mail arrived after the request and the grace period has elapsed. */
+  followUpDue?: boolean
+  followUpDays?: number
 }
 
 export type Target =
@@ -72,6 +75,92 @@ export type Target =
 export type SearchScope = 'this-account' | 'this-archive' | 'all-archives' | 'everything'
 export type ListFilter = 'all' | 'unread' | 'starred' | 'attachments'
 export type ListSort = 'newest' | 'oldest' | 'sender' | 'subject'
+
+export interface SelectionRef {
+  uid: number
+  folderPath: string
+  accountId?: string
+}
+
+export interface MoveSelection {
+  from: string
+  uids: number[]
+  suggestions: FolderSuggestion[]
+  /** Folder-aware groups for a selection that spans conversations/folders. */
+  groups?: Array<{ from: string; uids: number[] }>
+  /** Total messages in the move, which can exceed uids.length across folders. */
+  count?: number
+}
+
+function refKey(ref: SelectionRef): string {
+  return selectionKeyFor(ref)
+}
+
+export function selectionKeyFor(message: Pick<MessageSummary, 'uid' | 'folderPath'>): string {
+  return `${message.folderPath}\u0000${message.uid}`
+}
+
+function refsForMessages(messages: MessageSummary[]): SelectionRef[] {
+  return messages.map((message) => ({
+    uid: message.uid,
+    folderPath: message.folderPath,
+    ...(message.accountId ? { accountId: message.accountId } : {})
+  }))
+}
+
+function uniqueSelectionRefs(refs: SelectionRef[]): SelectionRef[] {
+  const seen = new Set<string>()
+  const result: SelectionRef[] = []
+  for (const ref of refs) {
+    const key = refKey(ref)
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(ref)
+  }
+  return result
+}
+
+/** Fallback to uid-only state for callers/tests that predate folder-aware selection. */
+export function selectionIncludes(
+  selection: { selectedRefs: SelectionRef[]; selectedUids: number[] },
+  message: Pick<MessageSummary, 'uid' | 'folderPath'>
+): boolean {
+  if (selection.selectedRefs.length) {
+    return selection.selectedRefs.some(
+      (ref) => ref.uid === message.uid && ref.folderPath === message.folderPath
+    )
+  }
+  return selection.selectedUids.includes(message.uid)
+}
+
+function groupRefsByFolder(refs: SelectionRef[]): Array<{ folderPath: string; uids: number[] }> {
+  const groups = new Map<string, number[]>()
+  for (const ref of uniqueSelectionRefs(refs)) {
+    const list = groups.get(ref.folderPath) ?? []
+    list.push(ref.uid)
+    groups.set(ref.folderPath, list)
+  }
+  return [...groups].map(([folderPath, uids]) => ({ folderPath, uids }))
+}
+
+/** Attached PSTs are browsed in place, so filtering would rescan the file. */
+function effectiveListFilter(
+  target: Target | null,
+  filter: ListFilter,
+  archives: ArchiveInfo[]
+): ListFilter {
+  if (target?.kind === 'archive' && archives.find((a) => a.id === target.archiveId)?.mode === 'attach') {
+    return 'all'
+  }
+  return filter
+}
+
+function effectiveListSort(target: Target | null, sort: ListSort, archives: ArchiveInfo[]): ListSort {
+  if (target?.kind === 'archive' && archives.find((a) => a.id === target.archiveId)?.mode === 'attach') {
+    return 'newest'
+  }
+  return sort
+}
 
 interface MessageCacheEntry {
   messages: MessageSummary[]
@@ -86,7 +175,7 @@ function messageCacheKey(target: Target | null, filter: ListFilter, sort: ListSo
   if (target.kind === 'mail') {
     return `mail\u0000${target.accountId}\u0000${target.folderPath}\u0000${filter}\u0000${sort}`
   }
-  return `archive\u0000${target.archiveId}\u0000${target.folderPath}\u0000all\u0000newest`
+  return `archive\u0000${target.archiveId}\u0000${target.folderPath}\u0000${filter}\u0000${sort}`
 }
 
 function rememberMessages(
@@ -146,6 +235,8 @@ export interface Toast {
   action?: () => void
   key?: string
   sticky?: boolean
+  /** Auto-dismiss delay actually scheduled for this toast (absent when sticky). */
+  durationMs?: number
 }
 
 export interface ComposeDraft {
@@ -158,6 +249,8 @@ export interface ComposeDraft {
   mode: 'new' | 'reply' | 'replyAll' | 'forward'
   to: string
   cc: string
+  /** Blind recipients. Never rendered as a message header by the SMTP path. */
+  bcc?: string
   subject: string
   text: string
   inReplyTo?: string
@@ -166,6 +259,13 @@ export interface ComposeDraft {
   remoteAttachments: RemoteAttachmentRef[]
   /** Adds Disposition-Notification-To so the recipient is asked to confirm reading. */
   requestReadReceipt?: boolean
+  /**
+   * Asks the SMTP server for a delivery-status notification (DSN, RFC 3461).
+   * Servers that do not advertise DSN ignore the request.
+   */
+  requestDeliveryReceipt?: boolean
+  /** Name of the selected signature template, if any. */
+  signatureName?: string
   draftUid?: number
   draftFolderPath?: string
   source?: MessageDetail
@@ -226,9 +326,15 @@ interface State {
   total: number
   selectedUid: number | null
   selectedUids: number[]
+  /** Folder-aware selection; uids alone are not unique across folders. */
+  selectedRefs: SelectionRef[]
   selectionAnchor: number | null
   /** True when selection came from checkboxes/modifiers (show bulk UI, never auto-open). */
   bulkSelecting: boolean
+  /** Cross-folder conversation members for the current list (threading on). */
+  threadMembers: MessageSummary[]
+  /** Thread keys expanded inline in the message list. */
+  expandedThreads: string[]
   detail: MessageDetail | null
   loadingMessages: boolean
   /** True while an older page is being appended by loadMoreMessages(). */
@@ -256,13 +362,13 @@ interface State {
   compose: ComposeDraft | null
   draftSaving: boolean
   draftSyncError: string | null
-  move: { from: string; uids: number[]; suggestions: FolderSuggestion[] } | null
+  move: MoveSelection | null
   importState: ImportState
   llmBusy: boolean
   llmOutput: string
   llmKind: string | null
   needsReauth: Record<string, boolean>
-  lastMoveId: number | null
+  lastMoveIds: number[]
   expandedArchiveId: string | null
   archiveToRemove: ArchiveInfo | null
 
@@ -271,13 +377,16 @@ interface State {
   selectAccount(id: string): Promise<void>
   setFolders(folders: Folder[]): void
   selectTarget(target: Target): Promise<void>
-  openMessage(uid: number): Promise<void>
+  openMessage(uid: number, folderPath?: string): Promise<void>
   closeMessage(): void
-  toggleSelected(uid: number): void
+  toggleSelected(uid: number, folderPath?: string): void
+  selectMessages(messages: MessageSummary[], selected?: boolean): void
   selectRange(uid: number): void
   selectAllLoaded(): void
   startSelection(): void
   clearSelection(): void
+  toggleThreadExpanded(threadKey: string): void
+  loadThreadMembers(): Promise<void>
   reloadMessages(): Promise<void>
   loadMoreMessages(): Promise<void>
   runSearch(query: string): Promise<void>
@@ -303,6 +412,7 @@ interface State {
   openCompose(draft?: Partial<ComposeDraft>): void
   closeCompose(): void
   updateCompose(patch: Partial<ComposeDraft>): void
+  applySignature(name: string): void
   sendCompose(): Promise<boolean>
   sendReceipt(silent?: boolean): Promise<void>
   saveDraftToServer(silent?: boolean): Promise<void>
@@ -324,14 +434,18 @@ interface State {
   insertLlmReply(): void
   clearLlm(): void
   loadSubscriptions(): Promise<void>
+  openSenderMove(address: string): Promise<void>
+  actionSender(address: string, action: 'archive' | 'delete' | 'junk'): Promise<void>
   loadTags(): Promise<void>
   addTag(tag: string): Promise<void>
   removeTag(tag: string): Promise<void>
   setTagFilter(tag: string | null): Promise<void>
   loadPromotions(): Promise<void>
   unsubscribe(row: SubscriptionRow, method: 'oneClick' | 'mailto' | 'browser'): Promise<void>
-  reportJunk(uids?: number[]): Promise<void>
+  reportJunk(uids?: number[], action?: 'junk' | 'notJunk'): Promise<void>
+  reportNotJunk(uids?: number[]): Promise<void>
   emptyTrash(): Promise<void>
+  emptyJunk(): Promise<void>
   pickPst(): Promise<void>
   scanPst(path: string): Promise<void>
   startImport(mode: 'import' | 'attach', folders?: string[]): Promise<void>
@@ -354,9 +468,6 @@ interface State {
   dismissToast(id: number): void
   resolveToast(key: string): void
   handleEvent(channel: EventChannel, payload: any): void
-  checkForUpdates(): Promise<void>
-  downloadUpdate(): Promise<void>
-  installUpdate(): Promise<void>
 }
 
 const emptyImport: ImportState = {
@@ -381,10 +492,13 @@ function scheduleToastDismiss(
   kind: Toast['kind'],
   action: (() => void) | undefined,
   options: ToastOptions
-): void {
+): number | undefined {
   clearToastTimer(id)
-  if (options.sticky || action) return
-  const duration = options.durationMs ?? (kind === 'error' ? 9000 : 5000)
+  if (options.sticky) return undefined
+  // Toasts that carry an action (e.g. "Create rule") used to live forever and
+  // pile up in the corner. They now clear too, with a longer reading window.
+  const duration =
+    options.durationMs ?? (action ? 12_000 : kind === 'error' ? 9000 : 5000)
   toastTimers.set(
     id,
     setTimeout(() => {
@@ -392,9 +506,37 @@ function scheduleToastDismiss(
       useStore.getState().dismissToast(id)
     }, duration)
   )
+  return duration
 }
 let reloadSequence = 0
 const DRAFT_KEY_PREFIX = 'simplemail:draft:'
+const RULE_OFFER_PREFIX = 'rule-offer:'
+const RULE_OFFER_DISMISSED_KEY = 'simplemail:rule-offers-dismissed'
+
+function loadDismissedRuleOffers(): Set<string> {
+  try {
+    const raw = localStorage.getItem(RULE_OFFER_DISMISSED_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/** Remembers a declined rule offer so repeated moves never nag again. */
+function rememberRuleOfferDismissal(key: string): void {
+  try {
+    const dismissed = loadDismissedRuleOffers()
+    dismissed.add(key)
+    localStorage.setItem(RULE_OFFER_DISMISSED_KEY, JSON.stringify([...dismissed].slice(-200)))
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
+function isRuleOfferDismissed(key: string): boolean {
+  return loadDismissedRuleOffers().has(key)
+}
 
 function saveDraft(accountId: string, draft: ComposeDraft | null): void {
   try {
@@ -416,7 +558,8 @@ function loadDraft(accountId: string): ComposeDraft | null {
           ...parsed,
           accountId,
           attachments: parsed.attachments ?? [],
-          remoteAttachments: parsed.remoteAttachments ?? []
+          remoteAttachments: parsed.remoteAttachments ?? [],
+          bcc: parsed.bcc ?? ''
         }
       : null
   } catch {
@@ -476,6 +619,7 @@ function clearDraftSyncTimer(): void {
 function hasDraftContent(draft: ComposeDraft): boolean {
   return Boolean(
     draft.to.trim() ||
+      (draft.bcc ?? '').trim() ||
       draft.cc.trim() ||
       draft.subject.trim() ||
       draft.text.trim() ||
@@ -490,6 +634,20 @@ function newComposeSessionId(): string {
   } catch {
     return `${Date.now()}-${Math.random().toString(36).slice(2)}`
   }
+}
+
+function signatureSuffix(text: string): string {
+  return text.trim() ? `\n\n-- \n${text.trimEnd()}` : ''
+}
+
+function appendSignature(body: string, text: string): string {
+  const suffix = signatureSuffix(text)
+  return suffix ? `${body.trimEnd()}${suffix}` : body
+}
+
+function removeSignatureSuffix(body: string, text: string): string {
+  const suffix = signatureSuffix(text)
+  return suffix && body.endsWith(suffix) ? body.slice(0, -suffix.length) : body
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -509,8 +667,11 @@ export const useStore = create<State>((set, get) => ({
   total: 0,
   selectedUid: null,
   selectedUids: [],
+  selectedRefs: [],
   selectionAnchor: null,
   bulkSelecting: false,
+  threadMembers: [],
+  expandedThreads: [],
   detail: null,
   loadingMessages: false,
   loadingMoreMessages: false,
@@ -541,7 +702,7 @@ export const useStore = create<State>((set, get) => ({
   llmOutput: '',
   llmKind: null,
   needsReauth: {},
-  lastMoveId: null,
+  lastMoveIds: [],
   expandedArchiveId: null,
   archiveToRemove: null,
 
@@ -553,6 +714,7 @@ export const useStore = create<State>((set, get) => ({
       // Replace the condition instead of stacking a second copy. The timer is
       // restarted so the updated message gets the full reading time.
       clearToastTimer(existing.id)
+      const durationMs = scheduleToastDismiss(existing.id, kind, action, options)
       set((s) => ({
         toasts: s.toasts.map((t) =>
           t.id === existing.id
@@ -563,26 +725,28 @@ export const useStore = create<State>((set, get) => ({
                 actionLabel,
                 action,
                 key: options.key ?? t.key,
-                sticky: options.sticky ?? t.sticky
+                sticky: options.sticky ?? t.sticky,
+                durationMs
               }
             : t
         )
       }))
-      scheduleToastDismiss(existing.id, kind, action, options)
       return
     }
     const id = toastId++
+    const durationMs = scheduleToastDismiss(id, kind, action, options)
     set((s) => ({
       toasts: [
         ...s.toasts,
-        { id, kind, message, actionLabel, action, key: options.key, sticky: options.sticky }
+        { id, kind, message, actionLabel, action, key: options.key, sticky: options.sticky, durationMs }
       ]
     }))
-    scheduleToastDismiss(id, kind, action, options)
   },
 
   dismissToast(id) {
+    const toast = get().toasts.find((t) => t.id === id)
     clearToastTimer(id)
+    if (toast?.key?.startsWith(RULE_OFFER_PREFIX)) rememberRuleOfferDismissal(toast.key)
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
   },
 
@@ -685,8 +849,11 @@ export const useStore = create<State>((set, get) => ({
       detail: null,
       selectedUid: null,
       selectedUids: [],
+      selectedRefs: [],
       selectionAnchor: null,
       bulkSelecting: false,
+      threadMembers: [],
+      expandedThreads: [],
       mruFolders: loadMru(id),
       syncProgress: null,
       loadingMoreMessages: false,
@@ -727,17 +894,22 @@ export const useStore = create<State>((set, get) => ({
           ? 'everything'
           : 'this-archive'
         : 'this-account'
-    const cacheKey = messageCacheKey(target, get().listFilter, get().listSort)
+    const filter = effectiveListFilter(target, get().listFilter, get().archives)
+    const sort = effectiveListSort(target, get().listSort, get().archives)
+    const cacheKey = messageCacheKey(target, filter, sort)
     const cached = cacheKey ? get().messageCache[cacheKey] : undefined
     set({
       target,
       selectedUid: null,
       selectedUids: [],
+      selectedRefs: [],
       selectionAnchor: null,
       bulkSelecting: false,
       detail: null,
       messages: cached?.messages ?? [],
       total: cached?.total ?? 0,
+      threadMembers: [],
+      expandedThreads: [],
       search: '',
       searchScope,
       searching: false,
@@ -753,13 +925,13 @@ export const useStore = create<State>((set, get) => ({
 
   async reloadMessages() {
     const { target, search } = get()
-    const filter = get().listFilter
-    const sort = get().listSort
     const sequence = ++reloadSequence
     if (!target || target.kind === 'virtual') {
       set({ loadingMessages: false })
       return
     }
+    const filter = effectiveListFilter(target, get().listFilter, get().archives)
+    const sort = effectiveListSort(target, get().listSort, get().archives)
     const cacheKey = search.trim() ? null : messageCacheKey(target, filter, sort)
     set({ loadingMessages: true, loadingMoreMessages: false })
     try {
@@ -769,7 +941,12 @@ export const useStore = create<State>((set, get) => ({
           searchParams(target, get().searchScope, search, get().accountId)
         )) as { messages: MessageSummary[] }
         if (sequence !== reloadSequence) return
-        set({ messages: result.messages, total: result.messages.length, loadingMessages: false })
+        set({
+          messages: result.messages,
+          total: result.messages.length,
+          threadMembers: [],
+          loadingMessages: false
+        })
         get().clearSelection()
         return
       }
@@ -788,22 +965,43 @@ export const useStore = create<State>((set, get) => ({
               folderPath: target.folderPath,
               offset: 0,
               limit: 300,
-              filter: 'all' as const,
-              sort: 'newest' as const
+              filter,
+              sort
             }
       const result = (await invoke('mail:list', payload)) as { messages: MessageSummary[]; total: number }
       if (sequence !== reloadSequence) return
       const available = new Set(result.messages.map((m) => m.uid))
-      const selectedUids = get().selectedUids.filter((uid) => available.has(uid))
+      const targetFolder = target.folderPath
+      // Cross-folder refs stay selected; only refs in the reloaded folder are
+      // pruned when their message disappeared. uid-only legacy state is pruned
+      // the old way.
+      const currentRefs = get().selectedRefs
+      const selectedRefs = currentRefs.length
+        ? uniqueSelectionRefs(
+            currentRefs.filter((ref) => ref.folderPath !== targetFolder || available.has(ref.uid))
+          )
+        : []
+      const selectedUids = selectedRefs.length
+        ? [...new Set(selectedRefs.map((ref) => ref.uid))]
+        : currentRefs.length
+          ? []
+          : get().selectedUids.filter((uid) => available.has(uid))
       const currentUid = get().selectedUid
-      const selectedUid = currentUid && available.has(currentUid) ? currentUid : (selectedUids[0] ?? null)
+      const selectedUid =
+        currentUid &&
+        (available.has(currentUid) || selectedRefs.some((ref) => ref.uid === currentUid))
+          ? currentUid
+          : (selectedUids[0] ?? null)
+      const threading = get().settings.threading && target.kind === 'mail'
       set({
         messages: result.messages,
         total: result.total,
+        selectedRefs,
         selectedUids,
         selectedUid,
         bulkSelecting: selectedUids.length > 0 && get().bulkSelecting,
         detail: selectedUid ? get().detail : null,
+        threadMembers: [],
         loadingMessages: false,
         ...(cacheKey
           ? {
@@ -815,6 +1013,7 @@ export const useStore = create<State>((set, get) => ({
             }
           : {})
       })
+      if (threading) void get().loadThreadMembers()
     } catch (err) {
       if (sequence === reloadSequence) {
         set({ loadingMessages: false })
@@ -829,8 +1028,8 @@ export const useStore = create<State>((set, get) => ({
     if (get().loadingMessages || get().loadingMoreMessages || messages.length >= total) return
     const sequence = reloadSequence
     const offset = messages.length
-    const filter = get().listFilter
-    const sort = get().listSort
+    const filter = effectiveListFilter(target, get().listFilter, get().archives)
+    const sort = effectiveListSort(target, get().listSort, get().archives)
     const cacheKey = messageCacheKey(target, filter, sort)
     set({ loadingMoreMessages: true })
     try {
@@ -849,8 +1048,8 @@ export const useStore = create<State>((set, get) => ({
               folderPath: target.folderPath,
               offset,
               limit: 300,
-              filter: 'all' as const,
-              sort: 'newest' as const
+              filter,
+              sort
             }
       const result = (await invoke('mail:list', payload)) as {
         messages: MessageSummary[]
@@ -876,6 +1075,7 @@ export const useStore = create<State>((set, get) => ({
             }
           : {})
       })
+      if (get().settings.threading && target.kind === 'mail') void get().loadThreadMembers()
     } catch (err) {
       if (sequence === reloadSequence) set({ loadingMoreMessages: false })
       get().toast('error', errorMessage(err))
@@ -924,13 +1124,26 @@ export const useStore = create<State>((set, get) => ({
     if (!get().search.trim()) await get().reloadMessages()
   },
 
-  async openMessage(uid) {
+  async openMessage(uid, folderPath) {
     const target = get().target
     if (!target || target.kind === 'virtual') return
-    const summary = get().messages.find((m) => m.uid === uid)
+    const loaded = [...get().messages, ...get().threadMembers]
+    const summary =
+      (folderPath
+        ? loaded.find((message) => message.uid === uid && message.folderPath === folderPath)
+        : loaded.find((message) => message.uid === uid)) ??
+      loaded.find((message) => message.uid === uid)
+    const resolvedFolder = folderPath ?? summary?.folderPath ?? target.folderPath
     set({
       selectedUid: uid,
       selectedUids: [uid],
+      selectedRefs: [
+        {
+          uid,
+          folderPath: resolvedFolder,
+          ...(summary?.accountId && summary.accountId !== 'archive' ? { accountId: summary.accountId } : {})
+        }
+      ],
       selectionAnchor: uid,
       bulkSelecting: false,
       loadingDetail: true,
@@ -945,10 +1158,10 @@ export const useStore = create<State>((set, get) => ({
           ? {
               // Search and tag views can span accounts/folders; prefer the row's own.
               accountId: summary?.accountId || target.accountId,
-              folderPath: summary?.folderPath || target.folderPath,
+              folderPath: resolvedFolder,
               uid
             }
-          : { archiveId: target.archiveId, folderPath: target.folderPath, uid }
+          : { archiveId: target.archiveId, folderPath: resolvedFolder, uid }
       const detail = (await invoke('mail:get', payload)) as MessageDetail
       set({ detail, loadingDetail: false })
       if (
@@ -959,7 +1172,7 @@ export const useStore = create<State>((set, get) => ({
         void get().sendReceipt(true)
       }
       if (summary && !summary.flags.seen && target.kind === 'mail' && !summary.archiveId) {
-        void get().action('markRead', [uid], summary.folderPath)
+        void get().action('markRead', [uid], resolvedFolder)
       }
     } catch (err) {
       set({ loadingDetail: false })
@@ -971,23 +1184,74 @@ export const useStore = create<State>((set, get) => ({
     set({
       selectedUid: null,
       selectedUids: [],
+      selectedRefs: [],
       selectionAnchor: null,
       bulkSelecting: false,
       detail: null
     })
   },
 
-  toggleSelected(uid) {
+  toggleSelected(uid, folderPath) {
     set((state) => {
-      const next = state.selectedUids.includes(uid)
-        ? state.selectedUids.filter((u) => u !== uid)
-        : [...state.selectedUids, uid]
+      const resolvedFolder =
+        folderPath ??
+        [...state.messages, ...state.threadMembers, ...(state.detail ? [state.detail] : [])].find(
+          (message) => message.uid === uid
+        )?.folderPath ??
+        (state.target && state.target.kind !== 'virtual' ? state.target.folderPath : '')
+      const baseRefs = state.selectedRefs.length
+        ? state.selectedRefs
+        : refsForMessages(state.messages.filter((message) => state.selectedUids.includes(message.uid)))
+      const exists = baseRefs.some((ref) => ref.uid === uid && ref.folderPath === resolvedFolder)
+      const refs = exists
+        ? baseRefs.filter((ref) => !(ref.uid === uid && ref.folderPath === resolvedFolder))
+        : [...baseRefs, { uid, folderPath: resolvedFolder }]
+      const next = uniqueSelectionRefs(refs)
+      const selectedUids = [...new Set(next.map((ref) => ref.uid))]
+      const currentStillSelected =
+        state.selectedUid != null && selectedUids.includes(state.selectedUid)
       return {
-        selectedUids: next,
+        selectedRefs: next,
+        selectedUids,
         selectionAnchor: uid,
-        selectedUid: next.length ? uid : null,
+        selectedUid: next.length
+          ? exists
+            ? currentStillSelected
+              ? state.selectedUid
+              : (selectedUids[0] ?? null)
+            : uid
+          : null,
         bulkSelecting: next.length > 0,
         detail: next.length ? state.detail : null
+      }
+    })
+  },
+
+  selectMessages(messages, selected = true) {
+    set((state) => {
+      const baseRefs = state.selectedRefs.length
+        ? state.selectedRefs
+        : refsForMessages(state.messages.filter((message) => state.selectedUids.includes(message.uid)))
+      const keys = new Set(messages.map((message) => refKey({ uid: message.uid, folderPath: message.folderPath })))
+      const refs = selected
+        ? uniqueSelectionRefs([...baseRefs, ...refsForMessages(messages)])
+        : baseRefs.filter(
+            (ref) => !keys.has(refKey({ uid: ref.uid, folderPath: ref.folderPath }))
+          )
+      const selectedUids = [...new Set(refs.map((ref) => ref.uid))]
+      const currentStillSelected =
+        state.selectedUid != null && selectedUids.includes(state.selectedUid)
+      return {
+        selectedRefs: refs,
+        selectedUids,
+        selectionAnchor: messages[0]?.uid ?? state.selectionAnchor,
+        selectedUid: refs.length
+          ? currentStillSelected
+            ? state.selectedUid
+            : (messages[0]?.uid ?? selectedUids[0] ?? null)
+          : null,
+        bulkSelecting: refs.length > 0,
+        detail: refs.length ? state.detail : null
       }
     })
   },
@@ -998,11 +1262,21 @@ export const useStore = create<State>((set, get) => ({
       const from = state.messages.findIndex((m) => m.uid === anchor)
       const to = state.messages.findIndex((m) => m.uid === uid)
       if (from < 0 || to < 0) {
-        return { selectedUids: [uid], selectedUid: uid, selectionAnchor: uid, bulkSelecting: true }
+        const message = state.messages.find((m) => m.uid === uid)
+        const refs = message ? refsForMessages([message]) : []
+        return {
+          selectedRefs: refs,
+          selectedUids: refs.map((ref) => ref.uid),
+          selectedUid: uid,
+          selectionAnchor: uid,
+          bulkSelecting: true
+        }
       }
       const [lo, hi] = from <= to ? [from, to] : [to, from]
+      const refs = refsForMessages(state.messages.slice(lo, hi + 1))
       return {
-        selectedUids: state.messages.slice(lo, hi + 1).map((m) => m.uid),
+        selectedRefs: refs,
+        selectedUids: refs.map((ref) => ref.uid),
         selectedUid: uid,
         selectionAnchor: anchor,
         bulkSelecting: true,
@@ -1015,8 +1289,14 @@ export const useStore = create<State>((set, get) => ({
     set((state) => {
       const messages = state.messages
       if (!messages.length) return {}
+      const loaded =
+        state.target?.kind === 'mail' && state.threadMembers.length
+          ? [...messages, ...state.threadMembers]
+          : messages
+      const refs = uniqueSelectionRefs(refsForMessages(loaded))
       return {
-        selectedUids: messages.map((m) => m.uid),
+        selectedRefs: refs,
+        selectedUids: [...new Set(refs.map((ref) => ref.uid))],
         selectedUid: messages[0].uid,
         selectionAnchor: messages[0].uid,
         bulkSelecting: true,
@@ -1028,6 +1308,7 @@ export const useStore = create<State>((set, get) => ({
   startSelection() {
     set({
       bulkSelecting: true,
+      selectedRefs: [],
       selectedUids: [],
       selectedUid: null,
       selectionAnchor: null,
@@ -1035,9 +1316,58 @@ export const useStore = create<State>((set, get) => ({
     })
   },
 
+  toggleThreadExpanded(threadKey) {
+    set((state) => ({
+      expandedThreads: state.expandedThreads.includes(threadKey)
+        ? state.expandedThreads.filter((key) => key !== threadKey)
+        : [...state.expandedThreads, threadKey]
+    }))
+  },
+
+  async loadThreadMembers() {
+    const { target, settings, messages, search } = get()
+    if (!target || target.kind !== 'mail' || !settings.threading || search.trim()) {
+      if (get().threadMembers.length) set({ threadMembers: [] })
+      return
+    }
+    const keys = [...new Set(messages.map((message) => message.threadKey).filter(Boolean))] as string[]
+    if (!keys.length) {
+      set({ threadMembers: [] })
+      return
+    }
+    const sequence = reloadSequence
+    const accountId = target.accountId
+    const collected: MessageSummary[] = []
+    try {
+      // Keep IPC payloads bounded; a long list may contain hundreds of keys.
+      for (let index = 0; index < keys.length; index += 200) {
+        const result = (await invoke('mail:threads', {
+          accountId,
+          threadKeys: keys.slice(index, index + 200),
+          excludeFolderPath: target.folderPath
+        })) as { messages?: MessageSummary[] }
+        collected.push(...(result.messages ?? []))
+      }
+      if (reloadSequence !== sequence || get().target !== target) return
+      const seen = new Set<string>()
+      const threadMembers: MessageSummary[] = []
+      for (const message of collected) {
+        if (message.accountId !== accountId) continue
+        const key = refKey({ uid: message.uid, folderPath: message.folderPath })
+        if (seen.has(key)) continue
+        seen.add(key)
+        threadMembers.push(message)
+      }
+      set({ threadMembers })
+    } catch {
+      if (reloadSequence === sequence) set({ threadMembers: [] })
+    }
+  },
+
   clearSelection() {
     set({
       selectedUids: [],
+      selectedRefs: [],
       selectedUid: null,
       selectionAnchor: null,
       bulkSelecting: false,
@@ -1101,8 +1431,10 @@ export const useStore = create<State>((set, get) => ({
             messages: [],
             selectedUid: null,
             selectedUids: [],
+            selectedRefs: [],
             selectionAnchor: null,
             bulkSelecting: false,
+            threadMembers: [],
             detail: null
           })
           await get().reloadMessages()
@@ -1178,6 +1510,14 @@ export const useStore = create<State>((set, get) => ({
         llmKeySet: result.llmKeySet,
         ...(result.oauthSecretsSet ? { oauthSecretsSet: result.oauthSecretsSet } : {})
       })
+      if ('threading' in patch) {
+        const target = get().target
+        if (get().settings.threading && target?.kind === 'mail' && !get().search.trim()) {
+          void get().loadThreadMembers()
+        } else {
+          set({ threadMembers: [], expandedThreads: [] })
+        }
+      }
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
@@ -1210,6 +1550,7 @@ export const useStore = create<State>((set, get) => ({
       mode: 'new',
       to: '',
       cc: '',
+      bcc: '',
       subject: '',
       text: '',
       attachments: [],
@@ -1283,6 +1624,13 @@ export const useStore = create<State>((set, get) => ({
       sessionId: newComposeSessionId(),
       dirty: false
     }
+    const defaultSignature = get().settings.signatureTemplates.find(
+      (template) => template.name === get().settings.defaultSignature
+    )
+    if (defaultSignature && signatureSuffix(defaultSignature.text)) {
+      next.text = appendSignature(next.text, defaultSignature.text)
+      next.signatureName = defaultSignature.name
+    }
     set({ compose: next, draftSaving: false, draftSyncError: null })
     saveDraft(accountId, next)
   },
@@ -1310,6 +1658,20 @@ export const useStore = create<State>((set, get) => ({
     }, DRAFT_SYNC_DEBOUNCE_MS)
   },
 
+  applySignature(name) {
+    const compose = get().compose
+    if (!compose) return
+    const templates = get().settings.signatureTemplates
+    const current = templates.find((template) => template.name === compose.signatureName)
+    const next = templates.find((template) => template.name === name)
+    let text = current ? removeSignatureSuffix(compose.text, current.text) : compose.text
+    if (next) text = appendSignature(text, next.text)
+    get().updateCompose({
+      text,
+      signatureName: next ? next.name : undefined
+    })
+  },
+
   async saveDraftToServer(silent = false) {
     clearDraftSyncTimer()
     const snapshot = get().compose
@@ -1330,10 +1692,14 @@ export const useStore = create<State>((set, get) => ({
           cc: active.cc
             ? active.cc.split(/[,;]/).map((value) => value.trim()).filter(Boolean)
             : undefined,
+          bcc: active.bcc
+            ? active.bcc.split(/[,;]/).map((value) => value.trim()).filter(Boolean)
+            : undefined,
           subject: active.subject,
           text: active.text,
           attachmentPaths: active.attachments,
-          remoteAttachments: active.remoteAttachments
+          remoteAttachments: active.remoteAttachments,
+          requestReadReceipt: Boolean(active.requestReadReceipt)
         })) as { uid?: number; folderPath: string }
         const current = get().compose
         if (
@@ -1380,6 +1746,7 @@ export const useStore = create<State>((set, get) => ({
     const accountId = detail.accountId || get().accountId
     if (!accountId) return
     const cc = parseAddressList(detail.headers['cc']?.[0])
+    const bcc = parseAddressList(detail.headers['bcc']?.[0])
     const documents = partitionAttachments(detail.attachments).documents.map((attachment) => ({
       accountId,
       folderPath: detail.folderPath,
@@ -1396,12 +1763,14 @@ export const useStore = create<State>((set, get) => ({
       mode: 'new',
       to: detail.to.map((address) => address.address).join(', '),
       cc: cc.map((address) => address.address).join(', '),
+      bcc: bcc.map((address) => address.address).join(', '),
       subject: detail.subject,
       text: detail.text ?? detail.snippet,
       attachments: [],
       remoteAttachments: detail.archiveId ? [] : documents,
       draftUid: detail.uid,
       draftFolderPath: detail.folderPath,
+      ...(detail.readReceipt?.requested ? { requestReadReceipt: true } : {}),
       source: detail
     }
     set({ compose, draftSaving: false, draftSyncError: null })
@@ -1419,12 +1788,15 @@ export const useStore = create<State>((set, get) => ({
         accountId,
         to: compose.to.split(/[,;]/).map((s) => s.trim()).filter(Boolean),
         cc: compose.cc ? compose.cc.split(/[,;]/).map((s) => s.trim()).filter(Boolean) : undefined,
+        bcc: compose.bcc ? compose.bcc.split(/[,;]/).map((s) => s.trim()).filter(Boolean) : undefined,
         subject: compose.subject,
         text: compose.text,
         inReplyTo: compose.inReplyTo,
         references: compose.references,
         attachmentPaths: compose.attachments,
         remoteAttachments: compose.remoteAttachments,
+        requestReadReceipt: Boolean(compose.requestReadReceipt),
+        requestDeliveryReceipt: Boolean(compose.requestDeliveryReceipt),
         draftUid: compose.draftUid,
         draftFolderPath: compose.draftFolderPath
       })
@@ -1450,40 +1822,59 @@ export const useStore = create<State>((set, get) => ({
     const effectiveAccount =
       detail?.accountId && detail.accountId !== 'archive' ? detail.accountId : target.accountId
     const currentUid = get().selectedUid
-    const selected =
-      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
-    if (!selected.length) return
+    const refs = uids
+      ? uniqueSelectionRefs(uids.map((uid) => ({ uid, folderPath: effectiveFolder })))
+      : get().selectedRefs.length
+        ? get().selectedRefs
+        : get().selectedUids.length
+          ? uniqueSelectionRefs(get().selectedUids.map((uid) => ({ uid, folderPath: effectiveFolder })))
+          : currentUid != null
+            ? [{ uid: currentUid, folderPath: effectiveFolder }]
+            : []
+    if (!refs.length) return
+    const selected = [...new Set(refs.map((ref) => ref.uid))]
+    const total = refs.length
     if (
       (action === 'delete' || action === 'archive') &&
-      selected.length > 50 &&
-      !window.confirm(`Move ${selected.length} messages?`)
+      total > 50 &&
+      !window.confirm(`Move ${total} messages?`)
     ) {
       return
     }
     try {
-      const result = (await invoke('mail:action', {
-        accountId: effectiveAccount,
-        folderPath: effectiveFolder,
-        uids: selected,
-        action
-      })) as { moveId?: number; moved?: number; queued?: boolean }
+      const groups = groupRefsByFolder(refs)
+      const moveIds: number[] = []
+      let moved = 0
+      let queued = false
+      for (const group of groups) {
+        const result = (await invoke('mail:action', {
+          accountId: effectiveAccount,
+          folderPath: group.folderPath,
+          uids: group.uids,
+          action
+        })) as { moveId?: number; moved?: number; queued?: boolean }
+        if (result.moveId) moveIds.push(result.moveId)
+        moved += result.moved ?? group.uids.length
+        queued = queued || Boolean(result.queued)
+      }
       if (action === 'delete' || action === 'archive') {
         set({
           selectedUids: [],
+          selectedRefs: [],
           selectedUid: null,
           selectionAnchor: null,
           bulkSelecting: false,
           detail: null,
-          lastMoveId: result.moveId ?? null
+          lastMoveIds: moveIds
         })
-        if (result.queued) {
-          get().toast('info', `Offline: ${selected.length} action${selected.length === 1 ? '' : 's'} queued`)
+        if (queued) {
+          get().toast('info', `Offline: ${total} action${total === 1 ? '' : 's'} queued`)
         } else {
           get().toast(
             'success',
-            `${action === 'archive' ? 'Archived' : 'Deleted'} ${selected.length} message${selected.length === 1 ? '' : 's'}`,
-            result.moveId ? 'Undo' : undefined,
-            result.moveId ? () => void get().undoLastMove() : undefined
+            `${action === 'archive' ? 'Archived' : 'Deleted'} ${moved} message${moved === 1 ? '' : 's'}`,
+            moveIds.length ? 'Undo' : undefined,
+            moveIds.length ? () => void get().undoLastMove() : undefined
           )
         }
       } else {
@@ -1497,9 +1888,15 @@ export const useStore = create<State>((set, get) => ({
                 : action === 'unstar'
                   ? { flagged: false }
                   : {}
+        const refSet = new Set(refs.map((ref) => refKey(ref)))
         set((state) => ({
           messages: state.messages.map((message) =>
-            selected.includes(message.uid)
+            refSet.has(refKey({ uid: message.uid, folderPath: message.folderPath }))
+              ? { ...message, flags: { ...message.flags, ...flagPatch } }
+              : message
+          ),
+          threadMembers: state.threadMembers.map((message) =>
+            refSet.has(refKey({ uid: message.uid, folderPath: message.folderPath }))
               ? { ...message, flags: { ...message.flags, ...flagPatch } }
               : message
           ),
@@ -1521,16 +1918,28 @@ export const useStore = create<State>((set, get) => ({
       get().toast('info', 'Read state is read-only for imported archives')
       return
     }
-    const currentUid = get().selectedUid
-    const selected =
-      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
+    const explicit = uids
+    const refs = explicit
+      ? uniqueSelectionRefs(
+          explicit.map((uid) => ({ uid, folderPath: get().detail?.folderPath ?? target.folderPath }))
+        )
+      : get().selectedRefs.length
+        ? get().selectedRefs
+        : []
+    const selected = explicit ?? (refs.length ? refs.map((ref) => ref.uid) : get().selectedUids)
     if (!selected.length) return
-    const selectedMessages = get().messages.filter((message) => selected.includes(message.uid))
+    const loaded = [...get().messages, ...get().threadMembers]
+    const selectedMessages = loaded.filter((message) =>
+      refs.length
+        ? refs.some((ref) => ref.uid === message.uid && ref.folderPath === message.folderPath)
+        : selected.includes(message.uid)
+    )
     const allRead =
       selectedMessages.length > 0
         ? selectedMessages.every((message) => message.flags.seen)
         : Boolean(get().detail && selected.includes(get().detail!.uid) && get().detail!.flags.seen)
-    await get().action(allRead ? 'markUnread' : 'markRead', selected, get().detail?.folderPath)
+    if (explicit) await get().action(allRead ? 'markUnread' : 'markRead', explicit, get().detail?.folderPath)
+    else await get().action(allRead ? 'markUnread' : 'markRead')
   },
 
   async toggleStar(uids) {
@@ -1539,16 +1948,28 @@ export const useStore = create<State>((set, get) => ({
       get().toast('info', 'Stars are read-only for imported archives')
       return
     }
-    const currentUid = get().selectedUid
-    const selected =
-      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
+    const explicit = uids
+    const refs = explicit
+      ? uniqueSelectionRefs(
+          explicit.map((uid) => ({ uid, folderPath: get().detail?.folderPath ?? target.folderPath }))
+        )
+      : get().selectedRefs.length
+        ? get().selectedRefs
+        : []
+    const selected = explicit ?? (refs.length ? refs.map((ref) => ref.uid) : get().selectedUids)
     if (!selected.length) return
-    const selectedMessages = get().messages.filter((message) => selected.includes(message.uid))
+    const loaded = [...get().messages, ...get().threadMembers]
+    const selectedMessages = loaded.filter((message) =>
+      refs.length
+        ? refs.some((ref) => ref.uid === message.uid && ref.folderPath === message.folderPath)
+        : selected.includes(message.uid)
+    )
     const allFlagged =
       selectedMessages.length > 0
         ? selectedMessages.every((message) => message.flags.flagged)
         : Boolean(get().detail && selected.includes(get().detail!.uid) && get().detail!.flags.flagged)
-    await get().action(allFlagged ? 'unstar' : 'star', selected, get().detail?.folderPath)
+    if (explicit) await get().action(allFlagged ? 'unstar' : 'star', explicit, get().detail?.folderPath)
+    else await get().action(allFlagged ? 'unstar' : 'star')
   },
 
   async markAllRead() {
@@ -1570,45 +1991,62 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async reportJunk(uids) {
+  async reportJunk(uids, action = 'junk') {
     const target = get().target
     if (!target || target.kind !== 'mail') {
       get().toast('info', 'Archived mail stays in its archive')
       return
     }
-    const junk = get().folders.find((folder) => folder.specialUse === 'junk')
-    if (!junk) {
-      get().toast('error', 'This account has no Junk folder')
-      return
-    }
-    const currentUid = get().selectedUid
-    const selected =
-      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
-    if (!selected.length) return
-    if (selected.length > 50 && !window.confirm(`Move ${selected.length} messages to Junk?`)) return
+    const effectiveFolder = get().detail?.folderPath ?? target.folderPath
+    const refs = uids
+      ? uniqueSelectionRefs(uids.map((uid) => ({ uid, folderPath: effectiveFolder })))
+      : get().selectedRefs.length
+        ? get().selectedRefs
+        : get().selectedUids.length
+          ? uniqueSelectionRefs(get().selectedUids.map((uid) => ({ uid, folderPath: effectiveFolder })))
+          : get().selectedUid != null
+            ? [{ uid: get().selectedUid!, folderPath: effectiveFolder }]
+            : []
+    if (!refs.length) return
+    const destination = action === 'junk' ? 'Junk' : 'Inbox'
+    if (refs.length > 50 && !window.confirm(`Move ${refs.length} messages to ${destination}?`)) return
     try {
-      await invoke('mail:move', {
-        accountId: target.accountId,
-        from: target.folderPath,
-        to: junk.path,
-        uids: selected,
-        confirm: true
-      })
+      let moved = 0
+      let queued = false
+      for (const group of groupRefsByFolder(refs)) {
+        const result = (await invoke('mail:junk', {
+          accountId: target.accountId,
+          folderPath: group.folderPath,
+          uids: group.uids,
+          action
+        })) as { moved: number; queued?: boolean }
+        moved += result.moved
+        queued = queued || Boolean(result.queued)
+      }
       set({
           selectedUids: [],
+          selectedRefs: [],
           selectedUid: null,
           selectionAnchor: null,
           bulkSelecting: false,
           detail: null
         })
       get().toast(
-        'success',
-        `Moved ${selected.length} message${selected.length === 1 ? '' : 's'} to Junk`
+        queued ? 'info' : 'success',
+        queued
+          ? `Offline: ${moved} junk action${moved === 1 ? '' : 's'} queued`
+          : action === 'junk'
+            ? `Moved ${moved} message${moved === 1 ? '' : 's'} to Junk`
+            : `Moved ${moved} message${moved === 1 ? '' : 's'} out of Junk`
       )
       await get().reloadMessages()
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
+  },
+
+  async reportNotJunk(uids) {
+    await get().reportJunk(uids, 'notJunk')
   },
 
   async emptyTrash() {
@@ -1629,6 +2067,7 @@ export const useStore = create<State>((set, get) => ({
       }
       set({
         selectedUids: [],
+        selectedRefs: [],
         selectedUid: null,
         selectionAnchor: null,
         bulkSelecting: false,
@@ -1649,23 +2088,79 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  async emptyJunk() {
+    const target = get().target
+    if (!target || target.kind !== 'mail') return
+    const folder = get().folders.find((f) => f.path === target.folderPath)
+    if (folder?.specialUse !== 'junk') return
+    if (
+      !window.confirm(
+        'Permanently delete every message in Junk? This cannot be undone and is not covered by Undo.'
+      )
+    ) {
+      return
+    }
+    try {
+      const result = (await invoke('mail:emptyJunk', { accountId: target.accountId })) as {
+        deleted: number
+      }
+      set({
+        selectedUids: [],
+        selectedRefs: [],
+        selectedUid: null,
+        selectionAnchor: null,
+        bulkSelecting: false,
+        detail: null
+      })
+      get().toast(
+        'success',
+        result.deleted === 0 ? 'Junk was already empty' : `Permanently deleted ${result.deleted} message${result.deleted === 1 ? '' : 's'}`
+      )
+      await get().reloadMessages()
+      const accountId = get().accountId
+      if (accountId) {
+        const folders = ((await invoke('mail:folders', { accountId })) as Folder[]) ?? []
+        get().setFolders(folders)
+      }
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
   async openMove(uids) {
     const target = get().target
     if (!target || target.kind !== 'mail') {
       get().toast('info', 'Archived mail stays in its archive')
       return
     }
-    const currentUid = get().selectedUid
-    const selected =
-      uids ?? (get().selectedUids.length ? get().selectedUids : currentUid != null ? [currentUid] : [])
-    if (!selected.length) return
+    const effectiveFolder = get().detail?.folderPath ?? target.folderPath
+    const refs = uids
+      ? uniqueSelectionRefs(uids.map((uid) => ({ uid, folderPath: effectiveFolder })))
+      : get().selectedRefs.length
+        ? get().selectedRefs
+        : get().selectedUids.length
+          ? uniqueSelectionRefs(get().selectedUids.map((uid) => ({ uid, folderPath: effectiveFolder })))
+          : get().selectedUid != null
+            ? [{ uid: get().selectedUid!, folderPath: effectiveFolder }]
+            : []
+    if (!refs.length) return
+    const groups = groupRefsByFolder(refs)
+    const primary = groups.find((group) => group.folderPath === target.folderPath) ?? groups[0]
     try {
       const suggestions = (await invoke('sort:suggest', {
         accountId: target.accountId,
-        folderPath: target.folderPath,
-        uids: selected
+        folderPath: primary.folderPath,
+        uids: primary.uids
       })) as FolderSuggestion[]
-      set({ move: { from: target.folderPath, uids: selected, suggestions } })
+      set({
+        move: {
+          from: primary.folderPath,
+          uids: primary.uids,
+          groups: groups.map((group) => ({ from: group.folderPath, uids: group.uids })),
+          count: refs.length,
+          suggestions
+        }
+      })
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
@@ -1679,32 +2174,50 @@ export const useStore = create<State>((set, get) => ({
     const target = get().target
     const move = get().move
     if (!target || target.kind !== 'mail' || !move) return
+    const allGroups = move.groups?.length ? move.groups : [{ from: move.from, uids: move.uids }]
+    // A cross-folder thread can already contain messages in the destination.
+    const groups = allGroups.filter((group) => group.from !== to)
+    if (!groups.length) {
+      set({ move: null })
+      get().toast('info', 'Those messages are already in that folder')
+      return
+    }
+    const total = groups.reduce((sum, group) => sum + group.uids.length, 0)
     try {
-      const result = (await invoke('mail:move', {
-        accountId: target.accountId,
-        from: move.from,
-        to,
-        uids: move.uids,
-        confirm: move.uids.length > 50
-      })) as { moveId: number; count: number; queued: boolean }
+      let moved = 0
+      let queued = false
+      const moveIds: number[] = []
+      for (const group of groups) {
+        const result = (await invoke('mail:move', {
+          accountId: target.accountId,
+          from: group.from,
+          to,
+          uids: group.uids,
+          confirm: total > 50
+        })) as { moveId: number; count: number; queued: boolean }
+        moved += result.count
+        queued = queued || result.queued
+        if (result.moveId) moveIds.push(result.moveId)
+      }
       set({
         move: null,
-        lastMoveId: result.moveId || null,
+        lastMoveIds: moveIds,
         selectedUids: [],
+        selectedRefs: [],
         selectedUid: null,
         selectionAnchor: null,
         bulkSelecting: false,
         detail: null
       })
-      if (!result.queued) get().recordMruFolder(to)
-      if (result.queued) {
-        get().toast('info', `Offline: ${result.count} action(s) queued`)
+      if (!queued) get().recordMruFolder(to)
+      if (queued) {
+        get().toast('info', `Offline: ${moved} action(s) queued`)
       } else {
         get().toast(
           'success',
-          `Moved ${result.count} message${result.count === 1 ? '' : 's'}`,
-          result.moveId ? 'Undo' : undefined,
-          result.moveId ? () => void get().undoLastMove() : undefined
+          `Moved ${moved} message${moved === 1 ? '' : 's'}`,
+          moveIds.length ? 'Undo' : undefined,
+          moveIds.length ? () => void get().undoLastMove() : undefined
         )
       }
       await get().reloadMessages()
@@ -1714,12 +2227,14 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async undoLastMove() {
-    const id = get().lastMoveId
+    const ids = get().lastMoveIds
     const accountId = get().accountId
-    if (!id || !accountId) return
+    if (!ids.length || !accountId) return
     try {
-      await invoke('mail:undoMove', { accountId, moveId: id })
-      set({ lastMoveId: null })
+      for (const id of ids) {
+        await invoke('mail:undoMove', { accountId, moveId: id })
+      }
+      set({ lastMoveIds: [] })
       get().toast('success', 'Move undone')
       await get().reloadMessages()
     } catch (err) {
@@ -1849,7 +2364,80 @@ export const useStore = create<State>((set, get) => ({
     if (!accountId) return
     try {
       const rows = (await invoke('sort:subscriptions', { accountId })) as SubscriptionRow[]
-      set({ subscriptions: rows, view: 'subscriptions' })
+      set({ subscriptions: Array.isArray(rows) ? rows : [], view: 'subscriptions' })
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async openSenderMove(address) {
+    const accountId = get().accountId
+    if (!accountId) return
+    try {
+      const messages = (await invoke('sort:senderMessages', { accountId, address })) as MessageSummary[]
+      if (!messages.length) {
+        get().toast('info', 'No cached messages remain for this sender')
+        return
+      }
+      const groups = groupRefsByFolder(refsForMessages(messages)).map((group) => ({
+        from: group.folderPath,
+        uids: group.uids
+      }))
+      const target = get().target
+      const primary =
+        groups.find((group) => target && target.kind !== 'virtual' && group.from === target.folderPath) ??
+        groups[0]
+      const suggestions = (await invoke('sort:suggest', {
+        accountId,
+        folderPath: primary.from,
+        uids: primary.uids
+      })) as FolderSuggestion[]
+      set({
+        move: {
+          from: primary.from,
+          uids: primary.uids,
+          groups,
+          count: messages.length,
+          suggestions
+        }
+      })
+    } catch (err) {
+      get().toast('error', errorMessage(err))
+    }
+  },
+
+  async actionSender(address, action) {
+    const accountId = get().accountId
+    if (!accountId) return
+    const label = action === 'archive' ? 'Archive' : action === 'delete' ? 'Delete' : 'Report junk for'
+    try {
+      const messages = (await invoke('sort:senderMessages', { accountId, address })) as MessageSummary[]
+      if (!messages.length) {
+        get().toast('info', 'No cached messages remain for this sender')
+        return
+      }
+      if (!window.confirm(`${label} ${messages.length} message${messages.length === 1 ? '' : 's'} from ${address}?`)) {
+        return
+      }
+      const moveIds: number[] = []
+      for (const group of groupRefsByFolder(refsForMessages(messages))) {
+        const result = (await invoke(
+          action === 'junk' ? 'mail:junk' : 'mail:action',
+          action === 'junk'
+            ? { accountId, folderPath: group.folderPath, uids: group.uids, action: 'junk' }
+            : { accountId, folderPath: group.folderPath, uids: group.uids, action }
+        )) as { moveId?: number; moved?: number }
+        if (result.moveId) moveIds.push(result.moveId)
+      }
+      set({ lastMoveIds: moveIds })
+      get().toast(
+        'success',
+        `${label === 'Report junk for' ? 'Moved' : `${label}d`} ${messages.length} message${messages.length === 1 ? '' : 's'}${action === 'junk' ? ' to Junk' : ''}`,
+        moveIds.length ? 'Undo' : undefined,
+        moveIds.length ? () => void get().undoLastMove() : undefined
+      )
+      await get().loadSubscriptions()
+      if (get().target?.kind === 'mail') await get().reloadMessages()
     } catch (err) {
       get().toast('error', errorMessage(err))
     }
@@ -2202,37 +2790,6 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async checkForUpdates() {
-    try {
-      await invoke('updates:check', {})
-    } catch (err) {
-      get().toast('error', errorMessage(err))
-    }
-  },
-
-  async downloadUpdate() {
-    try {
-      await invoke('updates:download', {})
-    } catch (err) {
-      get().toast('error', errorMessage(err))
-    }
-  },
-
-  async installUpdate() {
-    clearDraftSyncTimer()
-    const compose = get().compose
-    try {
-      // Protect both parts of draft state before the app process restarts:
-      // the local copy is immediate, and the server copy is flushed if possible.
-      if (compose) saveDraft(compose.accountId, compose)
-      if (compose && hasDraftContent(compose)) await get().saveDraftToServer(true)
-      else await draftSyncChain
-      await invoke('updates:install', {})
-    } catch (err) {
-      get().toast('error', errorMessage(err))
-    }
-  },
-
   handleEvent(channel, payload) {
     const state = get()
     switch (channel) {
@@ -2250,6 +2807,9 @@ export const useStore = create<State>((set, get) => ({
         }
         break
       }
+      case 'mail:new-arrival':
+        if (payload?.attention && get().settings.newMailSound) playNewMailChime()
+        break
       case 'mail:sync-progress': {
         const eventAccount = payload?.accountId as string | undefined
         if (eventAccount) get().resolveToast(`sync-error:${eventAccount}`)
@@ -2284,6 +2844,30 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'mail:classification-progress':
         break
+      case 'sort:rule-offer': {
+        const accountId = String(payload?.accountId ?? '')
+        const matchValue = String(payload?.matchValue ?? '')
+        const targetFolder = String(payload?.targetFolder ?? '')
+        const count = Number(payload?.count ?? 0)
+        if (!accountId || !matchValue || !targetFolder) break
+        const key = `${RULE_OFFER_PREFIX}${accountId}:${matchValue}:${targetFolder}`
+        if (isRuleOfferDismissed(key)) break
+        state.toast(
+          'info',
+          `You have filed ${count} messages from ${matchValue} into ${targetFolder}. Create a rule to do it automatically?`,
+          'Create rule',
+          () => {
+            void invoke('rules:create', { accountId, matchType: 'sender', matchValue, targetFolder })
+              .then(() => {
+                get().resolveToast(key)
+                get().toast('success', `Rule created: ${matchValue} → ${targetFolder}`)
+              })
+              .catch((err) => get().toast('error', `Could not create rule: ${errorMessage(err)}`))
+          },
+          { key }
+        )
+        break
+      }
       case 'auth:needs-reauth':
         set((s) => ({ needsReauth: { ...s.needsReauth, [payload.accountId]: true } }))
         state.toast('error', payload.message ?? 'Sign in again', 'Re-sign in', () => {
@@ -2352,9 +2936,6 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'llm:chunk':
         set((s) => ({ llmOutput: s.llmOutput + (payload?.text ?? '') }))
-        break
-      case 'update:status':
-        set((s) => ({ info: s.info ? { ...s.info, updateStatus: payload } : s.info }))
         break
       default:
         break

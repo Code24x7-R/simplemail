@@ -243,7 +243,7 @@ export function Sidebar() {
                               : '▢'}
                 </span>
                 <span className="flex-1 truncate" title={folder.path}>{SPECIAL_LABEL[folder.specialUse] || folder.name}</span>
-                {folder.unread ? (
+                {folder.unread && folder.specialUse !== 'junk' ? (
                   <span className="rounded-full bg-blue-700 px-1.5 text-[10px] font-semibold text-white">
                     {folder.unread}
                   </span>

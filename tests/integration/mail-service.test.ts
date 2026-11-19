@@ -17,12 +17,13 @@ import { mainSanitizer } from '@main/html/sanitizer'
 import type { SettingsStore } from '@main/settings-store'
 import { defaultSettings } from '@shared/settings'
 import { fixedClock, webRandom } from '@shared/runtime'
-import type { Account } from '@shared/types'
+import type { Account, NewMailNotice } from '@shared/types'
 
 const TOKEN = 'demo-token'
 const EMAIL = 'demo@simplemail.test'
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 const events: Array<{ channel: string; payload: unknown }> = []
+const newMailNotices: NewMailNotice[] = []
 
 let db: ReturnType<typeof openDatabase>
 let repo: Repository
@@ -72,7 +73,7 @@ beforeAll(async () => {
   }
   const imapStarted = await imap.start()
   imapPort = imapStarted.port
-  smtp = new MockSmtpServer(EMAIL)
+  smtp = new MockSmtpServer(EMAIL, { deliveryReceipts: true })
   smtp.setToken(TOKEN)
   const smtpStarted = await smtp.start()
   smtpPort = smtpStarted.port
@@ -105,6 +106,7 @@ beforeAll(async () => {
     openExternal: async () => {},
     inlineCache,
     demoToken: TOKEN,
+    onNewMail: (notice) => newMailNotices.push(notice),
     reconnectDelaysMs: [20]
   })
   account = await mail.ensureDemoAccount(EMAIL, TOKEN)
@@ -322,6 +324,11 @@ describe('classification and subscriptions', () => {
     expect(result.ok).toBe(true)
     expect(smtp.messages.length).toBe(before + 1)
     expect(smtp.messages.at(-1)?.to).toContain('unsub@list.test')
+    // Regression: the recorded request must surface on the subscriptions row, otherwise
+    // the view keeps showing the list as subscribed and the toggle does nothing.
+    const after = mail.subscriptions(account.id)
+    expect(after.find((r) => r.address === 'news@list.test')?.requestedAt).toBeTypeOf('number')
+    expect(after.find((r) => r.address !== 'news@list.test' && r.requestedAt)).toBeUndefined()
   })
 
   it('refuses to unsubscribe from a suspicious message', async () => {
@@ -363,6 +370,49 @@ describe('sending', () => {
       text: 'Ordinary mail'
     })
     expect(smtp.messages.at(-1)!.raw.toString()).not.toContain('Disposition-Notification-To')
+  })
+
+  it('requests a delivery receipt only when the compose option is set', async () => {
+    await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'Delivery receipt',
+      text: 'Notify me',
+      requestDeliveryReceipt: true
+    })
+    expect(smtp.messages.at(-1)?.dsn).toEqual({
+      ret: 'HDRS',
+      notify: ['SUCCESS', 'FAILURE', 'DELAY']
+    })
+
+    await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'No delivery receipt',
+      text: 'Quiet'
+    })
+    expect(smtp.messages.at(-1)?.dsn).toBeUndefined()
+  })
+
+  it('delivers to Bcc recipients without exposing them in the message', async () => {
+    await mail.sendMessage(account.id, {
+      to: ['alice@friend.test'],
+      cc: ['carol@friend.test'],
+      bcc: ['hidden@friend.test', 'audit@friend.test'],
+      subject: 'Blind copy',
+      text: 'Hidden recipients only'
+    })
+    const last = smtp.messages.at(-1)!
+    expect(last.envelopeTo).toEqual(
+      expect.arrayContaining([
+        'alice@friend.test',
+        'carol@friend.test',
+        'hidden@friend.test',
+        'audit@friend.test'
+      ])
+    )
+    const raw = last.raw.toString()
+    expect(raw).not.toMatch(/^Bcc:/im)
+    expect(raw).not.toContain('hidden@friend.test')
+    expect(raw).not.toContain('audit@friend.test')
   })
 
   it('rejects invalid recipients before touching the network', async () => {
@@ -509,6 +559,18 @@ describe('drafts and forwarded attachments', () => {
     const raw = smtp.messages.at(-1)!.raw.toString()
     expect(raw).toContain(document!.filename)
     expect(raw).toContain('application/pdf')
+  })
+
+  it('keeps a read-receipt request in the saved draft', async () => {
+    const saved = await mail.saveDraft(account.id, {
+      to: ['alice@friend.test'],
+      subject: 'Draft with receipt',
+      text: 'Please confirm',
+      requestReadReceipt: true
+    })
+    expect(saved.folderPath).toBe('Drafts')
+    const raw = imap.mailboxes.get('Drafts')!.messages.at(-1)!.raw.toString()
+    expect(raw).toContain('Disposition-Notification-To: demo@simplemail.test')
   })
 })
 
@@ -699,5 +761,161 @@ describe('read receipts', () => {
     await expect(mail.sendReadReceipt(account.id, 'INBOX', uid, false)).rejects.toThrow(
       /confirmation/i
     )
+  })
+})
+
+describe('automatic rule offers', () => {
+  const offersFor = (matchValue: string) =>
+    events.filter(
+      (event) =>
+        event.channel === 'sort:rule-offer' &&
+        (event.payload as { matchValue?: string }).matchValue === matchValue
+    )
+
+  it('offers a sender rule after three manual moves into the same folder', async () => {
+    // "Large" is seeded with 620 messages that all come from bulk@test.test.
+    for (const uid of [6, 7, 8]) {
+      const result = await mail.moveMessages(account.id, 'Large', 'Archive', [uid], { confirm: true })
+      expect(result.queued).toBe(false)
+    }
+    const offers = offersFor('bulk@test.test')
+    expect(offers).toHaveLength(1)
+    expect(offers[0].payload).toMatchObject({
+      accountId: account.id,
+      matchType: 'sender',
+      matchValue: 'bulk@test.test',
+      targetFolder: 'Archive',
+      count: 3
+    })
+  })
+
+  it('does not offer a rule into Junk', async () => {
+    for (const uid of [9, 10, 11]) {
+      await mail.moveMessages(account.id, 'Large', 'Junk', [uid], { confirm: true })
+    }
+    expect(offersFor('bulk@test.test').map((event) => (event.payload as { targetFolder: string }).targetFolder))
+      .not.toContain('Junk')
+  })
+
+  it('stops offering once a covering rule exists', async () => {
+    mail.addRule(account.id, {
+      matchType: 'sender',
+      matchValue: 'bulk@test.test',
+      targetFolder: 'Archive'
+    })
+    // Clear history and the per-session cache, then repeat the manual moves.
+    mail.resetSortingData(account.id)
+    const before = offersFor('bulk@test.test').length
+    for (const uid of [12, 13, 14]) {
+      await mail.moveMessages(account.id, 'Large', 'Archive', [uid], { confirm: true })
+    }
+    expect(offersFor('bulk@test.test')).toHaveLength(before)
+  })
+})
+
+describe('junk workflow', () => {
+  it('moves to Junk, applies the Junk keyword, restores it, then empties Junk', async () => {
+    await mail.syncAccount(account.id, ['INBOX'])
+    const source = mail.listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 50 })[0]
+    expect(source).toBeTruthy()
+    const subject = source.subject
+
+    const junked = await mail.reportJunk(account.id, 'INBOX', [source.uid], 'junk')
+    expect(junked).toMatchObject({ ok: true, moved: 1, target: 'Junk', keywordApplied: true })
+    const inJunk = mail
+      .listMessages({ accountId: account.id, folderPath: 'Junk', limit: 100 })
+      .find((message) => message.subject === subject)!
+    expect(inJunk.flags.junk).toBe(true)
+    expect(inJunk.flags.notJunk).toBe(false)
+
+    const restored = await mail.reportJunk(account.id, 'Junk', [inJunk.uid], 'notJunk')
+    expect(restored).toMatchObject({ ok: true, moved: 1, target: 'INBOX', keywordApplied: true })
+    const inInbox = mail
+      .listMessages({ accountId: account.id, folderPath: 'INBOX', limit: 100 })
+      .find((message) => message.subject === subject)!
+    expect(inInbox.flags.notJunk).toBe(true)
+    expect(inInbox.flags.junk).toBe(false)
+
+    await mail.reportJunk(account.id, 'INBOX', [inInbox.uid], 'junk')
+    const deleted = await mail.emptyJunk(account.id)
+    expect(deleted.deleted).toBeGreaterThan(0)
+    expect(mail.listMessages({ accountId: account.id, folderPath: 'Junk', limit: 100 })).toHaveLength(0)
+  })
+})
+
+describe('new mail alerts', () => {
+  it('notifies once for unread INBOX arrivals only', async () => {
+    expect(newMailNotices).toHaveLength(0)
+    const arrival = await imap.addMessage(
+      'INBOX',
+      [
+        'From: Background Sender <background@test.test>',
+        `To: Demo User <${EMAIL}>`,
+        'Subject: Background arrival',
+        'Date: Sat, 01 Jun 2024 10:00:00 +0000',
+        'Message-ID: <background-arrival@test.test>',
+        'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'This message arrived in the background.'
+      ].join('\r\n'),
+      [],
+      new Date('2024-06-01T10:00:00Z')
+    )
+
+    const result = await mail.syncAccount(account.id, ['INBOX'], { force: true })
+    expect(result.ok).toBe(true)
+    expect(newMailNotices).toHaveLength(1)
+    expect(newMailNotices[0]).toMatchObject({
+      accountId: account.id,
+      accountEmail: EMAIL,
+      folderPath: 'INBOX',
+      count: 1
+    })
+    expect(newMailNotices[0].messages[0]).toMatchObject({
+      uid: arrival.uid,
+      subject: 'Background arrival'
+    })
+
+    // A second sync sees no new UID and must not repeat the alert.
+    await mail.syncAccount(account.id, ['INBOX'], { force: true })
+    expect(newMailNotices).toHaveLength(1)
+
+    // Mail that arrives already read is cached but is not announced.
+    await imap.addMessage(
+      'INBOX',
+      [
+        'From: Quiet Sender <quiet@test.test>',
+        `To: Demo User <${EMAIL}>`,
+        'Subject: Already read',
+        'Date: Sat, 01 Jun 2024 10:05:00 +0000',
+        'Message-ID: <already-read@test.test>',
+        'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'Read elsewhere before sync.'
+      ].join('\r\n'),
+      ['\\Seen'],
+      new Date('2024-06-01T10:05:00Z')
+    )
+    await mail.syncAccount(account.id, ['INBOX'], { force: true })
+    expect(newMailNotices).toHaveLength(1)
+  })
+})
+
+describe('unsubscribe follow-up', () => {
+  it('flags a sender only after new mail passes the grace period', async () => {
+    const now = Date.UTC(2024, 5, 1)
+    const sender = mail.subscriptions(account.id)[0]
+    expect(sender).toBeTruthy()
+    const key = `sender:${sender.address.toLowerCase()}`
+    repo.recordUnsubscribe(account.id, key, 'browser', Math.min(now - 20 * 86_400_000, sender.lastDate - 1000))
+    const due = mail.subscriptions(account.id).find((row) => row.address === sender.address)!
+    expect(due.followUpDue).toBe(true)
+    expect(due.followUpDays).toBe(14)
+
+    repo.recordUnsubscribe(account.id, key, 'browser', now - 2 * 86_400_000)
+    const recent = mail.subscriptions(account.id).find((row) => row.address === sender.address)!
+    expect(recent.followUpDue).toBe(false)
   })
 })

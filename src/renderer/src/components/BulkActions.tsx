@@ -1,4 +1,4 @@
-import { useStore } from '../store'
+import { useStore, selectionIncludes } from '../store'
 
 /**
  * Actions for a multi-message selection (move, archive, delete, junk and flag).
@@ -10,15 +10,24 @@ export function BulkActions({ count, compact = false }: { count: number; compact
   const action = useStore((s) => s.action)
   const openMove = useStore((s) => s.openMove)
   const reportJunk = useStore((s) => s.reportJunk)
+  const reportNotJunk = useStore((s) => s.reportNotJunk)
+  const folders = useStore((s) => s.folders)
   const toggleRead = useStore((s) => s.toggleRead)
   const toggleStar = useStore((s) => s.toggleStar)
   const clearSelection = useStore((s) => s.clearSelection)
   const messages = useStore((s) => s.messages)
+  const threadMembers = useStore((s) => s.threadMembers)
   const selectedUids = useStore((s) => s.selectedUids)
+  const selectedRefs = useStore((s) => s.selectedRefs)
   if (count < 1) return null
 
   const readOnly = target?.kind !== 'mail'
-  const selectedMessages = messages.filter((message) => selectedUids.includes(message.uid))
+  const inJunk =
+    target?.kind === 'mail' &&
+    folders.find((folder) => folder.path === target.folderPath)?.specialUse === 'junk'
+  const loaded = [...messages, ...threadMembers]
+  const selection = { selectedRefs, selectedUids }
+  const selectedMessages = loaded.filter((message) => selectionIncludes(selection, message))
   const allRead = selectedMessages.length > 0 && selectedMessages.every((message) => message.flags.seen)
   const allStarred =
     selectedMessages.length > 0 && selectedMessages.every((message) => message.flags.flagged)
@@ -59,8 +68,12 @@ export function BulkActions({ count, compact = false }: { count: number; compact
       <button className={button} aria-label="Delete selected messages" onClick={() => void action('delete')}>
         Delete
       </button>
-      <button className={button} aria-label="Mark selected messages as junk" onClick={() => void reportJunk()}>
-        Junk
+      <button
+        className={button}
+        aria-label={inJunk ? 'Mark selected messages as not junk' : 'Mark selected messages as junk'}
+        onClick={() => void (inJunk ? reportNotJunk() : reportJunk())}
+      >
+        {inJunk ? 'Not junk' : 'Junk'}
       </button>
       <button
         className={button}

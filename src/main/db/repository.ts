@@ -73,6 +73,7 @@ export interface MessageRow {
   message_id: string
   in_reply_to: string | null
   refs: string
+  thread_key: string
   subject: string
   from_json: string
   to_json: string
@@ -129,11 +130,13 @@ function mapSummary(row: MessageRow, tags: string[] = []): MessageSummary {
     category: (row.category as Category) ?? undefined,
     categoryConfidence: row.category_confidence ?? undefined,
     ...(tags.length ? { tags } : {}),
-    threadKey: threadKeyFor({
-      messageId: row.message_id,
-      inReplyTo: row.in_reply_to ?? undefined,
-      references: parseJson<string[]>(row.refs, [])
-    }),
+    threadKey:
+      row.thread_key ||
+      threadKeyFor({
+        messageId: row.message_id,
+        inReplyTo: row.in_reply_to ?? undefined,
+        references: parseJson<string[]>(row.refs, [])
+      }),
     inReplyTo: row.in_reply_to ?? undefined,
     references: parseJson<string[]>(row.refs, [])
   }
@@ -497,7 +500,7 @@ export class Repository {
     uidValidity: number,
     headers: RemoteHeader[],
     createdAt: number
-  ): void {
+  ): RemoteHeader[] {
     const fid = this.folderId(accountId, folderPath)
     const find = this.db.prepare(
       `SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid = ? AND uid_validity = ?`
@@ -508,24 +511,30 @@ export class Repository {
     const findByUid = this.db.prepare(
       `SELECT id FROM messages WHERE account_id = ? AND folder_id = ? AND uid = ? ORDER BY id ASC`
     )
+    // Local moves/undoes can insert a row for a message that was already cached
+    // elsewhere. Those are not new arrivals and must not trigger an alert.
+    const findByMessageId = this.db.prepare(
+      `SELECT 1 FROM messages WHERE account_id = ? AND message_id = ? LIMIT 1`
+    )
     const insert = this.db.prepare(
       `INSERT INTO messages (
-        account_id, folder_id, uid, uid_validity, message_id, in_reply_to, refs, subject,
+        account_id, folder_id, uid, uid_validity, message_id, in_reply_to, refs, thread_key, subject,
         from_json, to_json, cc_json, date, size, flags_json, snippet, has_attachments,
         headers_json, created_at
       ) VALUES (
-        @accountId, @folderId, @uid, @uidValidity, @messageId, @inReplyTo, @refs, @subject,
+        @accountId, @folderId, @uid, @uidValidity, @messageId, @inReplyTo, @refs, @threadKey, @subject,
         @fromJson, @toJson, @ccJson, @date, @size, @flagsJson, @snippet, @hasAttachments,
         @headersJson, @createdAt
       )`
     )
     const update = this.db.prepare(
       `UPDATE messages SET uid_validity=@uidValidity, message_id=@messageId,
-        in_reply_to=@inReplyTo, refs=@refs, subject=@subject, from_json=@fromJson,
+        in_reply_to=@inReplyTo, refs=@refs, thread_key=@threadKey, subject=@subject, from_json=@fromJson,
         to_json=@toJson, cc_json=@ccJson, date=@date, size=@size, flags_json=@flagsJson,
         snippet=@snippet, has_attachments=@hasAttachments, headers_json=@headersJson
        WHERE id = @id`
     )
+    const inserted: RemoteHeader[] = []
     const tx = this.db.transaction(() => {
       for (const h of headers) {
         const params = {
@@ -536,6 +545,11 @@ export class Repository {
           messageId: h.messageId,
           inReplyTo: h.inReplyTo ?? null,
           refs: JSON.stringify(h.references ?? []),
+          threadKey: threadKeyFor({
+            messageId: h.messageId,
+            inReplyTo: h.inReplyTo,
+            references: h.references
+          }),
           subject: h.subject,
           fromJson: JSON.stringify(h.from),
           toJson: JSON.stringify(h.to),
@@ -560,8 +574,11 @@ export class Repository {
             for (const duplicate of stale.slice(1)) this.dropCachedRow(duplicate.id)
             update.run({ ...params, id })
           } else {
+            const alreadyCached =
+              h.messageId !== '' && Boolean(findByMessageId.get(accountId, h.messageId))
             const result = insert.run(params)
             id = Number(result.lastInsertRowid)
+            if (!alreadyCached) inserted.push(h)
           }
         }
         this.reindex(
@@ -574,6 +591,7 @@ export class Repository {
       }
     })
     tx()
+    return inserted
   }
 
   upsertMessageDetail(
@@ -725,6 +743,38 @@ export class Repository {
   private mapRows(rows: MessageRow[]): MessageSummary[] {
     const tags = this.tagsForRows(rows)
     return rows.map((row) => mapSummary(row, tags.get(`${row.account_id}::tag::${messageKeyOf(row)}`) ?? []))
+  }
+
+  /**
+   * Conversation members across folders for a batch of thread keys. The
+   * caller passes keys from the visible list and may exclude the folder it is
+   * already showing; results keep every cached folder in the thread.
+   */
+  listThreadMembers(
+    accountId: string,
+    threadKeys: string[],
+    options: { excludeFolderPath?: string; limit?: number } = {}
+  ): MessageSummary[] {
+    const keys = [...new Set(threadKeys.filter(Boolean))]
+    if (!keys.length) return []
+    const placeholders = keys.map(() => '?').join(',')
+    const conditions = ['m.account_id = ?', `m.thread_key IN (${placeholders})`]
+    const params: unknown[] = [accountId, ...keys]
+    if (options.excludeFolderPath) {
+      conditions.push('f.path != ?')
+      params.push(options.excludeFolderPath)
+    }
+    params.push(options.limit ?? 2000)
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, f.path AS folder_path FROM messages m
+         JOIN folders f ON f.id = m.folder_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY m.date ASC, m.id ASC
+         LIMIT ?`
+      )
+      .all(...params) as MessageRow[]
+    return this.mapRows(rows)
   }
 
   countMessages(options: ListOptions): number {
@@ -1059,6 +1109,22 @@ export class Repository {
       folderPath: String(r.folder_path ?? 'INBOX'),
       uid: Number(r.uid ?? 0)
     }))
+  }
+
+  /** All cached messages from one sender, used by subscription row actions. */
+  listMessagesBySender(accountId: string, address: string, limit = 2000): MessageSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, f.path AS folder_path FROM messages m
+         JOIN folders f ON f.id = m.folder_id
+         WHERE m.account_id = ?
+           AND lower(json_extract(m.from_json, '$[0].address')) = lower(?)
+           AND f.special_use != 'trash'
+         ORDER BY m.date DESC, m.id DESC
+         LIMIT ?`
+      )
+      .all(accountId, address, limit) as MessageRow[]
+    return this.mapRows(rows)
   }
 
   recentContacts(accountId: string, limit = 50): Array<{ address: string; name: string; lastDate: number }> {
@@ -1410,6 +1476,21 @@ export class Repository {
       )
       .run(accountId, matchType, matchValue, targetFolder, now)
     return Number(result.lastInsertRowid)
+  }
+
+  updateRule(
+    accountId: string,
+    id: number,
+    matchType: string,
+    matchValue: string,
+    targetFolder: string
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE rules SET match_type = ?, match_value = ?, target_folder = ?
+         WHERE account_id = ? AND id = ?`
+      )
+      .run(matchType, matchValue, targetFolder, accountId, id)
   }
 
   deleteRule(accountId: string, id: number): void {

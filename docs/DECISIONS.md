@@ -36,7 +36,6 @@ Audited on 2026-11-08 (build host):
 - Real Google / Microsoft OAuth consent, app verification, tenant admin consent.
 - Real IMAP/SMTP servers and provider-specific quirks (Gmail label semantics (`MOVE` = label change), Exchange/Outlook junk handling, real `List-Unsubscribe` endpoints).
 - Real PST files produced by Outlook (no licensed sample and no PST writer available at build time); real-file parsing is exercised only through the `pst-extractor` adapter with a synthetic/fake reader. All PST logic tests use a fake reader.
-- Automatic updates against a real release feed (tested against a localhost generic feed).
 - Code signing / SmartScreen reputation (builds are unsigned).
 - GitHub Actions Windows runner behavior.
 
@@ -56,7 +55,7 @@ Audited on 2026-11-08 (build host):
 - **PST reader**: `pst-extractor` 1.12.0 (pure JS, MIT) behind the `PstReader` interface, executed in a `utilityProcess`. An equivalent reader may replace it without touching the rest of the app.
 - **PST default mode**: Import (attach is available per file).
 - **Installer**: NSIS, per-user install (`perMachine: false`), `allowToChangeInstallationDirectory: true`.
-- **Updates**: `electron-updater`, generic provider, update URL from config/env; publishing disabled unless `--publish` is passed explicitly.
+- **Updates**: in-app updates are removed. A new NSIS package is deployed manually; the app performs no update network traffic or restart prompt.
 - **Demo mode**: `SIMPLEMAIL_DEMO=1` starts in-process mock IMAP/SMTP servers with seeded fixtures and a `demo` account so the full UI can be exercised (and E2E tested) without real credentials. Demo mode is never enabled in a packaged production launch unless the environment variable is set.
 - **Tags are local metadata**: tags live in `message_tags` keyed by account + Message-ID (falling back to `folder:uid`), never written to IMAP keywords or Gmail labels. AI Classify adds the category as a removable tag as well as persisting `category`. Tags survive cache clearing and UIDVALIDITY resets where a Message-ID exists.
 - **Read receipts**: Compose can add `Disposition-Notification-To`. Incoming requests are parsed from `Disposition-Notification-To` / `Return-Receipt-To`; a receipt is only sent after explicit confirmation (or the user's opt-in “Always” setting), is addressed to the message From address rather than an arbitrary header-supplied third party, is recorded once per message, and is sent as an RFC 8098 `multipart/report`.
@@ -68,7 +67,8 @@ Audited on 2026-11-08 (build host):
 | Requirement | Deviation | Reason |
 |---|---|---|
 | HTML-04 | Injection is via `iframe.srcdoc` instead of `dangerouslySetInnerHTML` | A sandboxed iframe without `allow-same-origin` cannot be rendered into by React; `srcdoc` is the only safe single sink. Enforced by a source-scan test. |
-| MAIL-07 rich text, PST-13 upload, SORT-14 rules, SORT-15 follow-up | Implemented as far as listed in the evidence report; anything not built is tagged accordingly | Scope/time; all are marked *Should* in the spec except where noted. |
+| MAIL-07 rich text, PST-04 attached indexing, PST-13 upload, `mailto:` registration | Explicitly deferred; plain-text compose with signatures is supported | Keep the product surface calm and avoid an HTML editor/sanitizer expansion in this cycle. |
+| SORT-02 drag-and-drop | Not required and intentionally out of scope | The move picker covers filing without drag-state complexity; context-menu moves remain a separate gap. |
 
 ## Known limitations
 
@@ -104,9 +104,9 @@ Audited on 2026-11-08 (build host):
   `mail:search` for scope `all`/`archive`; attached PSTs are not indexed in place.
 - **PST reader**: all PST tests use the deterministic `FakePstReader`; the `pst-extractor` adapter and
   utility-process worker are compiled but real-file parsing remains `unverified-environment`.
-- **Partial/not-built items** (rich-text compose, server draft sync, threading, PST detach/index/upload,
-  confirmed rules, unsubscribe follow-up, mailto: handler, fuses, bulk-move cancel, Empty Junk) are
-  listed as `failed` with causes in `EVIDENCE.md` rather than claimed as done.
+- **Deferred by decision:** rich-text/HTML compose, attached-PST indexing, PST upload and
+  `mailto:` registration. Drag-and-drop is out of scope. In-app updates were removed in favour
+  of manual package deployment. Other partial items remain listed in `EVIDENCE.md`.
 
 ## Bugfix: packaged app could not find `jsdom`
 
@@ -483,7 +483,7 @@ toast rather than queuing a destructive operation. No per-message permanent dele
 bulk archive IPC, Trash empty with confirmation; integration moves a message to Trash and verifies
 `emptyTrash` removes only Trash; E2E deletes one message then permanently empties Trash.
 
-## Feature: folder/label CRUD (tags deferred)
+## Feature: folder/label CRUD
 
 Added create, rename and delete for IMAP folders. In Gmail these are labels; the UI calls them
 folders and notes that labels are folders.
@@ -505,8 +505,9 @@ folders and notes that labels are folders.
 - **Mock IMAP server** now implements CREATE/RENAME/DELETE (including renaming children) so the
   demo and integration tests exercise the real IMAP client.
 
-**Tags are deferred** (not implemented): no tag UI, schema or IPC. Tags can be revisited later
-without changing the folder model.
+**Tags are separate local metadata**, not folders/labels. They live in `message_tags` keyed by
+account + Message-ID and are never written to IMAP keywords or Gmail labels; see the tag decision
+above. Folders/labels and tags can therefore coexist without changing the folder model.
 
 ## Refinement: explicit selection mode, batch mode only at two or more (BULK-03)
 
@@ -583,10 +584,16 @@ autocomplete, and quick list filters.
 - **Recipient autocomplete:** `contacts:recent` aggregates cached From/To/Cc addresses; Compose
   feeds them to native `<datalist>` for To/Cc.
 - **Quick filters/sort:** backend `listMessages`/`countMessages` support unread/starred/attachment
-  filters and newest/oldest/sender/subject sorting; UI exposes two compact selects.
+  filters and newest/oldest/sender/subject sorting; the same options are applied by `ArchiveStore`
+  for imported archives. UI exposes two compact selects for accounts and imported archives.
+  Attached PSTs stay unfiltered because every change would rescan the file in place.
 - **Threading:** `threadKeyFor` derives a stable key (root References → In-Reply-To → Message-ID);
-  summaries carry it; the list can group into conversation rows and the reading pane shows a
-  conversation strip. Off by default, same-folder only, no per-thread collapse.
+  summaries carry it and a persisted `thread_key` column keeps cross-folder queries cheap. The
+  list groups into conversation rows; a chevron expands the conversation inline and shows a folder
+  badge on members from other folders. A collapsed conversation checkbox selects every loaded
+  member, including cross-folder members, and batch actions group by source folder so a move,
+  archive, delete, junk, read or star action never applies a UID to the wrong mailbox. The reading
+  pane shows the full cached conversation strip. Off by default.
 - **Move MRU:** last five successful move destinations per account, stored in localStorage, shown
   as “Recent folders” in the picker.
 
@@ -717,14 +724,13 @@ autocomplete, and quick list filters.
   against Gmail and additional real IMAP accounts: mail older than the previous newest-500 window
   (including pre-October 2026 mail) now appears, and older pages load in the list.
 
-## Cache, parser and update hardening (STORE-02, STORE-03, PST-05/SEC-09, UPD-05, UPD-09)
+## Cache and parser hardening (STORE-02, STORE-03, PST-05/SEC-09)
 
 - **Corrupt cache recovery:** startup runs `PRAGMA quick_check(1)`. If the database cannot be opened, a migration fails, or the check reports a problem, SQLite error codes/messages are classified as corruption and the cache file plus `-wal`/`-shm` are renamed to `*.corrupt-<timestamp>` before a fresh schema is created. The UI is told where the backup is; tokens, accounts and imported archives live in separate stores and are unaffected.
 - **Cache cap:** `Clear local cache` now also clears UIDVALIDITY/UIDNEXT/MODSEQ/backfill cursors, so the next sync repopulates instead of thinking the folder is complete. The configured `cacheCapMb` is enforced after sync, after settings changes and at startup. Oldest bodies are cleared first (headers and list rows remain and re-download on open); only if necessary are oldest message rows removed. A checkpoint and one `VACUUM` reclaim the file space. The cap is intentionally newest-mail-oriented: evicted older cache is disposable, and Clear cache remains the full rebuild path.
 - **Stale server messages:** sync compares local and remote counts. When local is larger, it fetches the authoritative UID list and removes cached rows that no longer exist. Flag refresh now fetches an explicit UID set instead of a potentially huge sparse min..max range.
 - **PST resource limits:** the utility process is capped at a 512 MB V8 heap and a 768 MB working set, has an idle heartbeat, and request timeouts kill a wedged worker. Fatal parser failures (timeout/memory/heartbeat/crash) abort the current operation and keep an import `complete=false` so it remains resumable; per-item/per-folder PST damage still uses the existing partial-read path. A hostile real PST is still required for final validation (UV-PST-02).
-- **Update restart protection:** “Restart and install” saves the open draft locally, flushes the server draft when reachable, then calls `updates:install`. Queued outbox actions are already durable in SQLite.
-- **Electron fuses:** electron-builder flips RunAsNode off, Node options and CLI inspect args off, cookie encryption on, embedded ASAR integrity on, and only-load-from-ASAR on. `scripts/check-packaged.cjs` reads the fuse wire and is part of `npm run package`. The packaged smoke test attaches through Chromium CDP because the production inspector flag is intentionally disabled.
+- **Electron fuses:** electron-builder flips RunAsNode off, Node options and CLI inspect args off, cookie encryption on, embedded ASAR integrity on, and only-load-from-ASAR on. `scripts/check-packaged.cjs` reads the fuse wire and is part of `npm run package`. The packaged smoke test attaches through Chromium CDP because the production inspector flag is intentionally disabled. Fuses stay even though in-app updates were removed.
 
 ## Manual verification update (2026-11-15)
 
@@ -786,3 +792,69 @@ autocomplete, and quick list filters.
   many are hidden.
 - The action now follows the RFC 2369/8058 preference order: one-click POST, then mailto, then a
   plain browser link. Previously a row offering both mailto and HTTPS chose the browser first.
+
+## Keyed lookups and receipt wiring (SUBS-KEY-02, MAIL-19)
+
+- The Subscriptions view showed unsubscribed senders as still subscribed because the unsubscribe
+  history was written as `sender:<address>` but read back with the bare address. Both sides now use
+  `senderHistoryKey()` / `listHistoryKey()` from `@shared/sort/suggest`, so prefixed history keys
+  have exactly one definition. An audit of the other derived-key stores (move history, tags, read
+  receipts, image allowances, rules, archive dedupe) found no further mismatches.
+- The same wiring audit found the Compose read-receipt checkbox never reached `mail:send`, and the
+  request was dropped when a server-side draft was saved. The checkbox value now travels with the
+  send call and is written as `Disposition-Notification-To` into the draft MIME, so reopening the
+  draft (which re-derives receipt state from headers) keeps it.
+- Delivery receipts are a separate concept from read receipts: they are requested at the SMTP
+  envelope with RFC 3461 DSN (`RET=HDRS`, `NOTIFY=SUCCESS,FAILURE,DELAY`) and arrive as ordinary
+  DSN messages. Nodemailer only emits the parameters when the server advertises DSN, so consumer
+  Gmail/Microsoft accounts silently ignore the request. The checkbox says so instead of pretending
+  success. DSN cannot be represented in a stored draft; it is reapplied only when sending.
+- Toasts: info/success clear after 5 s, errors after 9 s, and toasts that carry an action now clear
+  after 12 s instead of living until clicked. Only explicitly `sticky` condition toasts (sign-in
+  needed) persist until resolved. Each toast records the `durationMs` it was scheduled with.
+
+## Automatic rule offers (SORT-14)
+
+- An offer is emitted only for manual `learn` moves: three moves of the same sender into the same
+  folder. Junk/Trash destinations never offer, and an existing sender or domain rule for that
+  destination suppresses the offer.
+- Emitted once per sender/folder per session; the renderer additionally remembers dismissals in
+  `localStorage`, so declining is durable. Accepting calls `rules:create` and resolves the toast —
+  no new mutation path is introduced.
+
+## Junk, signatures, rules and subscription actions (SORT-06/11/14/15, MAIL-07/20)
+
+- **Junk workflow:** “Report junk” moves to the special-use Junk folder (by-name fallback), then
+  adds `$Junk` and removes `$NotJunk` on the destination UIDs when the provider reports keyword
+  support. “Not junk” does the reverse and moves to Inbox. Keyword failures are logged and never
+  fail the move. The Junk folder hides its unread badge and offers a confirmed **Empty Junk**.
+- **Compose signatures:** signatures are plain-text templates stored in settings. A default
+  template can be applied automatically; Compose can switch templates or choose none. Switching
+  removes only the exact previous trailing signature block, so normal body text is preserved.
+  Plain-text compose with MIME attachments is the supported path; rich text is deferred.
+- **Rules:** the existing create/enable/delete API now has `rules:update`; the Settings list edits
+  match type, value and destination in place with the same validation and duplicate checks as
+  creation.
+- **Unsubscribe follow-up:** a sender is flagged only when the unsubscribe request is old enough
+  (`unsubFollowUpDays`, default 14) *and* new mail arrived after that request. This prevents both
+  immediate nagging and permanent false positives. The row offers **Report junk**.
+- **Subscription row actions:** Move, Archive and Delete operate on all cached messages from that
+  sender (excluding Trash), grouped by source folder. Moves are undoable through the existing
+  multi-move undo path.
+
+## Background new-mail alerts (UX-08)
+
+- **Detection:** new mail is recognised only on incremental INBOX syncs (IDLE, the 5-minute poll or
+  a manual sync). The planner's forward fetch ranges are the source, so the initial bounded sync,
+  UIDVALIDITY resets and older-mail backfill never announce a whole mailbox. Read-on-arrival mail
+  is cached but not announced. Rows already cached under another folder (local moves, undo, Not
+  junk, outbox replay) are filtered by Message-ID; full syncs also fetch INBOX first so Gmail's All
+  Mail label cannot swallow the arrival.
+- **Badge:** while the window is minimised or unfocused, the main process accumulates a count and
+  renders a taskbar overlay icon from a dependency-free PNG generator (white rim, red disc, white
+  3×5 digits, `99+` above 99). The taskbar flashes on Windows. Focus/restore clears the overlay and
+  restores the title. No tray icon or native notification is added, keeping the feature local and
+  unobtrusive.
+- **Sound:** the renderer lazily creates one WebAudio context and plays a short two-note sine chime.
+  Audio is opt-in (default off), only fires when the window was in the background, and has a
+  **Test sound** button. No audio files ship with the app and no network request is made.
