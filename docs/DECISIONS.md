@@ -644,6 +644,10 @@ autocomplete, and quick list filters.
   while re-authorising an account fails with an explicit message, preventing token/account mix-ups.
 - The Add Account panel labels are action-oriented (**Add Google account**, **Add Microsoft
   account**) and explain that multiple mailboxes are supported.
+- Google's callback `access_denied` (403) is mapped to explicit guidance: while the consent screen
+  is in Testing, every account must be listed under **Test users**; a Workspace admin can also block
+  the app. The callback error code is carried through the loopback rejection so this is not shown as
+  a generic sign-in failure.
 
 ## Account isolation and cache normalisation (CORE-08)
 

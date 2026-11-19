@@ -6,7 +6,7 @@ import { PROVIDERS } from '@shared/oauth/providers'
 import { buildAuthorizationUrl, createPkce, parseCallbackUrl } from '@shared/oauth/pkce'
 import { TokenError, type RefreshFn } from '@shared/oauth/token-manager'
 import { oauthFailureMessage } from '@shared/oauth/errors'
-import { startLoopbackServer } from './loopback'
+import { OAuthCallbackError, startLoopbackServer } from './loopback'
 import type { SettingsStore } from '../settings-store'
 
 export interface ResolvedProvider {
@@ -159,7 +159,10 @@ export class OAuthService {
       const callbackUrl = await server.callback
       const parsed = parseCallbackUrl(callbackUrl.toString(), state)
       if (!parsed.code) {
-        throw new TokenError('invalid_grant', `Sign-in was not completed (${parsed.error ?? 'unknown'})`)
+        const detail = parsed.error
+          ? `${parsed.error}${parsed.errorDescription ? `: ${parsed.errorDescription}` : ''}`
+          : (parsed.errorDescription ?? 'Sign-in was not completed')
+        throw new TokenError('invalid_grant', oauthFailureMessage(resolved.id, detail))
       }
       // Providers now send `iss` (RFC 9207) and openid-client enforces it when
       // discovery advertises support. Pass the whole callback, not just code/state.
@@ -183,7 +186,12 @@ export class OAuthService {
       return { account, tokens, persistentVault: true }
     } catch (err) {
       if (err instanceof TokenError) throw err
-      const message = err instanceof Error ? err.message : 'Sign-in failed'
+      const message =
+        err instanceof OAuthCallbackError
+          ? `${err.code}: ${err.message}`
+          : err instanceof Error
+            ? err.message
+            : 'Sign-in failed'
       this.deps.logger?.warn('OAuth flow failed', { provider: resolved.id, reason: message })
       throw new TokenError('network', oauthFailureMessage(resolved.id, message))
     } finally {

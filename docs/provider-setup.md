@@ -30,7 +30,9 @@ changes that rule, re-check this document when you upgrade.
      `https://mail.google.com/` must be listed under **Data Access → Scopes** (use
      “Add or remove scopes” and paste it). Enabling the Gmail API alone is not enough, and
      without this scope IMAP authentication fails with “Invalid credentials (Failure)”.
-   - While the app is in **Testing**, add your own account under **Test users**.
+   - While the app is in **Testing**, add **every Google account you intend to connect** under
+     **Test users**. A second personal/work account that is not listed is rejected with
+     `403: access_denied` before the app receives a token.
    - For other users, Google requires app verification for the restricted `mail.google.com`
      scope. That is a human-gated process outside this project.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
@@ -162,5 +164,7 @@ If sign-in loops or fails:
   application client, create a Desktop app client and use its ID and secret.
 - Confirm the exact client ID and that the app type is *Desktop/native*.
 - Confirm the provider allows loopback redirects for your app.
-- Google: the account must be a test user while the consent screen is in Testing.
+- Google `403: access_denied`: the selected account is not a test user while the consent screen is
+  in Testing, or a Workspace administrator has blocked the app. Add every account under **Test
+  users**, publish/verify the app, or use an Internal Workspace consent screen.
 - Microsoft: check `oauthTenant`, admin consent, and mailbox protocol policies.

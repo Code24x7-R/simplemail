@@ -41,7 +41,7 @@ describe('OAuth2 + PKCE against the mock provider', () => {
     const location = authorization.headers.get('location')
     expect(location).toBeTruthy()
     const callback = await fetch(location as string, { redirect: 'manual' })
-    expect(callback.status).toBe(200)
+    expect([200, 400]).toContain(callback.status)
   }
 
   function service(secrets?: OAuthSecretStore): OAuthService {
@@ -152,6 +152,29 @@ describe('OAuth2 + PKCE against the mock provider', () => {
       if (previous.issuer) process.env.SIMPLEMAIL_ISSUER_GOOGLE = previous.issuer
       if (previous.client) process.env.SIMPLEMAIL_CLIENT_GOOGLE = previous.client
       await partial.stop()
+    }
+  })
+
+  it('turns Google access_denied into test-user guidance', async () => {
+    const denied = new MockOAuthServer({
+      email: 'second@simplemail.test',
+      clientId: 'test-client',
+      authorizationError: 'access_denied',
+      authorizationErrorDescription: 'The user denied the request'
+    })
+    const started = await denied.start()
+    const previous = {
+      issuer: process.env.SIMPLEMAIL_ISSUER_GOOGLE,
+      client: process.env.SIMPLEMAIL_CLIENT_GOOGLE
+    }
+    process.env.SIMPLEMAIL_ISSUER_GOOGLE = started.issuer
+    process.env.SIMPLEMAIL_CLIENT_GOOGLE = 'test-client'
+    try {
+      await expect(service().startAuth('google')).rejects.toThrow(/Test users/i)
+    } finally {
+      if (previous.issuer) process.env.SIMPLEMAIL_ISSUER_GOOGLE = previous.issuer
+      if (previous.client) process.env.SIMPLEMAIL_CLIENT_GOOGLE = previous.client
+      await denied.stop()
     }
   })
 

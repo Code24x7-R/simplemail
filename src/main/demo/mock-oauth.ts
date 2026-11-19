@@ -15,6 +15,9 @@ export interface MockOAuthOptions {
   /** Require client_secret at the token endpoint (Google Desktop clients do). */
   requireClientSecret?: boolean
   clientSecret?: string
+  /** Return this OAuth error from /authorize instead of issuing a code. */
+  authorizationError?: string
+  authorizationErrorDescription?: string
 }
 
 interface PendingCode {
@@ -44,6 +47,8 @@ export class MockOAuthServer {
   private includeIss: boolean
   private requireClientSecret: boolean
   private clientSecret: string
+  private authorizationError?: string
+  private authorizationErrorDescription?: string
   private readonly omitScopes: string[]
   private readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
 
@@ -56,6 +61,8 @@ export class MockOAuthServer {
     this.requireClientSecret = options.requireClientSecret ?? false
     this.clientSecret = options.clientSecret ?? 'test-client-secret'
     this.omitScopes = options.omitScopes ?? []
+    this.authorizationError = options.authorizationError
+    this.authorizationErrorDescription = options.authorizationErrorDescription
   }
 
   async start(port = 0): Promise<{ port: number; issuer: string }> {
@@ -135,6 +142,18 @@ export class MockOAuthServer {
       this.authorizationRequests.push(request)
       if (!redirectUri || clientId !== this.clientId) {
         res.writeHead(400).end('invalid client or redirect')
+        return
+      }
+      if (this.authorizationError) {
+        const target = new URL(redirectUri)
+        target.searchParams.set('error', this.authorizationError)
+        if (this.authorizationErrorDescription) {
+          target.searchParams.set('error_description', this.authorizationErrorDescription)
+        }
+        target.searchParams.set('state', state)
+        if (this.includeIss) target.searchParams.set('iss', this.issuer)
+        res.writeHead(302, { location: target.toString() })
+        res.end()
         return
       }
       const code = `code-${randomUUID()}`

@@ -215,6 +215,14 @@ describe('OAuth failure guidance', () => {
     expect(message).toMatch(/Settings → Accounts/)
   })
 
+  it('explains Google access_denied for an additional account', () => {
+    const message = oauthFailureMessage('google', 'access_denied: no')
+    expect(message).toMatch(/access_denied/i)
+    expect(message).toMatch(/Test users/i)
+    expect(message).toMatch(/additional account/i)
+    expect(message).toMatch(/Workspace administrator/i)
+  })
+
   it('explains Microsoft native-client configuration', () => {
     const message = oauthFailureMessage('microsoft', 'client_secret is missing')
     expect(message).toMatch(/client secret/i)

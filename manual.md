@@ -195,7 +195,9 @@ Detailed provider steps are also in [`docs/provider-setup.md`](docs/provider-set
    - Add the scopes `openid`, `email`, `profile`, and **`https://mail.google.com/`**.
      `https://mail.google.com/` must be listed under **Data Access → Scopes**. Enabling the Gmail
      API alone is not enough.
-   - While the consent screen is in **Testing**, add your Google account under **Test users**.
+   - While the consent screen is in **Testing**, add **every Google account you intend to connect**
+     under **Test users** (personal, work, subscriptions, and so on). A second account that is not
+     listed here gets `403: access_denied` before SimpleMail can receive a token.
    - For other users, Google may require app verification for the restricted mail scope.
 4. Open **APIs & Services → Credentials → Create credentials → OAuth client ID**.
    - Application type: **Desktop app**.
@@ -312,7 +314,7 @@ rather than reusing another account's reply context.
 |---|---|
 | `client_secret is missing` / `invalid_client` | Paste the **Google client secret** and click **Save Google secret**. Make sure the client is a **Desktop app**, not a Web application. |
 | Gmail: `Invalid credentials (Failure)` | Enable IMAP in Gmail settings and confirm the `https://mail.google.com/` scope is granted. |
-| Google consent blocked | Add your account as a **Test user** while the consent screen is in Testing. |
+| Google `403: access_denied` | The selected Google account is not allowed to use the OAuth app. While the consent screen is in **Testing**, add **each** account under **Test users**. For a Workspace account, an administrator may need to allow the app; publishing/verifying the app or using an Internal Workspace app also removes the test-user restriction. |
 | Microsoft: IMAP authentication fails | Confirm `IMAP.AccessAsUser.All` and `SMTP.Send` are granted, public client flows are enabled, and the mailbox allows IMAP/SMTP. |
 | Microsoft tenant errors | Check admin consent and the tenant used for sign-in. |
 | `IMAP check failed` | Verify username, app password, server, port, TLS mode, and that IMAP is enabled at the provider. |
