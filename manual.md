@@ -171,16 +171,19 @@ Shortcuts work when focus is not inside a text field or select control.
 
 ## Accounts and provisioning
 
-SimpleMail ships with **no OAuth client IDs**. To use Google or Microsoft, you create a desktop
-client in the provider's developer console, paste the credentials into SimpleMail, then connect the
-account. For standard mailboxes, use an app password instead.
+SimpleMail ships with **no OAuth client IDs**. To use Google or Microsoft, you create one OAuth
+app (a desktop client) in the provider's developer console. Clicking **Add Google account** or
+**Add Microsoft account** opens a credential form for that provider's Client ID and Client secret
+before the browser sign-in starts. You can also edit the same values later in **Settings →
+Accounts**. For standard mailboxes, use an app password instead.
 
-**You can add more than one Google or Microsoft account.** Repeat **+ Add account → Add Google
-account** or **Add Microsoft account** for each mailbox (for example personal, work and
-subscriptions). The same client ID is used for every mailbox of that provider, and the provider's
-account chooser opens each time so you can pick a different account. Each mailbox gets its own
-cache, drafts, offline queue and history. Signing into an already-connected mailbox refreshes it
-instead of creating a duplicate; re-signing in must return the same mailbox address.
+**One OAuth client is shared by every mailbox of that provider.** You do **not** create a separate
+client ID per mailbox. You can add as many Google or Microsoft accounts as you need: repeat
+**+ Add account → Add Google account** or **Add Microsoft account** for each mailbox (for example
+personal, work and subscriptions). The provider's account chooser opens each time so you can pick a
+different account. Each mailbox gets its own cache, drafts, offline queue and history. Signing into
+an already-connected mailbox refreshes it instead of creating a duplicate; re-signing in must
+return the same mailbox address.
 
 Detailed provider steps are also in [`docs/provider-setup.md`](docs/provider-setup.md).
 
@@ -203,16 +206,19 @@ Detailed provider steps are also in [`docs/provider-setup.md`](docs/provider-set
    - Application type: **Desktop app**.
    - Copy the **Client ID** and **Client secret**. Google generates a secret for desktop clients
      even though it is not confidential; SimpleMail needs both.
-5. In SimpleMail, open **Settings → Accounts (OAuth client IDs)**:
-   - Paste the **Google client ID**.
-   - Paste the **Google client secret**, then click **Save Google secret**.
+5. In SimpleMail, click **+ Add account → Add Google account** and fill in the **Google OAuth
+   client ID** and **Google OAuth client secret** in the connection form. The same values can be
+   edited later in **Settings → Accounts (OAuth client IDs)**.
 
 #### 2. Connect the Gmail account
 
-1. Click **+ Add account → Add Google account**.
+1. After saving the client ID and secret, click **Open Google sign-in**.
 2. A browser window opens. Sign in and approve the requested mail access. The account chooser is
    forced, so you can choose a different Google mailbox each time.
 3. Return to SimpleMail. The account appears in the sidebar and the Inbox begins syncing.
+
+For a second Gmail account, click **+ Add account → Add Google account** again. The form is
+pre-filled with the shared client ID and the browser chooser lets you select the other mailbox.
 
 Gmail normally saves sent messages automatically, so SimpleMail does not append a second copy to
 Sent. If sign-in fails with an invalid-credentials error, confirm that IMAP is enabled in Gmail
@@ -239,14 +245,18 @@ settings and that the `https://mail.google.com/` scope was granted.
 6. Grant admin consent if your tenant requires it.
 7. Copy the **Application (client) ID**.
 
-In SimpleMail, open **Settings → Accounts (OAuth client IDs)** and paste the **Microsoft client
-ID**. A Microsoft client secret is optional and only needed if your tenant requires one.
+In SimpleMail, click **+ Add account → Add Microsoft account** and fill in the **Microsoft OAuth
+client ID** in the connection form. A Microsoft client secret is optional and only needed if your
+tenant requires one. The same values can be edited later in **Settings → Accounts**.
 
 #### 2. Connect the Microsoft account
 
-1. Click **+ Add account → Add Microsoft account**.
+1. Click **Open Microsoft sign-in**.
 2. Sign in through the browser and approve the permissions. The account chooser is forced.
 3. Return to SimpleMail and wait for the Inbox to sync.
+
+For another Microsoft mailbox, repeat **+ Add account → Add Microsoft account**. One app
+registration serves every Microsoft account you add.
 
 Microsoft normally saves sent mail automatically. If authentication succeeds but IMAP is refused,
 check the mailbox's protocol settings, tenant policies and conditional-access rules.
@@ -312,7 +322,7 @@ rather than reusing another account's reply context.
 
 | Message / symptom | What to check |
 |---|---|
-| `client_secret is missing` / `invalid_client` | Paste the **Google client secret** and click **Save Google secret**. Make sure the client is a **Desktop app**, not a Web application. |
+| `client_secret is missing` / `invalid_client` | Open **+ Add account → Add Google account**, enter both the client ID and the **Google client secret**, and continue. You can also set them in **Settings → Accounts**. Make sure the client is a **Desktop app**, not a Web application. |
 | Gmail: `Invalid credentials (Failure)` | Enable IMAP in Gmail settings and confirm the `https://mail.google.com/` scope is granted. |
 | Google `403: access_denied` | The selected Google account is not allowed to use the OAuth app. While the consent screen is in **Testing**, add **each** account under **Test users**. For a Workspace account, an administrator may need to allow the app; publishing/verifying the app or using an Internal Workspace app also removes the test-user restriction. |
 | Microsoft: IMAP authentication fails | Confirm `IMAP.AccessAsUser.All` and `SMTP.Send` are granted, public client flows are enabled, and the mailbox allows IMAP/SMTP. |

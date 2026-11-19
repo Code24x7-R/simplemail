@@ -46,6 +46,18 @@ test('opens the bundled user manual from the Help button', async () => {
   await help.close()
 })
 
+test('opens the Google OAuth client form before sign-in', async () => {
+  await page.getByRole('button', { name: /\+ Add account/ }).click()
+  await page.getByRole('button', { name: 'Add Google account' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Connect Google account' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('Google OAuth client ID')).toBeVisible()
+  await expect(dialog.getByLabel('Google OAuth client secret')).toBeVisible()
+  await expect(dialog.getByText(/One Google OAuth client can connect any number/)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+})
+
 test('opens Help with F1', async () => {
   const helpWindow = application.waitForEvent('window')
   await page.keyboard.press('F1')

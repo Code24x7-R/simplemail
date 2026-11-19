@@ -23,7 +23,7 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Compose / reply / reply-all / forward, To/Cc/Bcc recipients, selectable plain-text signature templates, attachments, local draft autosave, SMTP OAuth2 or password sending.
 - Read/unread and star toggles for one message or a batch, Mark all read, and Undo for archive/delete moves.
 - Add Google/Microsoft by OAuth, including multiple mailboxes from the same provider (personal, work, subscriptions), or any standard IMAP/SMTP mailbox with a password/app password over SSL/TLS or STARTTLS; both servers are checked before the account is saved.
-- The OAuth account chooser is forced for each add/re-auth, and re-selecting an already-connected mailbox refreshes it instead of creating a duplicate.
+- Adding a Google/Microsoft account opens a credential form for that provider's shared OAuth client ID and secret before the browser sign-in; the provider account chooser is forced for each add/re-auth, and re-selecting an already-connected mailbox refreshes it instead of creating a duplicate.
 - Server-side drafts with debounced autosync (save/edit/delete after send), forward with document attachments, recent-recipient autocomplete.
 - Confirmed sender/domain rules in Settings with inline edit, pause/delete and explicit move confirmation.
 - Quick list filters (unread/starred/attachments) and sorting (newest/oldest/sender/subject) for accounts and imported archives, optional conversation threads with inline expand/collapse, cross-folder members and whole-thread batch actions, and recent move folders.
@@ -53,8 +53,8 @@ npm ci
 npm run dev
 ```
 
-The app ships with **no OAuth client IDs**. Configure them in Settings → Accounts
-(see [`docs/provider-setup.md`](docs/provider-setup.md)). To exercise the whole UI without
+The app ships with **no OAuth client IDs**. The Add Google/Microsoft account form collects them
+(or edit them in Settings → Accounts; see [`docs/provider-setup.md`](docs/provider-setup.md)). To exercise the whole UI without
 credentials, launch demo mode:
 
 ```powershell

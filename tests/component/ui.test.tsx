@@ -67,7 +67,13 @@ beforeEach(() => {
     search: '',
     searchScope: 'this-account',
     searching: false,
-    settings: { ...useStore.getState().settings, threading: false, hidePromotions: false },
+    settings: {
+      ...useStore.getState().settings,
+      threading: false,
+      hidePromotions: false,
+      oauthClientIds: {}
+    },
+    oauthSecretsSet: { google: false, microsoft: false },
     folderDialog: null,
     foldersByAccount: {},
     messageCache: {},
@@ -779,7 +785,7 @@ describe('folder tree', () => {
 })
 
 describe('multiple OAuth accounts', () => {
-  it('adds another Google account and selects the returned account', async () => {
+  it('shows the shared OAuth client form and adds another Google account', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
     const existing = {
       id: 'a1',
@@ -796,6 +802,18 @@ describe('multiple OAuth accounts', () => {
       createdAt: 2
     }
     invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'settings:update') {
+        const current = useStore.getState()
+        return {
+          settings: {
+            ...current.settings,
+            oauthClientIds: { ...current.settings.oauthClientIds, google: 'google-client.apps.test' }
+          },
+          llmKeySet: false,
+          oauthSecretsSet: current.oauthSecretsSet,
+          vaultAvailable: true
+        }
+      }
       if (channel === 'accounts:startAuth') return added
       if (channel === 'accounts:list') return [existing, added]
       if (channel === 'mail:folders') return []
@@ -803,13 +821,95 @@ describe('multiple OAuth accounts', () => {
       if (channel === 'archives:list') return []
       return {}
     })
-    useStore.setState({ accounts: [existing], accountId: 'a1', target: null, view: 'mail' })
+    useStore.setState({
+      accounts: [existing],
+      accountId: 'a1',
+      target: null,
+      view: 'mail',
+      settings: {
+        ...useStore.getState().settings,
+        oauthClientIds: { google: 'google-client.apps.test' }
+      },
+      oauthSecretsSet: { google: true, microsoft: false }
+    })
     render(<Sidebar />)
     fireEvent.click(screen.getByRole('button', { name: /\+ Add account/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Add Google account' }))
+    expect(screen.getByRole('dialog', { name: 'Connect Google account' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Google OAuth client ID')).toHaveValue('google-client.apps.test')
+    expect(screen.getByText(/One Google OAuth client can connect any number/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Google sign-in' }))
     await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(invoke).toHaveBeenCalledWith('settings:update', {
+      patch: { oauthClientIds: { google: 'google-client.apps.test' } }
+    })
     expect(invoke).toHaveBeenCalledWith('accounts:startAuth', { provider: 'google' })
     expect(useStore.getState().accountId).toBe('a2')
+  })
+
+  it('requires and saves the Google client ID and secret before sign-in', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const added = {
+      id: 'a2',
+      provider: 'google' as const,
+      email: 'work@simplemail.test',
+      displayName: 'Work',
+      createdAt: 2
+    }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'settings:update') {
+        const current = useStore.getState()
+        return {
+          settings: {
+            ...current.settings,
+            oauthClientIds: { google: 'new-google-client.apps.test' }
+          },
+          llmKeySet: false,
+          oauthSecretsSet: { google: true, microsoft: false },
+          vaultAvailable: true
+        }
+      }
+      if (channel === 'accounts:startAuth') return added
+      if (channel === 'accounts:list') return [added]
+      if (channel === 'mail:folders') return []
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      if (channel === 'archives:list') return []
+      return {}
+    })
+    useStore.setState({ accounts: [], accountId: null, target: null, view: 'mail' })
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add account/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Google account' }))
+    fireEvent.change(screen.getByLabelText('Google OAuth client ID'), {
+      target: { value: 'new-google-client.apps.test' }
+    })
+    fireEvent.change(screen.getByLabelText('Google OAuth client secret'), {
+      target: { value: 'new-google-secret' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Open Google sign-in' }))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(invoke).toHaveBeenCalledWith('settings:update', {
+      patch: {
+        oauthClientIds: { google: 'new-google-client.apps.test' },
+        oauthClientSecrets: { google: 'new-google-secret' }
+      }
+    })
+    expect(invoke).toHaveBeenCalledWith('accounts:startAuth', { provider: 'google' })
+    expect(useStore.getState().accountId).toBe('a2')
+  })
+
+  it('blocks Google sign-in until the client secret is provided', () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    useStore.setState({ accounts: [], accountId: null, target: null, view: 'mail' })
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add account/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Google account' }))
+    fireEvent.change(screen.getByLabelText('Google OAuth client ID'), {
+      target: { value: 'new-google-client.apps.test' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Open Google sign-in' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/client secret/i)
+    expect(invoke).not.toHaveBeenCalledWith('accounts:startAuth', { provider: 'google' })
   })
 })
 

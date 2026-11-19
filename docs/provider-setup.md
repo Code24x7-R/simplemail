@@ -1,7 +1,10 @@
 # Connecting a real Google or Microsoft account
 
-SimpleMail ships with **no OAuth client IDs**. You create a desktop (public) client for each
-provider you want to use, then paste the credentials into **Settings → Accounts**.
+SimpleMail ships with **no OAuth client IDs**. You create one desktop (public) client per
+provider you want to use. The **Add Google account** / **Add Microsoft account** form collects
+that provider's Client ID and secret before opening the browser; the same values can be edited in
+**Settings → Accounts**. One client is shared by every mailbox of that provider — do not create a
+client per mailbox.
 
 Google's "Desktop app" clients still generate a **client secret** and Google requires it at the
 token exchange (Google does not treat it as confidential, but it must be sent). Paste both the
@@ -40,8 +43,9 @@ changes that rule, re-check this document when you upgrade.
    - Name it (for example `SimpleMail desktop`).
    - Copy the **Client ID** and the **Client secret** (Google generates both for desktop
      clients; the secret is required even though it is not confidential).
-5. In SimpleMail: **Settings → Accounts**, paste the **Google client ID**, then paste the
-   **Google client secret** and press **Save Google secret**.
+5. In SimpleMail: **+ Add account → Add Google account**, fill in the **Google client ID** and
+   **Google client secret**, then choose **Open Google sign-in**. The form is pre-filled with the
+   shared client ID on later adds. You can also edit the values in **Settings → Accounts**.
    Or set `SIMPLEMAIL_CLIENT_GOOGLE` and `SIMPLEMAIL_CLIENT_SECRET_GOOGLE` before launching
    (useful for local testing).
 
@@ -71,8 +75,9 @@ Gmail saves sent mail automatically; SimpleMail does not append a second copy.
    - `SMTP.Send` (delegated)
    - plus `openid`, `email`, `profile`, `offline_access`.
    Grant admin consent if your tenant requires it (human-gated).
-6. Copy the **Application (client) ID** and paste it into
-   **Settings → Accounts → Microsoft client ID**, or set `SIMPLEMAIL_CLIENT_MICROSOFT`.
+6. Copy the **Application (client) ID**. Use **+ Add account → Add Microsoft account** and
+   fill in the **Microsoft OAuth client ID**, or set `SIMPLEMAIL_CLIENT_MICROSOFT`. The same
+   registration is shared by all Microsoft accounts you add.
 
 IMAP: `outlook.office365.com:993` (TLS). SMTP: `smtp.office365.com:587` (STARTTLS).
 Microsoft saves sent mail automatically; SimpleMail does not append a second copy.

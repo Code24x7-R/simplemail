@@ -644,6 +644,11 @@ autocomplete, and quick list filters.
   while re-authorising an account fails with an explicit message, preventing token/account mix-ups.
 - The Add Account panel labels are action-oriented (**Add Google account**, **Add Microsoft
   account**) and explain that multiple mailboxes are supported.
+- Adding a Google/Microsoft account opens a credential sheet before the browser flow. It shows the
+  shared provider client ID, accepts the secret, saves both through the existing settings/vault
+  path, and explains that one OAuth app serves every mailbox of that provider. Google requires both
+  values; Microsoft's secret remains optional. This avoids launching a browser flow that can only
+  fail at token exchange when the secret is missing.
 - Google's callback `access_denied` (403) is mapped to explicit guidance: while the consent screen
   is in Testing, every account must be listed under **Test users**; a Workspace admin can also block
   the app. The callback error code is carried through the loopback rejection so this is not shown as

@@ -3,6 +3,7 @@ import { folderTreeRows } from '@shared/mail/folders'
 import { useStore } from '../store'
 import { invoke, errorMessage } from '../lib/api'
 import { QueueModal } from './QueueModal'
+import { OAuthAccountModal } from './OAuthAccountModal'
 
 const SPECIAL_LABEL: Record<string, string> = {
   inbox: 'Inbox',
@@ -37,6 +38,7 @@ export function Sidebar() {
   const setTagFilter = useStore((s) => s.setTagFilter)
   const toast = useStore((s) => s.toast)
   const [showAdd, setShowAdd] = useState(false)
+  const [oauthProvider, setOauthProvider] = useState<'google' | 'microsoft' | null>(null)
   const [archiveFolders, setArchiveFolders] = useState<Record<string, Array<{ path: string; name: string; depth: number; messageCount: number }>>>({})
   const [openArchive, setOpenArchive] = useState<string | null>(null)
   const [folderMenu, setFolderMenu] = useState<string | null>(null)
@@ -67,12 +69,10 @@ export function Sidebar() {
         ? target.kind === 'mail' && target.folderPath === folderPath
         : target.kind === 'archive' && target.folderPath === folderPath))
 
-  async function connect(provider: 'google' | 'microsoft' | 'demo') {
+  async function connectDemo() {
     setBusy(true)
     try {
-      const added = (provider === 'demo'
-        ? await invoke('accounts:demo', {})
-        : await invoke('accounts:startAuth', { provider })) as { id?: string } | undefined
+      const added = (await invoke('accounts:demo', {})) as { id?: string } | undefined
       await useStore.getState().refreshAll()
       const id = added?.id ?? useStore.getState().accounts.at(-1)?.id
       if (id) await selectAccount(id)
@@ -82,6 +82,14 @@ export function Sidebar() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function startOAuth(provider: 'google' | 'microsoft') {
+    const added = (await invoke('accounts:startAuth', { provider })) as { id?: string } | undefined
+    await useStore.getState().refreshAll()
+    const id = added?.id ?? useStore.getState().accounts.at(-1)?.id
+    if (id) await selectAccount(id)
+    setShowAdd(false)
   }
 
   return (
@@ -133,10 +141,10 @@ export function Sidebar() {
         </button>
         {showAdd && (
           <div className="mt-1 space-y-1 rounded-md border border-slate-200 p-2 text-xs dark:border-slate-700">
-            <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('google')}>
+            <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => { setShowAdd(false); setOauthProvider('google') }}>
               Add Google account
             </button>
-            <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('microsoft')}>
+            <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => { setShowAdd(false); setOauthProvider('microsoft') }}>
               Add Microsoft account
             </button>
             <button
@@ -150,14 +158,14 @@ export function Sidebar() {
               Add other IMAP / SMTP account…
             </button>
             {useStore.getState().info?.demo && (
-              <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('demo')}>
+              <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connectDemo()}>
                 Use demo mailbox
               </button>
             )}
             <p className="pt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
-              You can add multiple Google and Microsoft accounts. The provider's account chooser
-              opens for each one. OAuth client IDs are configured in Settings → Accounts; other
-              providers use a password or app password over SSL/TLS.
+              You can add multiple Google and Microsoft accounts. Each provider uses one shared
+              OAuth client; the credential form opens before the provider chooser. Other providers
+              use a password or app password over SSL/TLS.
             </p>
           </div>
         )}
@@ -480,6 +488,14 @@ export function Sidebar() {
         </div>
       </div>
       {showQueue && <QueueModal onClose={() => setShowQueue(false)} />}
+      {oauthProvider && (
+        <OAuthAccountModal
+          key={oauthProvider}
+          provider={oauthProvider}
+          onClose={() => setOauthProvider(null)}
+          onConnect={startOAuth}
+        />
+      )}
     </aside>
   )
 }
