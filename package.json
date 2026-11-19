@@ -26,7 +26,7 @@
     "package:dir": "npm run build && electron-builder --win --dir && node scripts/check-packaged.cjs",
     "perf": "vitest run --config vitest.perf.config.ts",
     "check:package": "node scripts/check-packaged.cjs",
-    "electron:build": "npm run build && electron-builder --win nsis && node scripts/check-packaged.cjs"
+    "electron:build": "npm run package"
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",

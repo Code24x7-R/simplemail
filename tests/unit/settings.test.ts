@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mergeSettings } from '@shared/settings'
+import { mergeClientSettings } from '@shared/settings-defaults'
 
 describe('mergeSettings', () => {
   it('keeps valid preferences when one field fails validation', () => {
@@ -28,5 +29,19 @@ describe('mergeSettings', () => {
     expect(merged.newMailBadge).toBe(true)
     expect(merged.newMailSound).toBe(false)
     expect(mergeSettings({ newMailSound: true }).newMailSound).toBe(true)
+  })
+})
+
+describe('mergeClientSettings', () => {
+  it('merges already-validated main-process settings without the zod schema', async () => {
+    const merged = mergeClientSettings({
+      theme: 'dark',
+      newMailBadge: false,
+      signatureTemplates: [{ name: 'Work', text: 'Regards' }]
+    })
+    expect(merged.theme).toBe('dark')
+    expect(merged.newMailBadge).toBe(false)
+    expect(merged.signatureTemplates).toEqual([{ name: 'Work', text: 'Regards' }])
+    expect(mergeClientSettings(undefined).theme).toBe('system')
   })
 })

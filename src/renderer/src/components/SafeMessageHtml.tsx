@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { buildViewerDocument } from '@shared/html/sanitize'
+import { buildViewerDocument } from '@shared/html/viewer'
 
 /**
  * The single HTML injection point (HTML-04). Message markup is placed into a

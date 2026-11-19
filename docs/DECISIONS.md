@@ -831,6 +831,23 @@ autocomplete, and quick list filters.
   and the compose title shows Reply when the draft is a reply. Local drafts with only recipients
   and a subject (empty body) are restored instead of being discarded.
 
+## Build footprint (BUILD-OPT-01)
+
+- `cheerio` is externalized in the ESM main bundle instead of being bundled. Main dropped from
+  about 2.34 MB to about 393 KB and the main build from 399 to 71 transformed modules. The packaged
+  app still resolves it from `node_modules` (verified by the packaged smoke test).
+- The renderer no longer imports zod through `@shared/settings`; the trusted main process validates
+  settings with zod, while the renderer merges them with `mergeClientSettings` from the
+  zod-free `@shared/settings-defaults`. Renderer dropped from about 1.36 MB to about 976 KB and the
+  Rollup zod annotation warnings disappeared.
+- `buildViewerDocument` moved to `@shared/html/viewer`, so the renderer no longer pulls in the
+  cheerio-based sanitizer just to build the sandboxed message document.
+- `npm run electron:build` is now an alias for `npm run package` instead of duplicating the same
+  build → NSIS → packaging-check command.
+- The remaining zod Rollup warnings seen earlier came from zod being bundled into the renderer;
+  they are no longer emitted. Warnings about zod's own source comments during a build are harmless
+  if they reappear after a dependency upgrade.
+
 ## In-app Help (UX-09)
 
 - `manual.md` is the single source for user documentation. `scripts/build-help.mjs` converts it to a

@@ -1,26 +1,8 @@
 import { z } from 'zod'
 import type { AppSettings } from './types'
+import { defaultSettings } from './settings-defaults'
 
-export const defaultSettings: AppSettings = {
-  theme: 'system',
-  remoteImages: 'block',
-  hidePromotions: false,
-  newMailBadge: true,
-  newMailSound: false,
-  signatureTemplates: [],
-  defaultSignature: '',
-  llmEnabled: false,
-  llmEndpoint: '',
-  llmModel: '',
-  cacheCapMb: 2048,
-  llmMaxChars: 6000,
-  oauthClientIds: {},
-  oauthTenant: 'common',
-  threading: false,
-  downloadFolder: '',
-  unsubFollowUpDays: 14,
-  readReceipts: 'ask'
-}
+export { defaultSettings } from './settings-defaults'
 
 export const settingsSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']).default('system'),

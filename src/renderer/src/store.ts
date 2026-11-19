@@ -13,7 +13,7 @@ import type {
 import type { EventChannel } from '@shared/api'
 import { invoke, errorMessage } from './lib/api'
 import { playNewMailChime } from './lib/sound'
-import { mergeSettings } from '@shared/settings'
+import { mergeClientSettings } from '@shared/settings-defaults'
 import { folderLeaf, isPathInside } from '@shared/mail/folders'
 import { dedupeAddresses, parseAddressList } from '@shared/mail/addresses'
 import { partitionAttachments } from '@shared/mail/attachments'
@@ -667,7 +667,7 @@ function removeSignatureSuffix(body: string, text: string): string {
 export const useStore = create<State>((set, get) => ({
   ready: false,
   info: null,
-  settings: mergeSettings({}),
+  settings: mergeClientSettings({}),
   llmKeySet: false,
   oauthSecretsSet: { google: false, microsoft: false },
   accounts: [],
@@ -781,7 +781,7 @@ export const useStore = create<State>((set, get) => ({
       const archives = ((await invoke('archives:list', {})) as ArchiveInfo[]) ?? []
       set({
         info,
-        settings: mergeSettings(info.settings),
+        settings: mergeClientSettings(info.settings),
         llmKeySet: info.llmKeySet,
         oauthSecretsSet: info.oauthSecretsSet ?? { google: false, microsoft: false },
         accounts,
@@ -1520,7 +1520,7 @@ export const useStore = create<State>((set, get) => ({
         vaultAvailable: boolean
       }
       set({
-        settings: mergeSettings(result.settings),
+        settings: mergeClientSettings(result.settings),
         llmKeySet: result.llmKeySet,
         ...(result.oauthSecretsSet ? { oauthSecretsSet: result.oauthSecretsSet } : {})
       })

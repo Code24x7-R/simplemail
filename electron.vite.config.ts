@@ -7,8 +7,9 @@ const sharedAlias = { '@shared': resolve('src/shared') }
 
 export default defineConfig({
   main: {
-    // cheerio ships ESM-only builds that must be bundled for the CJS-ish main output.
-    plugins: [externalizeDepsPlugin({ exclude: ['cheerio'] })],
+    // Keep runtime dependencies external; the ESM main bundle resolves them
+    // from the packaged node_modules.
+    plugins: [externalizeDepsPlugin()],
     resolve: { alias: { ...sharedAlias, '@main': resolve('src/main') } },
     build: {
       target: 'node22',
