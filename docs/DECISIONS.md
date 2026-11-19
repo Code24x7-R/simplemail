@@ -629,6 +629,22 @@ autocomplete, and quick list filters.
   message to the Sent folder for `imap` (and demo); Gmail/Microsoft keep their server-side copy.
 - Per-account server settings require schema migration 3 (`username`, `imap_json`, `smtp_json`).
 
+## Multiple Google/Microsoft accounts (AUTH-11)
+
+- Google authorization now uses `prompt=select_account consent`; Microsoft already used
+  `prompt=select_account`. The browser chooser appears for every add/re-auth so a user can connect
+  several mailboxes under the same client ID.
+- Accounts are keyed by their generated UUID, not by provider or email, so two Google accounts (or
+  two Microsoft accounts) coexist with independent caches, drafts, queues, histories and vault
+  entries. Sidebar selection switches the owning account.
+- Signing into an already-connected provider + email refreshes that account's tokens and returns the
+  existing row instead of creating a duplicate. The runtime is rebuilt so the next sync uses the new
+  tokens.
+- OAuth re-auth verifies the returned email before saving anything. Selecting a different mailbox
+  while re-authorising an account fails with an explicit message, preventing token/account mix-ups.
+- The Add Account panel labels are action-oriented (**Add Google account**, **Add Microsoft
+  account**) and explain that multiple mailboxes are supported.
+
 ## Account isolation and cache normalisation (CORE-08)
 
 - A compose window now carries its owning `accountId`. Replies, forwards, local autosaves,

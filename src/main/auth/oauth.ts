@@ -143,7 +143,7 @@ export class OAuthService {
       const pkce = await createPkce(this.deps.random)
       const extraParams: Record<string, string> =
         resolved.id === 'google'
-          ? { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true' }
+          ? { access_type: 'offline', prompt: 'select_account consent', include_granted_scopes: 'true' }
           : { prompt: 'select_account' }
       const authUrl = buildAuthorizationUrl({
         authorizationEndpoint: issuer.metadata.authorization_endpoint ?? '',

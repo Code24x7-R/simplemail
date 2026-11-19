@@ -58,6 +58,7 @@ describe('OAuth2 + PKCE against the mock provider', () => {
 
   it('completes discovery, authorization code exchange and PKCE', async () => {
     const result = await service().startAuth('google')
+    expect(server.authorizationRequests.at(-1)?.prompt).toBe('select_account consent')
     expect(result.account.email).toBe('demo@simplemail.test')
     expect(result.account.provider).toBe('google')
     expect(result.tokens.accessToken).toMatch(/^at-/)

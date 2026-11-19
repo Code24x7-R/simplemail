@@ -70,14 +70,12 @@ export function Sidebar() {
   async function connect(provider: 'google' | 'microsoft' | 'demo') {
     setBusy(true)
     try {
-      if (provider === 'demo') {
-        await invoke('accounts:demo', {})
-      } else {
-        await invoke('accounts:startAuth', { provider })
-      }
+      const added = (provider === 'demo'
+        ? await invoke('accounts:demo', {})
+        : await invoke('accounts:startAuth', { provider })) as { id?: string } | undefined
       await useStore.getState().refreshAll()
-      const latest = useStore.getState().accounts.at(-1)
-      if (latest) await selectAccount(latest.id)
+      const id = added?.id ?? useStore.getState().accounts.at(-1)?.id
+      if (id) await selectAccount(id)
       setShowAdd(false)
     } catch (err) {
       toast('error', errorMessage(err))
@@ -136,10 +134,10 @@ export function Sidebar() {
         {showAdd && (
           <div className="mt-1 space-y-1 rounded-md border border-slate-200 p-2 text-xs dark:border-slate-700">
             <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('google')}>
-              Connect Google
+              Add Google account
             </button>
             <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('microsoft')}>
-              Connect Microsoft
+              Add Microsoft account
             </button>
             <button
               className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700"
@@ -149,7 +147,7 @@ export function Sidebar() {
                 openImapDialog('add')
               }}
             >
-              Other IMAP / SMTP…
+              Add other IMAP / SMTP account…
             </button>
             {useStore.getState().info?.demo && (
               <button className="w-full rounded bg-slate-100 px-2 py-1.5 text-left hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700" disabled={busy} onClick={() => void connect('demo')}>
@@ -157,8 +155,9 @@ export function Sidebar() {
               </button>
             )}
             <p className="pt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
-              OAuth client IDs are configured in Settings → Accounts. Other providers use a
-              password or app password over SSL/TLS.
+              You can add multiple Google and Microsoft accounts. The provider's account chooser
+              opens for each one. OAuth client IDs are configured in Settings → Accounts; other
+              providers use a password or app password over SSL/TLS.
             </p>
           </div>
         )}

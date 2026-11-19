@@ -1,8 +1,8 @@
 2026-11-19 verify (npm run verify):
   eslint .                         exit 0
   tsc node + web --noEmit          exit 0
-  vitest run --coverage            17 files / 257 tests passed; lines 88.51% branches 75.95%
-  vitest integration               8 files / 108 tests passed
-  npm run build                    exit 0; main 393.05 kB, renderer 976.41 kB
+  vitest run --coverage            17 files / 258 tests passed
+  vitest integration               8 files / 109 tests passed
+  npm run build                    exit 0; main 393.92 kB, renderer 976.53 kB
   playwright test                  17 passed
   npm run package:dir              exit 0 (packaging check passed)

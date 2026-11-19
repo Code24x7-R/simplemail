@@ -186,7 +186,7 @@ export default function App() {
           <div className="pointer-events-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-xl dark:border-slate-700 dark:bg-slate-900">
             <h1 className="mb-1 text-lg font-semibold">Welcome to SimpleMail</h1>
             <p className="mb-3 text-[12.5px] text-slate-600 dark:text-slate-300">
-              Connect Google/Microsoft or add any standard IMAP/SMTP mailbox from the sidebar, or try the built-in demo mailbox. Remote content
+              Connect one or more Google/Microsoft accounts or add any standard IMAP/SMTP mailbox from the sidebar, or try the built-in demo mailbox. Remote content
               stays blocked and no telemetry is collected.
             </p>
             <p className="text-[11px] text-slate-500">

@@ -778,6 +778,41 @@ describe('folder tree', () => {
   })
 })
 
+describe('multiple OAuth accounts', () => {
+  it('adds another Google account and selects the returned account', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const existing = {
+      id: 'a1',
+      provider: 'google' as const,
+      email: 'personal@simplemail.test',
+      displayName: 'Personal',
+      createdAt: 1
+    }
+    const added = {
+      id: 'a2',
+      provider: 'google' as const,
+      email: 'work@simplemail.test',
+      displayName: 'Work',
+      createdAt: 2
+    }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'accounts:startAuth') return added
+      if (channel === 'accounts:list') return [existing, added]
+      if (channel === 'mail:folders') return []
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      if (channel === 'archives:list') return []
+      return {}
+    })
+    useStore.setState({ accounts: [existing], accountId: 'a1', target: null, view: 'mail' })
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add account/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Google account' }))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(invoke).toHaveBeenCalledWith('accounts:startAuth', { provider: 'google' })
+    expect(useStore.getState().accountId).toBe('a2')
+  })
+})
+
 describe('MessageList pagination', () => {
   it('appends the next page of older cached mail', async () => {
     const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>

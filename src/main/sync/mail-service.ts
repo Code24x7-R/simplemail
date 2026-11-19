@@ -221,6 +221,19 @@ export class MailService {
     runtime.reconnectAttempts = 0
   }
 
+  /** Drops a runtime so the next sync creates a manager from fresh vault tokens. */
+  private async resetRuntime(accountId: string): Promise<void> {
+    const runtime = this.runtimes.get(accountId)
+    if (!runtime) return
+    this.clearReconnect(runtime)
+    await this.stopIdle(runtime)
+    await runtime.provider.close().catch(() => {})
+    runtime.connected = false
+    runtime.needsReauth = false
+    runtime.manager.markNeedsReauth()
+    if (this.runtimes.get(accountId) === runtime) this.runtimes.delete(accountId)
+  }
+
   private handleConnectionLost(runtime: Runtime): void {
     if (
       this.shuttingDown ||
@@ -349,9 +362,19 @@ export class MailService {
   async startOAuth(provider: OAuthProviderId): Promise<Account> {
     if (!this.deps.oauth) throw new Error('OAuth is not configured')
     const { account, tokens } = await this.deps.oauth.startAuth(provider)
-    this.deps.repo.upsertAccount(account)
+    // Selecting an already-connected mailbox should refresh that account, not
+    // create a duplicate row with a second cache and token set.
+    const existing = this.deps.repo
+      .listAccounts()
+      .find(
+        (candidate) =>
+          candidate.provider === provider &&
+          candidate.email.trim().toLowerCase() === account.email.trim().toLowerCase()
+      )
+    const target = existing ?? account
+    if (!existing) this.deps.repo.upsertAccount(account)
     try {
-      await this.deps.vault.save(account.id, tokens)
+      await this.deps.vault.save(target.id, tokens)
     } catch (err) {
       if (err instanceof TokenVaultUnavailable) {
         this.deps.emit('auth:vault-unavailable', {
@@ -361,8 +384,12 @@ export class MailService {
         throw err
       }
     }
-    await this.syncAccount(account.id)
-    return account
+    if (existing) {
+      this.lastFullSync.delete(existing.id)
+      await this.resetRuntime(existing.id)
+    }
+    await this.syncAccount(target.id)
+    return target
   }
 
   private async checkImap(account: Account, password: string): Promise<void> {
@@ -457,19 +484,15 @@ export class MailService {
       return account
     }
     if (!this.deps.oauth) throw new Error('OAuth is not configured')
-    const { tokens } = await this.deps.oauth.startAuth(account.provider)
-    await this.deps.vault.save(account.id, tokens)
-    this.lastFullSync.delete(account.id)
-    const runtime = this.runtimes.get(account.id)
-    if (runtime) {
-      this.clearReconnect(runtime)
-      await runtime.provider.close()
-      runtime.connected = false
-      runtime.needsReauth = false
-      runtime.manager.markNeedsReauth()
-      // A fresh manager reads the new tokens from the vault.
-      this.runtimes.delete(account.id)
+    const result = await this.deps.oauth.startAuth(account.provider)
+    if (result.account.email.trim().toLowerCase() !== account.email.trim().toLowerCase()) {
+      throw new Error(
+        `Sign-in returned ${result.account.email}. Re-sign in with ${account.email}; no tokens were saved.`
+      )
     }
+    await this.deps.vault.save(account.id, result.tokens)
+    this.lastFullSync.delete(account.id)
+    await this.resetRuntime(account.id)
     await this.syncAccount(account.id)
     this.deps.emit('auth:resolved', { accountId })
     return account

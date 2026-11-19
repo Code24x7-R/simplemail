@@ -44,7 +44,7 @@ app is built.
 If no accounts are configured, the window shows a welcome panel. To get started:
 
 1. Click **+ Add account** in the left sidebar.
-2. Choose **Connect Google**, **Connect Microsoft**, **Other IMAP / SMTP…**, or, in a development
+2. Choose **Add Google account**, **Add Microsoft account**, **Add other IMAP / SMTP account…**, or, in a development
    build started with demo mode, **Use demo mailbox**.
 3. Complete the provider sign-in or fill in the IMAP/SMTP form.
 4. Wait for the first **Inbox** sync to finish. The folder list and message list populate as mail is
@@ -175,6 +175,13 @@ SimpleMail ships with **no OAuth client IDs**. To use Google or Microsoft, you c
 client in the provider's developer console, paste the credentials into SimpleMail, then connect the
 account. For standard mailboxes, use an app password instead.
 
+**You can add more than one Google or Microsoft account.** Repeat **+ Add account → Add Google
+account** or **Add Microsoft account** for each mailbox (for example personal, work and
+subscriptions). The same client ID is used for every mailbox of that provider, and the provider's
+account chooser opens each time so you can pick a different account. Each mailbox gets its own
+cache, drafts, offline queue and history. Signing into an already-connected mailbox refreshes it
+instead of creating a duplicate; re-signing in must return the same mailbox address.
+
 Detailed provider steps are also in [`docs/provider-setup.md`](docs/provider-setup.md).
 
 ### Google (Gmail)
@@ -200,8 +207,9 @@ Detailed provider steps are also in [`docs/provider-setup.md`](docs/provider-set
 
 #### 2. Connect the Gmail account
 
-1. Click **+ Add account → Connect Google**.
-2. A browser window opens. Sign in and approve the requested mail access.
+1. Click **+ Add account → Add Google account**.
+2. A browser window opens. Sign in and approve the requested mail access. The account chooser is
+   forced, so you can choose a different Google mailbox each time.
 3. Return to SimpleMail. The account appears in the sidebar and the Inbox begins syncing.
 
 Gmail normally saves sent messages automatically, so SimpleMail does not append a second copy to
@@ -234,8 +242,8 @@ ID**. A Microsoft client secret is optional and only needed if your tenant requi
 
 #### 2. Connect the Microsoft account
 
-1. Click **+ Add account → Connect Microsoft**.
-2. Sign in through the browser and approve the permissions.
+1. Click **+ Add account → Add Microsoft account**.
+2. Sign in through the browser and approve the permissions. The account chooser is forced.
 3. Return to SimpleMail and wait for the Inbox to sync.
 
 Microsoft normally saves sent mail automatically. If authentication succeeds but IMAP is refused,
@@ -283,6 +291,10 @@ always verified.
 
 - **Switch account** — click the account in the sidebar. Each account keeps its own folders, cache,
   local draft and queued actions.
+- **Add another mailbox** — use **+ Add account** again. Multiple Google and Microsoft accounts can
+  be connected at the same time; the account chooser prevents accidental use of the wrong mailbox.
+- **Same mailbox again** — if you sign into an account that is already connected, SimpleMail
+  refreshes its tokens and selected account instead of creating a duplicate sidebar entry.
 - **Re-sign in** — if a token expires or is revoked, a banner offers **Re-sign in**. Complete the
   browser flow again.
 - **Update password** — for IMAP/password accounts, open **Settings → Accounts** and click

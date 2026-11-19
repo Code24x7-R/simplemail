@@ -34,6 +34,7 @@ export class MockOAuthServer {
   private readonly accessTokens = new Map<string, string>()
   private readonly refreshTokens = new Map<string, string>()
   readonly tokenRequests: Array<Record<string, string>> = []
+  readonly authorizationRequests: Array<Record<string, string>> = []
   readonly revoked: string[] = []
   issuer = ''
   private email: string
@@ -129,6 +130,9 @@ export class MockOAuthServer {
       const state = url.searchParams.get('state') ?? ''
       const challenge = url.searchParams.get('code_challenge') ?? undefined
       const clientId = url.searchParams.get('client_id') ?? ''
+      const request: Record<string, string> = {}
+      for (const [key, value] of url.searchParams) request[key] = value
+      this.authorizationRequests.push(request)
       if (!redirectUri || clientId !== this.clientId) {
         res.writeHead(400).end('invalid client or redirect')
         return

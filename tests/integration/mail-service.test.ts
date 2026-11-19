@@ -15,9 +15,10 @@ import { GuardedHttpClient } from '@main/net/http-client'
 import { InlineImageCache } from '@main/images/inline-cache'
 import { mainSanitizer } from '@main/html/sanitizer'
 import type { SettingsStore } from '@main/settings-store'
+import type { OAuthService } from '@main/auth/oauth'
 import { defaultSettings } from '@shared/settings'
 import { fixedClock, webRandom } from '@shared/runtime'
-import type { Account, NewMailNotice } from '@shared/types'
+import type { Account, NewMailNotice, TokenSet } from '@shared/types'
 
 const TOKEN = 'demo-token'
 const EMAIL = 'demo@simplemail.test'
@@ -202,6 +203,97 @@ describe('mail sync and reading', () => {
     expect(blocked.html).not.toContain('simplemail-img://remote/')
     const allowed = await mail.allowImages(account.id, 'INBOX', 5, 'message')
     expect(allowed.html).toContain('simplemail-img://remote/')
+  })
+})
+
+describe('OAuth account management', () => {
+  it('adds multiple Google accounts and refreshes an existing one instead of duplicating it', async () => {
+    const vault = new VaultTokenStore({
+      repository: repo,
+      clock: fixedClock(1000),
+      crypto: fakeCrypto()
+    })
+    let auth: { account: Account; tokens: TokenSet; persistentVault: boolean } | null = null
+    const oauth = {
+      startAuth: vi.fn(async () => {
+        if (!auth) throw new Error('No OAuth result prepared')
+        return auth
+      }),
+      createRefreshFn: () => async () => {
+        if (!auth) throw new Error('No OAuth result prepared')
+        return auth.tokens
+      }
+    } as unknown as OAuthService
+    const oauthMail = new MailService({
+      repo,
+      settings,
+      vault,
+      oauth,
+      logger,
+      clock: fixedClock(Date.UTC(2024, 5, 1)),
+      random: webRandom,
+      emit: (channel, payload) => events.push({ channel, payload }),
+      createProvider: () => new ImapProvider({ host: '127.0.0.1', port: imapPort, secure: false }),
+      createSmtp: (account, smtpAuth) =>
+        new SmtpClient(
+          { host: '127.0.0.1', port: smtpPort, secure: false, requireTls: false },
+          smtpAuth,
+          undefined,
+          { authType: account.provider === 'imap' ? 'password' : 'oauth2' }
+        ),
+      sanitizer: mainSanitizer,
+      http: new GuardedHttpClient(),
+      openExternal: async () => {},
+      inlineCache: new InlineImageCache(),
+      demoToken: TOKEN,
+      reconnectDelaysMs: [20]
+    })
+    const tokens = (): TokenSet => ({
+      accessToken: TOKEN,
+      refreshToken: 'refresh-oauth',
+      expiresAt: Date.UTC(2024, 5, 1) + 3_600_000
+    })
+    const oauthEmail = 'oauth@simplemail.test'
+    const accountFor = (id: string, email: string): Account => ({
+      id,
+      provider: 'google',
+      email,
+      displayName: 'OAuth User',
+      createdAt: 1
+    })
+    const createdIds: string[] = []
+    try {
+      auth = { account: accountFor(webRandom.uuid(), oauthEmail), tokens: tokens(), persistentVault: true }
+      const first = await oauthMail.startOAuth('google')
+      createdIds.push(first.id)
+      expect(first.email).toBe(oauthEmail)
+
+      auth = { account: accountFor(webRandom.uuid(), oauthEmail), tokens: tokens(), persistentVault: true }
+      const second = await oauthMail.startOAuth('google')
+      expect(second.id).toBe(first.id)
+      expect(repo.listAccounts().filter((row) => row.email === oauthEmail)).toHaveLength(1)
+      expect((await vault.load(first.id))?.accessToken).toBe(TOKEN)
+
+      const secondEmail = 'oauth-two@simplemail.test'
+      auth = { account: accountFor(webRandom.uuid(), secondEmail), tokens: tokens(), persistentVault: true }
+      const third = await oauthMail.startOAuth('google')
+      createdIds.push(third.id)
+      expect(third.id).not.toBe(first.id)
+      expect(repo.listAccounts().filter((row) => row.provider === 'google' && row.email === secondEmail)).toHaveLength(1)
+
+      auth = {
+        account: accountFor(first.id, 'different@simplemail.test'),
+        tokens: tokens(),
+        persistentVault: true
+      }
+      await expect(oauthMail.reauth(first.id)).rejects.toThrow(
+        /different@simplemail\.test.*oauth@simplemail\.test/
+      )
+      expect((await vault.load(first.id))?.accessToken).toBe(TOKEN)
+    } finally {
+      await oauthMail.shutdown()
+      for (const id of createdIds) repo.removeAccount(id)
+    }
   })
 })
 
