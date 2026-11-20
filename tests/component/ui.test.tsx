@@ -1692,6 +1692,20 @@ describe('reply routing and assistant insertion', () => {
     expect(compose.text).toContain('Original body')
   })
 
+  it('quotes HTML-only messages instead of leaving an empty quote', () => {
+    const htmlOnly = {
+      ...replyDetail,
+      text: undefined,
+      snippet: '',
+      html: '<p>Original <strong>HTML</strong> body</p>'
+    }
+    useStore.setState({ accountId: 'a1', compose: null, detail: htmlOnly })
+    useStore.getState().openCompose({ mode: 'reply' })
+    const compose = useStore.getState().compose!
+    expect(compose.text).toContain('> Original HTML body')
+    expect(compose.text).not.toMatch(/wrote:\n>$/)
+  })
+
   it('routes replies through Reply-To and keeps the original sender in the quote', () => {
     const withReplyTo = {
       ...replyDetail,

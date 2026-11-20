@@ -16,6 +16,7 @@ import { invoke, errorMessage } from './lib/api'
 import { playNewMailChime } from './lib/sound'
 import { mergeClientSettings } from '@shared/settings-defaults'
 import { folderLeaf, isPathInside } from '@shared/mail/folders'
+import { buildReplyQuote } from '@shared/mail/reply'
 import { dedupeAddresses, parseAddressList } from '@shared/mail/addresses'
 import { partitionAttachments } from '@shared/mail/attachments'
 import { normalizeTag } from '@shared/mail/tags'
@@ -1639,7 +1640,13 @@ export const useStore = create<State>((set, get) => ({
         to,
         cc,
         subject: replySubject(detail.subject),
-        text: `\n\n---\nOn ${new Date(detail.date).toLocaleString()}, ${from} wrote:\n> ${(detail.text || detail.snippet).split('\n').join('\n> ')}`,
+        text: buildReplyQuote({
+          date: detail.date,
+          from,
+          text: detail.text,
+          html: detail.html,
+          snippet: detail.snippet
+        }),
         inReplyTo: detail.messageId,
         references: [...(detail.headers['references']?.join(' ').split(/\s+/) ?? []), detail.messageId].filter(
           Boolean

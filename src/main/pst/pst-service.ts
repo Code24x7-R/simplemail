@@ -16,6 +16,7 @@ import type {
 import { ArchiveStore, type ArchiveListOptions } from '../db/archive-store'
 import type { Repository } from '../db/repository'
 import { sanitizeForStorage } from '../html/sanitizer'
+import { htmlToPlainText } from '@shared/html/text'
 import { advanceProgress, emptyProgress, planImport } from '@shared/pst/import-planner'
 import { isMailMessageClass, stableHash } from '@shared/pst/map'
 import { inlineCidImages } from '@shared/pst/inline'
@@ -654,6 +655,7 @@ export class PstService {
       })
       return {
         ...stored,
+        text: stored.text?.trim() || htmlToPlainText(sanitized.html) || undefined,
         html: sanitized.html,
         archiveId,
         sanitizerVersion: sanitized.version
@@ -692,6 +694,7 @@ export class PstService {
       })),
       archiveId,
       sanitizerVersion: sanitized.version,
+      text: message.text?.trim() || htmlToPlainText(sanitized.html) || undefined,
       html: sanitized.html
     }
   }

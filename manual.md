@@ -454,6 +454,8 @@ Rules move matching mail into a folder you choose. Manage them in **Settings →
 
 - **Compose** (or `c`) opens a new message.
 - **Reply** (or `r`) addresses the message's `Reply-To` header when present, otherwise the sender.
+  The original body is quoted as plain text; HTML-only messages are converted to text so the quote
+  still includes their content.
 - **Reply all** (or `a`) adds the original Reply-To/From and To recipients, keeps original Cc
   recipients in Cc, and excludes your own address. When replying to your own Sent copy, the reply
   targets the original recipients instead of yourself.

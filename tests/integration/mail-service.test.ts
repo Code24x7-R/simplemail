@@ -190,6 +190,8 @@ describe('mail sync and reading', () => {
     const welcome = await mail.getMessage(account.id, 'INBOX', 1)
     expect(welcome.html).toContain('simplemail-img://cid/')
     expect(welcome.html).not.toContain('cid:logo')
+    expect(welcome.text).toMatch(/welcome/i)
+    expect(welcome.text).toContain('This is a calm, safe inbox.')
     const attachment = await mail.getMessage(account.id, 'INBOX', 7)
     expect(attachment.attachments).toHaveLength(1)
     expect(attachment.attachments[0].filename).toBe('report.pdf')

@@ -33,6 +33,17 @@ test('launches with the demo account and lists inbox mail', async () => {
   await expect(page.getByText('Welcome to SimpleMail').first()).toBeVisible({ timeout: 30_000 })
 })
 
+test('reply quotes the body of an HTML-only message', async () => {
+  await page.getByText('Welcome to SimpleMail').first().click()
+  await page.getByRole('button', { name: 'Reply', exact: true }).click()
+  const body = page.getByLabel('Message body', { exact: true })
+  await expect(body).toBeVisible({ timeout: 20_000 })
+  const value = await body.inputValue()
+  expect(value).toContain('This is a calm, safe inbox.')
+  expect(value.trimEnd().endsWith('>')).toBe(false)
+  await page.getByRole('dialog', { name: 'Compose message' }).getByLabel('Close').click()
+})
+
 test('opens the bundled user manual from the Help button', async () => {
   const helpWindow = application.waitForEvent('window')
   await page.getByRole('button', { name: 'Open Help' }).click()

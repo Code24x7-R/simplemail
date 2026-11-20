@@ -27,3 +27,9 @@
   real sales@thepcguys.pst         Inbox 695 + 10 other folders; 854 imported, 0 dup, 0 failed; Inbox message opened
   real archive2.pst                no Inbox; dialog shows notice, only Sent 45 + Sent Items 63 selectable
   cleanup                          imported test archive removed
+
+2026-11-20 reply quote fix:
+  unit/component                   277 passed
+  integration                      111 passed + 1 skipped
+  E2E                              20 passed
+  HTML-only reply E2E              demo welcome quote contains original body, no lone >

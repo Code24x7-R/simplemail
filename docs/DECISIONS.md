@@ -1023,3 +1023,15 @@ Now:
 
 Real checks: `sales@thepcguys.pst` imported 854 messages across 11 folders with Inbox 695, 0
 duplicates and 0 failures; `archive2.pst` contains no Inbox and shows only Sent/Sent Items.
+
+## Reply quotes for HTML-only mail (2026-11-20)
+
+`MessageDetail.text` was only populated for messages whose server supplied a text/plain part.
+HTML-only messages therefore had no reply quote body, and the reply ended with the `On … wrote:`
+header plus a lone `>`. Main-process details now expose a plain-text rendering of the sanitized
+HTML when `text` is absent, and reply composition independently falls back through
+`text → sanitized HTML → snippet` via `buildReplyQuote`.
+
+The converter (`htmlToPlainText`) drops style/script/head content, keeps line breaks from
+`<br>`/block/list elements, decodes entities and collapses blank lines. The demo welcome message
+is HTML-only; the Electron E2E replies to it and asserts the quoted body is present.

@@ -54,6 +54,7 @@ import {
 } from '@shared/sort/suggest'
 import { parseMailtoUnsubscribe } from '@shared/sort/network-guard'
 import { sanitizeForStorage } from '../html/sanitizer'
+import { htmlToPlainText } from '@shared/html/text'
 import { SANITIZER_VERSION } from '@shared/html/policy'
 import { parseSearchQuery, toFtsMatch, hasTextFilter } from '@shared/mail/search-grammar'
 import type { Repository, MessageRow } from '../db/repository'
@@ -1244,6 +1245,7 @@ export class MailService {
       sanitizerVersion: sanitized.version,
       suspicious: assessment,
       hasBlockedImages: sanitized.metadata.blockedImages > 0,
+      text: row.text?.trim() || htmlToPlainText(sanitized.html) || undefined,
       html: sanitized.html
     }
   }
