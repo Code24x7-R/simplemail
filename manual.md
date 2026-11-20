@@ -185,6 +185,13 @@ different account. Each mailbox gets its own cache, drafts, offline queue and hi
 an already-connected mailbox refreshes it instead of creating a duplicate; re-signing in must
 return the same mailbox address.
 
+Each account row in the sidebar can show a **red new-mail count**. It counts unread messages that
+arrive in that account's Inbox through background polling or IDLE, including while the window is
+minimised. Opening the account, or selecting its Inbox, clears the count. The count is capped at
+`99+` just like the taskbar badge. If the account's Inbox is already open and SimpleMail has focus,
+new messages do not add a badge because they are already visible; the blue folder unread count still
+updates.
+
 Detailed provider steps are also in [`docs/provider-setup.md`](docs/provider-setup.md).
 
 ### Google (Gmail)

@@ -43,7 +43,7 @@ Per-requirement evidence is in [`docs/EVIDENCE.md`](docs/EVIDENCE.md).
 - Local classification (receipts, lists, promotions, alerts), subscriptions view with per-sender move/archive/delete, unsubscribe, and a grace-period follow-up when a sender keeps mailing.
 - Read-only Outlook PST attach and import (own `archive.db`, resumable, cancellable, deduplicated).
 - Optional assistant (summarize, suggest reply, classify, draft) supporting LM Studio’s native API and OpenAI-compatible endpoints, off by default.
-- Background new-mail alerts while minimised or unfocused: a taskbar icon counter badge and flash, plus an optional generated WebAudio chime. Both are configured in Settings; returning to SimpleMail clears the badge.
+- Background new-mail alerts while minimised or unfocused: a taskbar icon counter badge and flash, plus an optional generated WebAudio chime. Both are configured in Settings; returning to SimpleMail clears the badge. Each configured account also shows a red new-mail count in the sidebar, cleared by opening that account (or its Inbox).
 - In-app user manual generated from `manual.md`, opened with F1, the sidebar Help button, the Help menu or About. External help links open through the normal browser confirmation.
 
 ## Quick start (development)

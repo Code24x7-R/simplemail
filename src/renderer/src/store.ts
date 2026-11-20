@@ -371,6 +371,8 @@ interface State {
   llmOutput: string
   llmKind: string | null
   needsReauth: Record<string, boolean>
+  /** New unread INBOX arrivals per account since that account was opened. */
+  accountNewMail: Record<string, number>
   lastMoveIds: number[]
   expandedArchiveId: string | null
   archiveToRemove: ArchiveInfo | null
@@ -720,6 +722,7 @@ export const useStore = create<State>((set, get) => ({
   llmOutput: '',
   llmKind: null,
   needsReauth: {},
+  accountNewMail: {},
   lastMoveIds: [],
   expandedArchiveId: null,
   archiveToRemove: null,
@@ -843,6 +846,8 @@ export const useStore = create<State>((set, get) => ({
   async selectAccount(id) {
     const previous = get()
     reloadSequence += 1
+    const accountNewMail = { ...previous.accountNewMail }
+    delete accountNewMail[id]
     const openCompose = previous.compose
     if (openCompose && (openCompose.accountId ?? previous.accountId) !== id) {
       const owner = openCompose.accountId ?? previous.accountId
@@ -875,6 +880,7 @@ export const useStore = create<State>((set, get) => ({
       mruFolders: loadMru(id),
       syncProgress: null,
       loadingMoreMessages: false,
+      accountNewMail,
       view: 'mail'
     })
     try {
@@ -916,8 +922,18 @@ export const useStore = create<State>((set, get) => ({
     const sort = effectiveListSort(target, get().listSort, get().archives)
     const cacheKey = messageCacheKey(target, filter, sort)
     const cached = cacheKey ? get().messageCache[cacheKey] : undefined
+    const accountNewMail = { ...get().accountNewMail }
+    if (
+      target.kind === 'mail' &&
+      get().folders.some(
+        (folder) => folder.path === target.folderPath && folder.specialUse === 'inbox'
+      )
+    ) {
+      delete accountNewMail[target.accountId]
+    }
     set({
       target,
+      accountNewMail,
       selectedUid: null,
       selectedUids: [],
       selectedRefs: [],
@@ -2867,9 +2883,30 @@ export const useStore = create<State>((set, get) => ({
         }
         break
       }
-      case 'mail:new-arrival':
+      case 'mail:new-arrival': {
+        const accountId = payload?.accountId as string | undefined
+        const count = Number(payload?.count ?? 0)
+        if (accountId && Number.isFinite(count) && count > 0) {
+          const target = state.target
+          const viewingInbox =
+            state.view === 'mail' &&
+            target?.kind === 'mail' &&
+            target.accountId === accountId &&
+            state.folders.some(
+              (folder) => folder.path === target.folderPath && folder.specialUse === 'inbox'
+            )
+          if (payload?.attention || !viewingInbox) {
+            set((current) => ({
+              accountNewMail: {
+                ...current.accountNewMail,
+                [accountId]: (current.accountNewMail[accountId] ?? 0) + count
+              }
+            }))
+          }
+        }
         if (payload?.attention && get().settings.newMailSound) playNewMailChime()
         break
+      }
       case 'mail:sync-progress': {
         const eventAccount = payload?.accountId as string | undefined
         if (eventAccount) get().resolveToast(`sync-error:${eventAccount}`)

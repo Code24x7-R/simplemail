@@ -1,4 +1,5 @@
 import { deflateSync } from 'node:zlib'
+import { badgeLabel } from '@shared/notify/count'
 
 /**
  * Small, dependency-free PNG generator for the Windows taskbar overlay icon.
@@ -22,11 +23,7 @@ const DIGITS: Record<string, string[]> = {
   '+': ['000', '010', '111', '010', '000']
 }
 
-/** Windows badges are tiny; 99+ is the conventional overflow label. */
-export function badgeLabel(count: number): string {
-  const value = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
-  return value > 99 ? '99+' : String(value)
-}
+export { badgeLabel }
 
 export interface WindowAttentionState {
   visible: boolean

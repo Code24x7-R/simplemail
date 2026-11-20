@@ -935,3 +935,16 @@ autocomplete, and quick list filters.
 - **Sound:** the renderer lazily creates one WebAudio context and plays a short two-note sine chime.
   Audio is opt-in (default off), only fires when the window was in the background, and has a
   **Test sound** button. No audio files ship with the app and no network request is made.
+
+## Per-account new-mail badges (UX-10)
+
+The sidebar account list reuses the existing `mail:new-arrival` event rather than deriving a
+"new" state from folder unread totals:
+
+- `NewMailNotice.count` is added to a per-account renderer counter.
+- The counter uses the shared `badgeLabel()` helper so the sidebar and taskbar both cap at `99+`.
+- A focused account already showing its Inbox is not badged; the message is visible and the folder
+  unread count still updates. Background arrivals always count, even for the active account.
+- Selecting an account or its Inbox clears that account's counter.
+- Counters are renderer-session state; they are not persisted or incremented during initial,
+  backfill or UIDVALIDITY-reset syncs because those paths do not emit `mail:new-arrival`.

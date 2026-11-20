@@ -86,7 +86,8 @@ beforeEach(() => {
     compose: null,
     target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
     folders: [],
-    toasts: []
+    toasts: [],
+    accountNewMail: {}
   })
 })
 
@@ -1001,6 +1002,85 @@ describe('OAuth progress feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Google sign-in' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/IMAP is disabled/i))
     expect(screen.getByRole('dialog', { name: 'Connect Google account' })).toBeInTheDocument()
+  })
+})
+
+describe('account new-mail badges', () => {
+  const personal = {
+    id: 'a1',
+    provider: 'google' as const,
+    email: 'personal@simplemail.test',
+    displayName: 'Personal',
+    createdAt: 1
+  }
+  const work = {
+    id: 'a2',
+    provider: 'google' as const,
+    email: 'work@simplemail.test',
+    displayName: 'Work',
+    createdAt: 2
+  }
+
+  it('counts new mail per account and clears the badge when that account opens', async () => {
+    useStore.setState({ accounts: [personal, work], accountId: 'a1', target: null })
+    render(<Sidebar />)
+    useStore.getState().handleEvent('mail:new-arrival', {
+      accountId: 'a2',
+      count: 2,
+      attention: true
+    })
+    await waitFor(() => expect(screen.getByLabelText('2 new messages')).toBeInTheDocument())
+    useStore.getState().handleEvent('mail:new-arrival', {
+      accountId: 'a2',
+      count: 3,
+      attention: true
+    })
+    await waitFor(() => expect(screen.getByLabelText('5 new messages')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /work@simplemail\.test/ }))
+    await waitFor(() => expect(screen.queryByLabelText(/new messages?/)).toBeNull())
+  })
+
+  it('caps the badge at 99+', async () => {
+    useStore.setState({ accounts: [personal, work], accountId: 'a1', target: null })
+    render(<Sidebar />)
+    useStore.getState().handleEvent('mail:new-arrival', {
+      accountId: 'a2',
+      count: 150,
+      attention: true
+    })
+    await waitFor(() => expect(screen.getByLabelText('150 new messages')).toHaveTextContent('99+'))
+  })
+
+  it('does not badge the inbox already being viewed unless the app is in the background', async () => {
+    const inbox: Folder = {
+      accountId: 'a1',
+      path: 'INBOX',
+      name: 'Inbox',
+      delimiter: '/',
+      specialUse: 'inbox',
+      attributes: []
+    }
+    useStore.setState({
+      accounts: [personal],
+      accountId: 'a1',
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      folders: [inbox],
+      view: 'mail'
+    })
+    render(<Sidebar />)
+    useStore.getState().handleEvent('mail:new-arrival', {
+      accountId: 'a1',
+      count: 1,
+      attention: false
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByLabelText('1 new message')).toBeNull()
+    useStore.getState().handleEvent('mail:new-arrival', {
+      accountId: 'a1',
+      count: 2,
+      attention: true
+    })
+    await waitFor(() => expect(screen.getByLabelText('2 new messages')).toBeInTheDocument())
   })
 })
 

@@ -97,6 +97,7 @@ shared/  (pure TypeScript, ZERO electron imports, no fs, no window)
 - **UX-06** Window size and position restored and constrained to available monitors.
 - **UX-08** Background new-mail alerts: when the window is minimised or another app has focus, new unread INBOX mail updates a count badge on the Windows taskbar icon, flashes the taskbar, and optionally plays a generated WebAudio chime. The badge clears when the window regains focus. The badge is on by default; sound is opt-in in Settings.
 - **UX-09** In-app Help: `manual.md` is the single source for the user guide and is rendered into a local, script-free Help window during the build. Open it with **F1**, the sidebar **?** button, **Help → SimpleMail Help**, or **About → Help**. The Help window supports contents navigation and opens external links through the OS browser; the packaged build must contain both `manual.md` and the generated Help page.
+- **UX-10** Per-account new-mail badges: the configured account list shows a red count of newly arrived unread INBOX mail per account, using the same incremental arrival detection and `99+` cap as the taskbar counter. The badge accumulates across background polls, is suppressed for the account/folder currently being viewed while the app is focused, and clears when that account is opened (or its Inbox is selected).
 
 ### 2.3 Accounts and authentication
 

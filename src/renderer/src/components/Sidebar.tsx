@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { folderTreeRows } from '@shared/mail/folders'
+import { badgeLabel } from '@shared/notify/count'
 import { useStore } from '../store'
 import { invoke, errorMessage } from '../lib/api'
 import { QueueModal } from './QueueModal'
@@ -18,6 +19,7 @@ const SPECIAL_LABEL: Record<string, string> = {
 export function Sidebar() {
   const accounts = useStore((s) => s.accounts)
   const accountId = useStore((s) => s.accountId)
+  const accountNewMail = useStore((s) => s.accountNewMail)
   const folders = useStore((s) => s.folders)
   const target = useStore((s) => s.target)
   const archives = useStore((s) => s.archives)
@@ -139,6 +141,15 @@ export function Sidebar() {
                 {account.email}
               </span>
             </span>
+            {(accountNewMail[account.id] ?? 0) > 0 && (
+              <span
+                className="shrink-0 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white"
+                title={`${accountNewMail[account.id]} new message${accountNewMail[account.id] === 1 ? '' : 's'}`}
+                aria-label={`${accountNewMail[account.id]} new message${accountNewMail[account.id] === 1 ? '' : 's'}`}
+              >
+                {badgeLabel(accountNewMail[account.id])}
+              </span>
+            )}
           </button>
         ))}
         <button
