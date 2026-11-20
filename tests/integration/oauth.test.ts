@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { OAuthService, type OAuthSecretStore } from '@main/auth/oauth'
 import { MockOAuthServer } from '@main/demo/mock-oauth'
 import { TokenError } from '@shared/oauth/token-manager'
+import type { AuthProgress } from '@shared/types'
 import { defaultSettings } from '@shared/settings'
 import type { SettingsStore } from '@main/settings-store'
 import { fixedClock } from '@shared/runtime'
@@ -44,7 +45,10 @@ describe('OAuth2 + PKCE against the mock provider', () => {
     expect([200, 400]).toContain(callback.status)
   }
 
-  function service(secrets?: OAuthSecretStore): OAuthService {
+  function service(
+    secrets?: OAuthSecretStore,
+    onProgress?: (progress: AuthProgress) => void
+  ): OAuthService {
     return new OAuthService({
       settings: settingsWith(process.env.SIMPLEMAIL_CLIENT_GOOGLE ?? 'test-client'),
       clock: fixedClock(1_000_000),
@@ -52,7 +56,8 @@ describe('OAuth2 + PKCE against the mock provider', () => {
       logger,
       secrets,
       openBrowser,
-      timeoutMs: 15_000
+      timeoutMs: 15_000,
+      onProgress
     })
   }
 
@@ -68,6 +73,19 @@ describe('OAuth2 + PKCE against the mock provider', () => {
     expect(tokenRequest.grant_type).toBe('authorization_code')
     expect(tokenRequest.code_verifier).toBeTruthy()
     expect(tokenRequest.client_secret).toBeUndefined()
+  })
+
+  it('reports progress from browser wait through token verification', async () => {
+    const phases: AuthProgress[] = []
+    await service(undefined, (progress) => phases.push(progress)).startAuth('google')
+    const sequence = phases.map((progress) => progress.phase)
+    expect(sequence).toEqual(
+      expect.arrayContaining(['start', 'browser', 'waiting', 'exchange', 'verify'])
+    )
+    expect(phases.find((progress) => progress.phase === 'waiting')?.message).toMatch(
+      /Waiting for Google/i
+    )
+    expect(phases.some((progress) => progress.message.includes('Signed in as'))).toBe(true)
   })
 
   it('refreshes tokens and surfaces a revoked refresh token as invalid_grant', async () => {

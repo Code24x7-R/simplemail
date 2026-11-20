@@ -127,6 +127,14 @@ async function bootstrap(): Promise<void> {
     secrets,
     openBrowser: async (url) => {
       await shell.openExternal(url)
+    },
+    onProgress: (progress) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('simplemail:event', {
+          channel: 'auth:progress',
+          payload: progress
+        })
+      }
     }
   })
 

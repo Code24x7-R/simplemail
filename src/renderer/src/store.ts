@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type {
   Account,
+  AuthProgress,
   MessageFlags,
   AppSettings,
   Category,
@@ -313,6 +314,8 @@ interface State {
   settings: AppSettings
   llmKeySet: boolean
   oauthSecretsSet: { google: boolean; microsoft: boolean }
+  /** Latest OAuth phase shown by the add/re-auth UI. */
+  authProgress: AuthProgress | null
   accounts: Account[]
   accountId: string | null
   folders: Folder[]
@@ -670,6 +673,7 @@ export const useStore = create<State>((set, get) => ({
   settings: mergeClientSettings({}),
   llmKeySet: false,
   oauthSecretsSet: { google: false, microsoft: false },
+  authProgress: null,
   accounts: [],
   accountId: null,
   folders: [],
@@ -2924,6 +2928,9 @@ export const useStore = create<State>((set, get) => ({
         )
         break
       }
+      case 'auth:progress':
+        set({ authProgress: payload as AuthProgress })
+        break
       case 'auth:needs-reauth':
         set((s) => ({ needsReauth: { ...s.needsReauth, [payload.accountId]: true } }))
         state.toast('error', payload.message ?? 'Sign in again', 'Re-sign in', () => {

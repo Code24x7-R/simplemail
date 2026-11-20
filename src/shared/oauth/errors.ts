@@ -25,6 +25,10 @@ export function oauthFailureMessage(
       : 'Microsoft denied access (access_denied). Check tenant/admin consent, Conditional Access policies, and whether the selected account is allowed to use this app.'
   }
 
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return `${message} — the browser sign-in was not completed within 5 minutes. Start the sign-in again and finish the consent screen.`
+  }
+
   if (lower.includes('invalid_client') || lower.includes('unauthorized_client')) {
     return `${message} — check that the OAuth client ID belongs to a desktop/native app and that the loopback redirect is allowed for it.`
   }

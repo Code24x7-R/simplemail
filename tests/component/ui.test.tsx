@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SafeMessageHtml } from '@renderer/components/SafeMessageHtml'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { MessageList } from '@renderer/components/MessageList'
@@ -11,6 +11,7 @@ import { FolderEditorModal } from '@renderer/components/FolderEditorModal'
 import { MovePicker } from '@renderer/components/MovePicker'
 import { BulkActions } from '@renderer/components/BulkActions'
 import { ImapAccountModal } from '@renderer/components/ImapAccountModal'
+import { OAuthAccountModal } from '@renderer/components/OAuthAccountModal'
 import { RulesSettings } from '@renderer/components/RulesSettings'
 import { QueueModal } from '@renderer/components/QueueModal'
 import { SettingsModal } from '@renderer/components/SettingsModal'
@@ -74,6 +75,7 @@ beforeEach(() => {
       oauthClientIds: {}
     },
     oauthSecretsSet: { google: false, microsoft: false },
+    authProgress: null,
     folderDialog: null,
     foldersByAccount: {},
     messageCache: {},
@@ -910,6 +912,95 @@ describe('multiple OAuth accounts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Google sign-in' }))
     expect(screen.getByRole('alert')).toHaveTextContent(/client secret/i)
     expect(invoke).not.toHaveBeenCalledWith('accounts:startAuth', { provider: 'google' })
+  })
+})
+
+describe('OAuth progress feedback', () => {
+  it('shows live phase messages while waiting for the browser', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'settings:update') {
+        const current = useStore.getState()
+        return {
+          settings: current.settings,
+          llmKeySet: false,
+          oauthSecretsSet: current.oauthSecretsSet,
+          vaultAvailable: true
+        }
+      }
+      return {}
+    })
+    useStore.setState({
+      settings: {
+        ...useStore.getState().settings,
+        oauthClientIds: { google: 'google-client.apps.test' }
+      },
+      oauthSecretsSet: { google: true, microsoft: false }
+    })
+    render(
+      <OAuthAccountModal
+        provider="google"
+        onClose={() => {}}
+        onConnect={() => new Promise<void>(() => {})}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Open Google sign-in' }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    useStore.getState().handleEvent('auth:progress', {
+      provider: 'google',
+      phase: 'waiting',
+      message: 'Waiting for Google to return control to SimpleMail. Keep this window open.'
+    })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/Waiting for Google/))
+    expect(screen.getByRole('status')).toHaveTextContent(/continues automatically/)
+    expect(screen.getByRole('button', { name: 'Sign-in in progress…' })).toBeDisabled()
+  })
+
+  it('keeps the dialog open when sign-in succeeded but the first sync failed', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    const added = {
+      id: 'a2',
+      provider: 'google' as const,
+      email: 'work@simplemail.test',
+      displayName: 'Work',
+      createdAt: 2,
+      syncOk: false,
+      syncError: 'Could not sign in to work@simplemail.test: IMAP is disabled.'
+    }
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'settings:update') {
+        const current = useStore.getState()
+        return {
+          settings: current.settings,
+          llmKeySet: false,
+          oauthSecretsSet: current.oauthSecretsSet,
+          vaultAvailable: true
+        }
+      }
+      if (channel === 'accounts:startAuth') return added
+      if (channel === 'accounts:list') return [added]
+      if (channel === 'mail:folders') return []
+      if (channel === 'mail:list') return { messages: [], total: 0 }
+      if (channel === 'archives:list') return []
+      return {}
+    })
+    useStore.setState({
+      accounts: [],
+      accountId: null,
+      target: null,
+      view: 'mail',
+      settings: {
+        ...useStore.getState().settings,
+        oauthClientIds: { google: 'google-client.apps.test' }
+      },
+      oauthSecretsSet: { google: true, microsoft: false }
+    })
+    render(<Sidebar />)
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add account/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Google account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Google sign-in' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/IMAP is disabled/i))
+    expect(screen.getByRole('dialog', { name: 'Connect Google account' })).toBeInTheDocument()
   })
 })
 
@@ -2537,6 +2628,7 @@ describe('new mail alert settings', () => {
           settings: { ...useStore.getState().settings, ...payload.patch },
           llmKeySet: false,
           oauthSecretsSet: { google: false, microsoft: false },
+    authProgress: null,
           vaultAvailable: false
         }
       }

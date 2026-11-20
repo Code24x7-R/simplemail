@@ -267,6 +267,12 @@ describe('OAuth account management', () => {
       const first = await oauthMail.startOAuth('google')
       createdIds.push(first.id)
       expect(first.email).toBe(oauthEmail)
+      const progress = events
+        .filter((event) => event.channel === 'auth:progress')
+        .map((event) => event.payload as { phase: string })
+      expect(progress.some((event) => event.phase === 'saving')).toBe(true)
+      expect(progress.some((event) => event.phase === 'syncing')).toBe(true)
+      expect(progress.some((event) => event.phase === 'done')).toBe(true)
 
       auth = { account: accountFor(webRandom.uuid(), oauthEmail), tokens: tokens(), persistentVault: true }
       const second = await oauthMail.startOAuth('google')

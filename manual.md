@@ -215,7 +215,12 @@ Detailed provider steps are also in [`docs/provider-setup.md`](docs/provider-set
 1. After saving the client ID and secret, click **Open Google sign-in**.
 2. A browser window opens. Sign in and approve the requested mail access. The account chooser is
    forced, so you can choose a different Google mailbox each time.
-3. Return to SimpleMail. The account appears in the sidebar and the Inbox begins syncing.
+3. Return to SimpleMail. The connection dialog stays open and shows each stage: browser opened,
+   waiting for approval, exchanging the token, and loading folders. Keep the dialog open until it
+   says **Account connected**; the first folder load can take a few seconds.
+4. The account appears in the sidebar and the Inbox begins syncing. If sign-in succeeds but the
+   first sync fails, the account is still saved and the dialog shows the connection error so you can
+   fix IMAP access and use **Sync now**.
 
 For a second Gmail account, click **+ Add account → Add Google account** again. The form is
 pre-filled with the shared client ID and the browser chooser lets you select the other mailbox.
@@ -325,6 +330,7 @@ rather than reusing another account's reply context.
 | `client_secret is missing` / `invalid_client` | Open **+ Add account → Add Google account**, enter both the client ID and the **Google client secret**, and continue. You can also set them in **Settings → Accounts**. Make sure the client is a **Desktop app**, not a Web application. |
 | Gmail: `Invalid credentials (Failure)` | Enable IMAP in Gmail settings and confirm the `https://mail.google.com/` scope is granted. |
 | Google `403: access_denied` | The selected Google account is not allowed to use the OAuth app. While the consent screen is in **Testing**, add **each** account under **Test users**. For a Workspace account, an administrator may need to allow the app; publishing/verifying the app or using an Internal Workspace app also removes the test-user restriction. |
+| Sign-in timed out | The browser sign-in was not completed within 5 minutes. Run **Add Google account** or **Re-sign in** again and finish the consent screen. The connection dialog shows a live waiting status while the browser is open. |
 | Microsoft: IMAP authentication fails | Confirm `IMAP.AccessAsUser.All` and `SMTP.Send` are granted, public client flows are enabled, and the mailbox allows IMAP/SMTP. |
 | Microsoft tenant errors | Check admin consent and the tenant used for sign-in. |
 | `IMAP check failed` | Verify username, app password, server, port, TLS mode, and that IMAP is enabled at the provider. |

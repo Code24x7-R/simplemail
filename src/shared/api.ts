@@ -10,6 +10,7 @@ export type EventChannel =
   | 'mail:classification-progress'
   | 'sort:rule-offer'
   | 'auth:needs-reauth'
+  | 'auth:progress'
   | 'auth:resolved'
   | 'auth:vault-unavailable'
   | 'accounts:changed'
@@ -37,6 +38,7 @@ export const EVENT_CHANNELS: EventChannel[] = [
   'mail:classification-progress',
   'sort:rule-offer',
   'auth:needs-reauth',
+  'auth:progress',
   'auth:resolved',
   'auth:vault-unavailable',
   'accounts:changed',

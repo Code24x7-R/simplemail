@@ -1,5 +1,6 @@
 import type {
   Account,
+  AuthProgressPhase,
   RemoteAttachmentRef,
   Capabilities,
   Category,
@@ -16,6 +17,7 @@ import type {
   NewMailNotice,
   OutgoingMessage,
   OAuthProviderId,
+  OAuthStartResult,
   OutboxItem,
   RandomSource,
   RemoteFolder,
@@ -359,7 +361,21 @@ export class MailService {
     return account
   }
 
-  async startOAuth(provider: OAuthProviderId): Promise<Account> {
+  private emitAuthProgress(
+    provider: OAuthProviderId,
+    phase: AuthProgressPhase,
+    message: string,
+    accountId?: string
+  ): void {
+    this.deps.emit('auth:progress', {
+      provider,
+      phase,
+      message,
+      ...(accountId ? { accountId } : {})
+    })
+  }
+
+  async startOAuth(provider: OAuthProviderId): Promise<OAuthStartResult> {
     if (!this.deps.oauth) throw new Error('OAuth is not configured')
     const { account, tokens } = await this.deps.oauth.startAuth(provider)
     // Selecting an already-connected mailbox should refresh that account, not
@@ -373,6 +389,7 @@ export class MailService {
       )
     const target = existing ?? account
     if (!existing) this.deps.repo.upsertAccount(account)
+    this.emitAuthProgress(provider, 'saving', 'Saving encrypted tokens…', target.id)
     try {
       await this.deps.vault.save(target.id, tokens)
     } catch (err) {
@@ -381,6 +398,7 @@ export class MailService {
           message: err.message
         })
       } else {
+        this.emitAuthProgress(provider, 'error', 'The sign-in tokens could not be saved.', target.id)
         throw err
       }
     }
@@ -388,8 +406,38 @@ export class MailService {
       this.lastFullSync.delete(existing.id)
       await this.resetRuntime(existing.id)
     }
-    await this.syncAccount(target.id)
-    return target
+    this.emitAuthProgress(
+      provider,
+      'syncing',
+      'Signed in. Loading folders and the inbox…',
+      target.id
+    )
+    try {
+      const synced = await this.syncAccount(target.id)
+      const syncError = synced.ok ? undefined : this.runtimes.get(target.id)?.lastError?.message
+      this.emitAuthProgress(
+        provider,
+        synced.ok ? 'done' : 'error',
+        synced.ok
+          ? 'Account connected.'
+          : (syncError ??
+              'Signed in, but the mailbox could not be loaded. See the connection error, then try Sync now.'),
+        target.id
+      )
+      return {
+        ...target,
+        syncOk: synced.ok,
+        ...(syncError ? { syncError } : {})
+      }
+    } catch (err) {
+      this.emitAuthProgress(
+        provider,
+        'error',
+        `Signed in, but loading the mailbox failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+        target.id
+      )
+      throw err
+    }
   }
 
   private async checkImap(account: Account, password: string): Promise<void> {

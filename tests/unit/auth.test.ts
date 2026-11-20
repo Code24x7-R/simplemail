@@ -223,6 +223,12 @@ describe('OAuth failure guidance', () => {
     expect(message).toMatch(/Workspace administrator/i)
   })
 
+  it('explains an OAuth browser timeout', () => {
+    const message = oauthFailureMessage('google', 'timeout: Sign-in timed out')
+    expect(message).toMatch(/not completed within 5 minutes/i)
+    expect(message).toMatch(/Start the sign-in again/i)
+  })
+
   it('explains Microsoft native-client configuration', () => {
     const message = oauthFailureMessage('microsoft', 'client_secret is missing')
     expect(message).toMatch(/client secret/i)

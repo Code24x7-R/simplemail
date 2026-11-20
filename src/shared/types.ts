@@ -7,6 +7,25 @@ export type OAuthProviderId = 'google' | 'microsoft'
 /** `imap` is a standard IMAP/SMTP mailbox authenticated with a password. */
 export type ProviderId = OAuthProviderId | 'imap' | 'demo'
 
+export type AuthProgressPhase =
+  | 'start'
+  | 'browser'
+  | 'waiting'
+  | 'exchange'
+  | 'verify'
+  | 'saving'
+  | 'syncing'
+  | 'done'
+  | 'error'
+
+/** Live UI status for an OAuth add/re-auth flow. Never contains tokens or secrets. */
+export interface AuthProgress {
+  provider: OAuthProviderId
+  phase: AuthProgressPhase
+  message: string
+  accountId?: string
+}
+
 export type SpecialUse = 'inbox' | 'sent' | 'drafts' | 'trash' | 'archive' | 'junk' | 'none'
 
 export interface MailAddress {
@@ -52,6 +71,12 @@ export interface Account {
   username?: string
   imap?: MailServerConfig
   smtp?: MailServerConfig
+}
+
+/** OAuth result: the account is saved even when its first sync fails. */
+export interface OAuthStartResult extends Account {
+  syncOk: boolean
+  syncError?: string
 }
 
 export interface RemoteFolder {

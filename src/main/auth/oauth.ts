@@ -1,5 +1,13 @@
 import { Issuer, type Client } from 'openid-client'
-import type { Account, Clock, Logger, RandomSource, TokenSet } from '@shared/types'
+import type {
+  Account,
+  AuthProgress,
+  AuthProgressPhase,
+  Clock,
+  Logger,
+  RandomSource,
+  TokenSet
+} from '@shared/types'
 import type { OAuthProviderId } from '@shared/types'
 import type { ProviderConfig } from '@shared/oauth/providers'
 import { PROVIDERS } from '@shared/oauth/providers'
@@ -34,6 +42,8 @@ export interface OAuthDeps {
   secrets?: OAuthSecretStore
   /** Discovery timeout in ms. */
   timeoutMs?: number
+  /** Live status for the renderer; never includes tokens or secrets. */
+  onProgress?: (progress: AuthProgress) => void
 }
 
 function envKey(provider: string, name: string): string | undefined {
@@ -98,6 +108,24 @@ export class OAuthService {
 
   constructor(private readonly deps: OAuthDeps) {}
 
+  private progress(
+    provider: OAuthProviderId,
+    phase: AuthProgressPhase,
+    message: string,
+    accountId?: string
+  ): void {
+    try {
+      this.deps.onProgress?.({
+        provider,
+        phase,
+        message,
+        ...(accountId ? { accountId } : {})
+      })
+    } catch {
+      /* progress reporting must never break sign-in */
+    }
+  }
+
   private async issuer(url: string): Promise<Issuer> {
     const cached = this.issuers.get(url)
     if (cached) return cached
@@ -135,6 +163,7 @@ export class OAuthService {
   }
 
   async runFlow(resolved: ResolvedProvider): Promise<AuthResult> {
+    this.progress(resolved.id, 'start', `Contacting ${resolved.label}…`)
     const issuer = await this.issuer(resolved.issuer)
     const state = this.deps.random.uuid()
     const server = await startLoopbackServer(state, { timeoutMs: this.deps.timeoutMs ?? 5 * 60_000 })
@@ -155,8 +184,24 @@ export class OAuthService {
         extraParams
       })
       this.deps.logger?.info('opening OAuth consent', { provider: resolved.id })
+      this.progress(resolved.id, 'browser', `Opening the ${resolved.label} sign-in page…`)
       await this.deps.openBrowser(authUrl)
+      this.progress(
+        resolved.id,
+        'browser',
+        `Browser opened. Complete sign-in and approve access for ${resolved.label}.`
+      )
+      this.progress(
+        resolved.id,
+        'waiting',
+        `Waiting for ${resolved.label} to return control to SimpleMail. Keep this window open.`
+      )
       const callbackUrl = await server.callback
+      this.progress(
+        resolved.id,
+        'exchange',
+        'Authorization received. Exchanging the sign-in code for tokens…'
+      )
       const parsed = parseCallbackUrl(callbackUrl.toString(), state)
       if (!parsed.code) {
         const detail = parsed.error
@@ -173,8 +218,10 @@ export class OAuthService {
         state
       })
       const tokens = this.mapTokens(raw)
+      this.progress(resolved.id, 'verify', 'Tokens received. Verifying mail access…')
       this.assertRequiredScopes(resolved, tokens)
       const email = await this.resolveEmail(client, tokens)
+      this.progress(resolved.id, 'verify', `Signed in as ${email}. Preparing the account…`)
       const displayName = email.split('@')[0]
       const account: Account = {
         id: this.deps.random.uuid(),
@@ -185,15 +232,19 @@ export class OAuthService {
       }
       return { account, tokens, persistentVault: true }
     } catch (err) {
-      if (err instanceof TokenError) throw err
       const message =
-        err instanceof OAuthCallbackError
-          ? `${err.code}: ${err.message}`
-          : err instanceof Error
-            ? err.message
-            : 'Sign-in failed'
+        err instanceof TokenError
+          ? err.message
+          : err instanceof OAuthCallbackError
+            ? `${err.code}: ${err.message}`
+            : err instanceof Error
+              ? err.message
+              : 'Sign-in failed'
+      const friendly = err instanceof TokenError ? message : oauthFailureMessage(resolved.id, message)
+      this.progress(resolved.id, 'error', friendly)
+      if (err instanceof TokenError) throw err
       this.deps.logger?.warn('OAuth flow failed', { provider: resolved.id, reason: message })
-      throw new TokenError('network', oauthFailureMessage(resolved.id, message))
+      throw new TokenError('network', friendly)
     } finally {
       await server.close()
     }

@@ -85,11 +85,19 @@ export function Sidebar() {
   }
 
   async function startOAuth(provider: 'google' | 'microsoft') {
-    const added = (await invoke('accounts:startAuth', { provider })) as { id?: string } | undefined
+    const added = (await invoke('accounts:startAuth', { provider })) as
+      | { id?: string; syncOk?: boolean; syncError?: string }
+      | undefined
     await useStore.getState().refreshAll()
     const id = added?.id ?? useStore.getState().accounts.at(-1)?.id
     if (id) await selectAccount(id)
     setShowAdd(false)
+    if (added?.syncOk === false) {
+      throw new Error(
+        added.syncError ??
+          'Signed in, but the mailbox could not be loaded. Try Sync now, or check the connection error.'
+      )
+    }
   }
 
   return (

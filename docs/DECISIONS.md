@@ -644,6 +644,10 @@ autocomplete, and quick list filters.
   while re-authorising an account fails with an explicit message, preventing token/account mix-ups.
 - The Add Account panel labels are action-oriented (**Add Google account**, **Add Microsoft
   account**) and explain that multiple mailboxes are supported.
+- OAuth progress is emitted from the main process as `auth:progress` phases rather than faked in the
+  renderer. The add dialog renders the live phase, disables duplicate submits, shows a short success
+  state, and displays a first-sync failure instead of claiming the account is ready. Timeout errors
+  explain the 5-minute browser-completion window.
 - Adding a Google/Microsoft account opens a credential sheet before the browser flow. It shows the
   shared provider client ID, accepts the secret, saves both through the existing settings/vault
   path, and explains that one OAuth app serves every mailbox of that provider. Google requires both

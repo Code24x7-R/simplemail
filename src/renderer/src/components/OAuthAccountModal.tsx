@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { OAuthProviderId } from '@shared/types'
 import { useStore } from '../store'
 import { errorMessage } from '../lib/api'
@@ -42,14 +42,21 @@ export function OAuthAccountModal({
   const settings = useStore((s) => s.settings)
   const oauthSecretsSet = useStore((s) => s.oauthSecretsSet)
   const accounts = useStore((s) => s.accounts)
+  const authProgress = useStore((s) => s.authProgress)
   const setSettings = useStore((s) => s.setSettings)
   const label = provider === 'google' ? 'Google' : 'Microsoft'
   const [clientId, setClientId] = useState(settings.oauthClientIds[provider] ?? '')
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
+  const [completed, setCompleted] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const secretSet = oauthSecretsSet[provider]
   const providerAccounts = accounts.filter((account) => account.provider === provider)
+  const progress = authProgress?.provider === provider ? authProgress : null
+
+  useEffect(() => {
+    useStore.setState({ authProgress: null })
+  }, [provider])
 
   async function submit(event: React.FormEvent): Promise<void> {
     event.preventDefault()
@@ -82,6 +89,9 @@ export function OAuthAccountModal({
         throw new Error('Google requires the client secret generated with the Desktop app client.')
       }
       await onConnect(provider)
+      setCompleted(true)
+      setBusy(false)
+      await new Promise((resolve) => setTimeout(resolve, 900))
       onClose()
     } catch (err) {
       setError(errorMessage(err))
@@ -113,7 +123,7 @@ export function OAuthAccountModal({
             className="rounded px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
             onClick={onClose}
             aria-label="Close"
-            disabled={busy}
+            disabled={busy || completed}
           >
             ✕
           </button>
@@ -182,6 +192,36 @@ export function OAuthAccountModal({
               : 'If your Microsoft tenant restricts third-party apps, an administrator may need to grant consent or allow the app.'}
           </p>
 
+          {(busy || completed) && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-3 rounded border border-blue-200 bg-blue-50 p-2.5 text-[11.5px] text-blue-950 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100"
+            >
+              <div className="flex items-start gap-2">
+                <span
+                  className={`mt-1 inline-block h-2 w-2 shrink-0 rounded-full ${
+                    completed ? 'bg-green-600' : 'animate-pulse bg-blue-600'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="font-semibold">
+                    {completed
+                      ? 'Account connected. Closing…'
+                      : (progress?.message ?? `Opening ${label} sign-in…`)}
+                  </div>
+                  {!completed && (
+                    <div className="mt-0.5 leading-snug text-blue-800 dark:text-blue-200">
+                      The browser handles sign-in and consent. SimpleMail continues automatically
+                      after you approve access; token exchange and the first folder load can take a
+                      few seconds.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {error && (
             <p
               role="alert"
@@ -197,16 +237,20 @@ export function OAuthAccountModal({
             type="button"
             className="rounded border border-slate-300 px-3 py-1 text-[12px] hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
             onClick={onClose}
-            disabled={busy}
+            disabled={busy || completed}
           >
             Cancel
           </button>
           <button
             type="submit"
             className="rounded bg-blue-700 px-3 py-1 text-[12px] font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-            disabled={busy}
+            disabled={busy || completed}
           >
-            {busy ? 'Opening sign-in…' : `Open ${label} sign-in`}
+            {completed
+              ? 'Connected'
+              : busy
+                ? 'Sign-in in progress…'
+                : `Open ${label} sign-in`}
           </button>
         </div>
       </form>
