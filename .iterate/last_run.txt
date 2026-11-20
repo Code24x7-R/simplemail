@@ -14,3 +14,8 @@
   result                          6,205 imported, 0 duplicates, 0 failed
   parser peak                      ~230 MB working set (limit 768 MB)
   cleanup                         local test archive + leftover DB removed
+
+2026-11-20 packaging preflight:
+  running app                     blocked with actionable EPERM warning, exit 1
+  closed app + npm run package:dir exit 0; packaging check passed
+  packaged-app smoke              passed

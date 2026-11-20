@@ -988,3 +988,15 @@ tables. The reader now:
 Result: the same archive scans and imports a 6,205-message folder with 0 failures and 0 duplicates,
 peaking around 230 MB instead of exceeding 768 MB. The worker still has the existing 512 MB V8 heap
 and 768 MB working-set guard.
+
+## Packaging preflight for Windows DLL locks (2026-11-20)
+
+Electron-builder can fail with `EPERM: operation not permitted, unlink
+release/win-unpacked/dxcompiler.dll` when the packaged app from that folder is still running.
+`npm run package` / `package:dir` now run `scripts/prepare-package.mjs` first:
+
+- `tasklist` refuses the build with an actionable message if any `SimpleMail.exe` is running;
+- otherwise it removes `release/win-unpacked` before electron-builder starts.
+
+The guard was verified both ways: it blocked packaging while the release app was open, and it
+allowed a clean rebuild after the app was closed.

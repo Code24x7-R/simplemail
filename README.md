@@ -81,6 +81,10 @@ contacts the network.
 | `npm run package` | NSIS installer into `release/` |
 | `npm run electron:build` | Alias for `package`; uses `build/icon.ico` |
 
+`package` and `package:dir` run a preflight that refuses to build while any `SimpleMail.exe` is
+running, then removes `release/win-unpacked` before electron-builder starts. This avoids Windows
+`EPERM: unlink ... dxcompiler.dll` when a packaged app is still loading DLLs from that folder.
+
 ## Profile and logs
 
 User data lives in `%APPDATA%\simplemail` (override with `SIMPLEMAIL_PROFILE`). Logs:
