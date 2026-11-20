@@ -67,6 +67,37 @@ test('opens Help with F1', async () => {
   await help.close()
 })
 
+test('denies camera, microphone, geolocation and notification permissions', async () => {
+  const result = await page.evaluate(async () => {
+    const media = await Promise.all(
+      (['camera', 'microphone'] as PermissionName[]).map(async (name) => {
+        try {
+          const status = await navigator.permissions.query({ name })
+          return [name, status.state] as const
+        } catch {
+          return [name, 'unsupported'] as const
+        }
+      })
+    )
+    const geolocation = await new Promise<string>((resolve) => {
+      if (!navigator.geolocation) return resolve('unavailable')
+      navigator.geolocation.getCurrentPosition(
+        () => resolve('allowed'),
+        (error) => resolve(error.code === error.PERMISSION_DENIED ? 'denied' : 'error'),
+        { timeout: 5_000 }
+      )
+    })
+    const notifications = await Notification.requestPermission()
+    return { media, geolocation, notifications }
+  })
+  expect(result.media).toEqual([
+    ['camera', 'denied'],
+    ['microphone', 'denied']
+  ])
+  expect(result.geolocation).toBe('denied')
+  expect(result.notifications).toBe('denied')
+})
+
 test('opens a hostile HTML message without executing scripts or loading remote content', async () => {
   await page.getByText('Your account will be limited').first().click()
   await expect(page.getByText('This message looks suspicious.')).toBeVisible({ timeout: 20_000 })

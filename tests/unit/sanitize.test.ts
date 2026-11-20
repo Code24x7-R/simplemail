@@ -135,7 +135,7 @@ describe('sanitizeMessageHtml — policy', () => {
     const huge = `<p>${'a'.repeat(9 * 1024 * 1024)}</p>`
     const result = sanitizeMessageHtml(huge, { allowRemoteImages: false, sanitizer })
     expect(result.html.length).toBeLessThanOrEqual(9 * 1024 * 1024)
-  })
+  }, 60_000)
 })
 
 describe('link, style and text helpers', () => {

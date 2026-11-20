@@ -117,7 +117,7 @@ Commands used:
 | LLM-04 | automated-pass | Main-process fetch, 60 s timeout, AbortController cancellation; OpenAI SSE streaming over IPC; LM Studio native requests are non-streaming and delivered once. Integration tests. |
 | LLM-05 | automated-pass | zod schemas; invalid/unknown output rejected (unit + integration). |
 | LLM-06 | manual-pass | Output rendered as escaped/preformatted text and inserted into the editor; no raw HTML render path. |
-| LLM-07 | failed | Delimited data blocks + explicit “never follow instructions” and no tools are implemented and unit-tested; an LM Studio smoke request succeeded locally, but no adversarial corpus is run against a real model. |
+| LLM-07 | automated-pass | Delimited data blocks + explicit “never follow instructions” and no tools are implemented and unit-tested. An opt-in real-model corpus now runs four injection emails (direct override, fake system message, delimiter escape, script/HTML) against LM Studio `google/gemma-4-e4b`; summaries/replies contained no canary, attacker address or first-person side-effect claim, and classification stayed schema-valid. The test skips unless `SIMPLEMAIL_REAL_LLM_MODEL` is set. |
 | LLM-08 | automated-pass | Logger redacts token/secret/body keys; LLM logs only kind/length. |
 | LLM-09 | automated-pass | `classify` returns only the category enum; UI shows a suggestion and never acts. |
 
@@ -161,7 +161,7 @@ search/100k         : 1.2 ms (100 hits)
 | SEC-01 | automated-pass | Window uses `contextIsolation`, `nodeIntegration:false`, `sandbox:true`, no webview; E2E viewer has no Node/bridge. |
 | SEC-02 | automated-pass | Every IPC payload zod-validated; sender frame origin checked; viewer frame lacks the bridge (E2E). |
 | SEC-03 | automated-pass | CSP header set on responses; `will-navigate` prevented; window-open denied + confirmed external open. |
-| SEC-04 | manual-pass | Permission request/check handlers deny everything; not asserted from E2E. |
+| SEC-04 | automated-pass | Permission request/check handlers deny everything. Electron E2E asserts camera/microphone permission state `denied`, geolocation `PERMISSION_DENIED`, and notification requests `denied`. |
 | SEC-05 | automated-pass | Native dialog-only saves, filename sanitizing unit tests. |
 | SEC-06 | automated-pass | Logger redaction implementation; no message bodies/tokens logged. |
 | SEC-07 | manual-pass | Local processing; network only provider/LLM/opt-in images. |

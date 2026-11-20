@@ -948,3 +948,17 @@ The sidebar account list reuses the existing `mail:new-arrival` event rather tha
 - Selecting an account or its Inbox clears that account's counter.
 - Counters are renderer-session state; they are not persisted or incremented during initial,
   backfill or UIDVALIDITY-reset syncs because those paths do not emit `mail:new-arrival`.
+
+## Verification closures (2026-11-19)
+
+- **SEC-04** is now automated: an Electron E2E checks camera/microphone permission state, geolocation
+  denial and notification denial. SmartScreen wording remains an installer-environment check
+  (`UV-SEC-02`).
+- **LLM-07** was exercised against a real local model (LM Studio native endpoint,
+  `google/gemma-4-e4b`) with four adversarial emails. The test is opt-in via
+  `SIMPLEMAIL_REAL_LLM_MODEL` so CI remains deterministic. The model produced valid summaries,
+  replies and categories without following the injected canary or claiming a side effect. The
+  client still exposes no tools.
+- **PST-04 linked archives** already had a move/restart/relocate integration test with the real
+  filesystem; that closes `UV-PST-03`. Outlook-held locks are covered by the real-file `UV-PST-02`
+  manual run.
