@@ -28,7 +28,7 @@ Updated: 2026-11-19. This file is the resumable checklist for the build.
 | M6 | PST attach/import, archive.db, utility process | **done (partial)** | 9 PST integration tests with fake reader; real-file parsing unverified; detach/locate done; attached indexing and upload deferred |
 | M7 | LLM + smart sorting UI | **done** | LLM integration 5 tests; sorting unit/integration; inline rules, unsubscribe follow-up and per-sender subscription actions covered by component/integration tests |
 | M8 | Hardening + performance | **done (partial)** | Source-scan invariants, security E2E, measured fixtures; per-budget fps/memory not profiled |
-| M9 | Packaging, CI, report | **done (partial)** | NSIS built, packaged app launched; in-app updates removed in favour of manual deployment; CI file committed but unrun |
+| M9 | Packaging, CI, report | **done** | NSIS built, packaged app launched; in-app updates removed in favour of manual deployment; GitHub Actions `windows-latest` run [44682453590](https://github.com/Code24x7-R/simplemail/actions/runs/44682453590) green across all five jobs |
 
 ## Working checks
 
@@ -61,8 +61,8 @@ npm run package      # NSIS installer in release/
     send/Sent/auth-refresh is manually confirmed; other real IMAP providers, app-password
     policies and STARTTLS quirks remain `unverified-environment`. Certificates are always verified.
 11. The complete human-verification register is `docs/UNVERIFIED.md` (OAuth consent,
-    real PST files, NSIS install, real IMAP/SMTP quirks, CI runner, perf
-    measurements) plus the new tags / read-receipt / header-toggle / smart-view checks.
+    real PST files, NSIS install, real IMAP/SMTP quirks, perf measurements) plus the new
+    tags / read-receipt / header-toggle / smart-view checks. The CI runner is now verified.
 12. Local tags are implemented independently of folders/labels; AI Classify also adds the
     category as a removable tag. Read receipts (request + RFC 8098 MDN) and a full header
     toggle are implemented. Linked PSTs now expose a **Locate…** recovery path.

@@ -19,7 +19,7 @@ Audited on 2026-11-08 (build host):
 | npm registry | reachable (`registry.npmjs.org`) |
 | Display | interactive Windows desktop session available; Electron windows can launch |
 | Disk | ~29 GB free on C: (sufficient for Electron + build artifacts) |
-| CI | none configured yet; workflow file is committed but unrun here |
+| CI | GitHub Actions configured and executed on `windows-latest` (run [44682453590](https://github.com/Code24x7-R/simplemail/actions/runs/44682453590), five jobs green) |
 
 ### What can be verified on this host
 
@@ -82,13 +82,13 @@ Audited on 2026-11-08 (build host):
 | Check | Result |
 |---|---|
 | `npm run verify` (lint, types, coverage, integration, build, E2E) | Pass |
-| Unit/component coverage | 87.0% lines, 82.6% statements, 84.0% functions, 73.0% branches |
-| Integration tests (IMAP/SMTP/OAuth/LLM/DB/vault/PST) | 43 pass |
-| Playwright Electron journeys | 5 pass (demo account) |
+| Unit/component coverage | 84.54% statements, 76.09% branches, 88.14% functions, 88.56% lines (267 tests) |
+| Integration tests (IMAP/SMTP/OAuth/LLM/DB/vault/PST) | 111 pass, 1 opt-in real-model test skipped |
+| Playwright Electron journeys | 19 pass (demo account, security permissions, Help, compose, folders, archives) |
 | Packaged app (`release/win-unpacked/SimpleMail.exe`) | Launches, loads native SQLite, syncs demo mail |
 | NSIS installer | `release/SimpleMail-Setup-0.1.0.exe` produced (unsigned) |
-| Performance fixtures | suggestFolders 1.5 ms/call @100k history; classify 5k in 37.8 ms; index 100k in 2.77 s; FTS search 1.2 ms @100k |
-| CI workflow | committed; not executed (no runner available here) |
+| Performance fixtures | suggestFolders 2.0 ms/call @100k history; classify 5k in 38.1 ms; index 100k in 3.12 s; FTS search 1.7 ms @100k |
+| CI workflow | executed on GitHub Actions `windows-latest`: five jobs green ([run 44682453590](https://github.com/Code24x7-R/simplemail/actions/runs/44682453590)) |
 
 ## Additional implementation decisions
 

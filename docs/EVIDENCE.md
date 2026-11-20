@@ -222,7 +222,7 @@ search/100k         : 1.2 ms (100 hits)
 | Vault encryption round-trip | Pass; DPAPI availability disclosed |
 | PST scan/attach/import/cancel/resume/remove covered | Pass with fake reader; real files unverified |
 | No unconfirmed move/hide/unsubscribe; safety gate; moves undoable | Pass for implemented UI paths |
-| CI configured with five jobs | File committed; unverified (no runner) |
+| CI configured with five jobs | Pass on GitHub Actions `windows-latest`, run [44682453590](https://github.com/Code24x7-R/simplemail/actions/runs/44682453590): lint/types, coverage, integration, E2E and package-smoke all succeeded |
 | Security E2E: no unblocked viewer requests | Pass for sandbox/CSP/Node checks; per-frame request log limitation noted |
 
 ## Manual checklist for the user (unverified environment)
