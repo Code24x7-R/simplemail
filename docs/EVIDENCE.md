@@ -125,22 +125,22 @@ Commands used:
 
 | ID | Status | Evidence |
 |---|---|---|
-| PERF-01 | failed | Measured: 10k-row virtualization (component), 100k index 2.77 s, FTS search 1.2 ms. Not measured: scroll fps, cold start, 1 MB HTML render, 100k sync memory. |
+| PERF-01 | failed | Measured: 10k-row virtualization (component), 100k index 3.12 s, FTS search 1.7 ms. Not measured: scroll fps, cold start, 1 MB HTML render, 100k sync memory. |
 | PERF-02 | failed | LLM requests cancel; body/header fetch and search use best-effort guards but no full request-token scheme. |
 | PERF-03 | automated-pass | Batched sync, transactions, `await yieldToLoop()` between batches; FTS indexed per message. |
 | PERF-04 | automated-pass | Bounded inline-image LRU (entries + bytes) and bounded log files. |
 | PERF-05 | failed | IDLE/timers/connections cleaned on switch/quit; heap-growth over 20 cycles not measured. |
 | PERF-06 | automated-pass | No performance improvement is claimed without a measurement; numbers below. |
 | PERF-07 | failed | PST import not profiled at 100k; fake reader covers logic, not throughput. |
-| PERF-08 | failed | Measured `suggestFolders` 1.5 ms/call with 100k history and `classifyBulk` 5k in 37.8 ms, search 1.2 ms at 100k; bulk-move progress/cancel is not implemented. |
+| PERF-08 | failed | Measured `suggestFolders` 2.0 ms/call with 100k history, `classifyBulk` 5k in 38.1 ms and search 1.7 ms at 100k; bulk-move progress/cancel is not implemented. |
 
 Measured on this host (`npm run perf`):
 
 ```
-suggestFolders/100k : 1.5 ms per call (50 calls)
-classifyBulk/5000   : 37.8 ms
-index/100k          : 2765.8 ms
-search/100k         : 1.2 ms (100 hits)
+suggestFolders/100k : 2.0 ms per call (50 calls)
+classifyBulk/5000   : 38.1 ms
+index/100k          : 3118.4 ms
+search/100k         : 1.7 ms (100 hits)
 ```
 
 ## Installation and updates
