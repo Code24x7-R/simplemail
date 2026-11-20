@@ -33,3 +33,9 @@
   integration                      111 passed + 1 skipped
   E2E                              20 passed
   HTML-only reply E2E              demo welcome quote contains original body, no lone >
+
+2026-11-20 real Gmail reply prefill check (no sends):
+  HTML-only message                Google Gemini; quote 3,275 chars after wrote:
+  Reply all                        Reply-To simplemail@noreply.github.com; Cc ci_activity@noreply.github.com; account excluded
+  Own Sent reply                   targeted bypenguinsit@gmail.com
+  remaining                        cross-account search reply, assistant Insert, post-send threading
