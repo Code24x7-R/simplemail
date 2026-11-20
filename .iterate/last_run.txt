@@ -70,3 +70,14 @@
   real sources                      all Unicode; no ANSI PST on host
   UI                                amber warning on ANSI scan, import remains enabled
   docs                              ANSI flagged as less-tested, removed from routine PST gate
+
+2026-11-20 real PST cancel/resume + archive inline images:
+  unit/component                   281 passed
+  integration                      113 passed + 1 skipped
+  E2E                              20 passed
+  import subset                    sales@thepcguys.pst/Inbox, cancel at 50
+  cancel UI                        progress panel cleared, folder selector returned
+  resume                          +645 imported, 0 duplicates, 0 failed, 4 unsupported
+  archive                          695 unique messages
+  inline image                     data URL in archive viewer, naturalWidth 118
+  cleanup                          imported archive removed

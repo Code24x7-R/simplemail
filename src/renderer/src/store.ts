@@ -3042,7 +3042,9 @@ export const useStore = create<State>((set, get) => ({
         state.toast('error', payload.message)
         break
       case 'pst:cancelled':
-        set((s) => ({ importState: { ...s.importState, starting: false } }))
+        // Keep the scan/folder selection so the user can start again to
+        // resume, but drop the stale progress panel that still said Importing.
+        set((s) => ({ importState: { ...s.importState, starting: false, progress: null } }))
         state.toast('info', 'Import cancelled. It can be resumed later.')
         break
       case 'pst:warning':

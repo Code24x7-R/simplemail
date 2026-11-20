@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isMailMessageClass, mapPstMessage, normalizeTransportHeaders, rtfToText, stableHash } from '@shared/pst/map'
 import type { RawPstItem } from '@shared/pst/map'
 import { advanceProgress, emptyProgress, estimateImportSeconds, planImport } from '@shared/pst/import-planner'
+import { inlineCidImages } from '@shared/pst/inline'
 import { buildClassifyPrompt, buildDraftPrompt, buildSummarizePrompt } from '@shared/llm/prompts'
 import { LlmValidationError, parseLlmResponse } from '@shared/llm/schemas'
 
@@ -40,6 +41,20 @@ describe('PST message mapping', () => {
     expect(message.text).toBe('Hi Bob')
     expect(bodySource).toBe('text')
     expect(flags.seen).toBe(true)
+  })
+
+  it('resolves cid images by filename when Outlook omits contentId', () => {
+    const html = '<p><img src="cid:image001.png@01D55CF6.6E804D30"></p>'
+    const result = inlineCidImages(html, [
+      {
+        filename: 'image001.png',
+        mimeType: 'image/png',
+        size: 4,
+        content: new Uint8Array([1, 2, 3, 4])
+      }
+    ])
+    expect(result).toContain('data:image/png;base64,')
+    expect(result).not.toContain('cid:')
   })
 
   it('prefers transport headers over MAPI properties', () => {

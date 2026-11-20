@@ -1,4 +1,5 @@
 export interface InlineAttachment {
+  filename?: string
   contentId?: string
   mimeType: string
   content: Uint8Array
@@ -18,21 +19,38 @@ function base64(bytes: Uint8Array): string {
 export function inlineCidImages(html: string, attachments: InlineAttachment[], maxBytes = 2 * 1024 * 1024): string {
   if (!html || !attachments.length) return html
   const byCid = new Map<string, InlineAttachment>()
+  const byName = new Map<string, InlineAttachment>()
   for (const attachment of attachments) {
-    if (!attachment.contentId) continue
-    const cid = attachment.contentId.replace(/^<|>$/g, '')
     if (!/^image\//i.test(attachment.mimeType)) continue
     if ((attachment.size ?? attachment.content.length) > maxBytes) continue
-    byCid.set(cid, attachment)
+    const filename = (attachment.filename ?? '').toLowerCase()
+    if (filename) {
+      byName.set(filename, attachment)
+      byName.set(filename.split('@')[0], attachment)
+    }
+    if (attachment.contentId) {
+      const cid = attachment.contentId.replace(/^<|>$/g, '')
+      byCid.set(cid, attachment)
+      try {
+        byCid.set(decodeURIComponent(cid), attachment)
+      } catch {
+        /* ignore malformed cid */
+      }
+    }
+  }
+  if (!byCid.size && !byName.size) return html
+  return html.replace(/cid:([^"'\s)>]+)/gi, (match, rawCid: string) => {
+    let decoded = rawCid
     try {
-      byCid.set(decodeURIComponent(cid), attachment)
+      decoded = decodeURIComponent(rawCid)
     } catch {
       /* ignore malformed cid */
     }
-  }
-  if (!byCid.size) return html
-  return html.replace(/cid:([^"'\s)>]+)/gi, (match, rawCid: string) => {
-    const attachment = byCid.get(rawCid) ?? byCid.get(rawCid.replace(/^<|>$/g, ''))
+    const attachment =
+      byCid.get(rawCid) ??
+      byCid.get(rawCid.replace(/^<|>$/g, '')) ??
+      byName.get(decoded.toLowerCase()) ??
+      byName.get(decoded.split('@')[0].toLowerCase())
     if (!attachment) return match
     return `data:${attachment.mimeType};base64,${base64(attachment.content)}`
   })

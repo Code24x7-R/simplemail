@@ -304,6 +304,37 @@ describe('PST import', () => {
     expect(unique.size).toBe(all.length)
   })
 
+  it('closes the active reader when cancellation interrupts a pending message', async () => {
+    const base = new FakePstReader({ total: 1 })
+    let messageStarted = false
+    let closeCalled = false
+    let rejectMessage: ((err: Error) => void) | undefined
+    const reader: PstReader = {
+      open: (path) => base.open(path),
+      folders: () => base.folders(),
+      listMessages: (folder, offset, limit) => base.listMessages(folder, offset, limit),
+      message: async () => {
+        messageStarted = true
+        return new Promise((_, reject) => {
+          rejectMessage = reject
+        })
+      },
+      close: async () => {
+        closeCalled = true
+        rejectMessage?.(new Error('reader closed'))
+        await base.close()
+      }
+    }
+    current = harness({}, undefined, undefined, async () => reader)
+    const { service } = current
+    const { archiveId } = await service.import(pstFile(current.dir, 'blocked.pst'))
+    await waitFor(() => messageStarted)
+    await service.cancel(archiveId)
+    await waitFor(() => current!.events.some((e) => e.channel === 'pst:cancelled'))
+    expect(closeCalled).toBe(true)
+    expect(current.events.some((e) => e.channel === 'pst:error')).toBe(false)
+  })
+
   it('removes an archive and its files only after explicit confirmation', async () => {
     current = harness({ total: 12 })
     const { service, repo, dir } = current

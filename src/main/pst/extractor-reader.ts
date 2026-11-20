@@ -440,7 +440,7 @@ export class ExtractorPstReader implements PstReader {
     const items = this.readPage(record, offset, limit)
     const out: PstItemSummary[] = []
     for (const item of items) {
-      const mapped = this.mapItem(item.node, item.uid, record.path)
+      const mapped = this.mapItem(item.node, item.uid, record.path, false)
       if (!mapped) {
         this.warnings.push(`${record.path}: item ${item.uid} could not be read`)
         continue
@@ -464,16 +464,26 @@ export class ExtractorPstReader implements PstReader {
     return out
   }
 
-  private mapItem(node: any, uid: number, folderPath: string): ReturnType<typeof mapPstMessage> | null {
+  private mapItem(
+    node: any,
+    uid: number,
+    folderPath: string,
+    includeAttachmentContent = true
+  ): ReturnType<typeof mapPstMessage> | null {
     try {
-      const raw = this.toRaw(node, uid, folderPath)
+      const raw = this.toRaw(node, uid, folderPath, includeAttachmentContent)
       return mapPstMessage(raw)
     } catch {
       return null
     }
   }
 
-  private toRaw(node: any, uid: number, folderPath: string): RawPstItem {
+  private toRaw(
+    node: any,
+    uid: number,
+    folderPath: string,
+    includeAttachmentContent = true
+  ): RawPstItem {
     const attachments: RawPstItem['attachments'] = []
     const count = Number(node.numberOfAttachments ?? 0)
     for (let i = 0; i < count; i++) {
@@ -481,7 +491,9 @@ export class ExtractorPstReader implements PstReader {
         const attachment = node.getAttachment(i)
         if (!attachment) continue
         const embedded = attachment.embeddedPSTMessage
-        const content = readStream(attachment)
+        // Summaries only need metadata. Reading every attachment here made a
+        // single page with 25-31 MB videos block before the next cancel check.
+        const content = includeAttachmentContent ? readStream(attachment) : new Uint8Array()
         const reported = Number(attachment.filesize ?? 0)
         const contentId = String(attachment.contentId ?? '').replace(/^<|>$/g, '') || undefined
         attachments.push({

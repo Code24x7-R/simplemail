@@ -47,8 +47,8 @@ npm run package      # NSIS installer in release/
    PSTs and packaged-app imports of a 6,205-message folder and an 854-message/11-folder archive
    succeeded (0 failed, 0 duplicates; Inbox 695 opened). Real locked/encrypted/corrupt/
    mid-import-removed failures were confirmed on 2026-11-15. ANSI is accepted but flagged as
-   less-tested; our real sources are Unicode. Explicit cancel/resume on a real file remains open.
-   Logic is also covered by a deterministic fake reader.
+   less-tested; our real sources are Unicode. Real cancel/resume and archive inline-image
+   rendering were verified on 2026-11-20. Logic is also covered by a deterministic fake reader.
 3. **In-app updates were removed.** A new package is deployed manually. Electron fuses and the packaged smoke test remain. NSIS install/upgrade/uninstall is manually confirmed.
 4. `mailto:` handler registration was not built (Should/optional).
 5. **Visual design** was verified in the running app but not with a formal design review.

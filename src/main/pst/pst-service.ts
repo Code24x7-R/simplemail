@@ -49,6 +49,7 @@ export interface ArchiveInfo {
 }
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024
 const PST_MAGIC = Buffer.from('!BDN', 'ascii')
 
 /**
@@ -61,6 +62,7 @@ export class PstService {
   private readonly stores = new Map<string, ArchiveStore>()
   private readonly cancelled = new Set<string>()
   private readonly running = new Set<string>()
+  private readonly activeReaders = new Map<string, PstReader>()
 
   constructor(private readonly deps: PstServiceDeps) {}
 
@@ -256,8 +258,10 @@ export class PstService {
       this.running.delete(archiveId)
       throw new Error(this.describeReaderError(err))
     }
+    this.activeReaders.set(archiveId, reader)
     void this.runImport(archiveId, path, reader, store, folderSubset).finally(() => {
       this.running.delete(archiveId)
+      this.activeReaders.delete(archiveId)
     })
     return { archiveId, resume: Boolean(existing) }
   }
@@ -270,6 +274,7 @@ export class PstService {
     folderSubset?: string[]
   ): Promise<void> {
     const now = this.deps.clock.now()
+    let progress = emptyProgress(0)
     try {
       const scan = await reader.open(sourcePath)
       if (scan.warnings?.length) {
@@ -306,7 +311,7 @@ export class PstService {
         folders.map((f) => ({ folderPath: f.path, total: f.messageCount })),
         cursors
       )
-      let progress = emptyProgress(folders.length, scan.mailMessages)
+      progress = emptyProgress(folders.length, scan.mailMessages)
       let foldersDone = 0
       const blobDir = join(this.deps.archivesDir, archiveId, 'blobs')
       await mkdir(blobDir, { recursive: true })
@@ -328,6 +333,11 @@ export class PstService {
           try {
             page = await reader.listMessages(item.folderPath, index, 50)
           } catch (err) {
+            if (this.cancelled.has(archiveId)) {
+              this.deps.emit('pst:cancelled', { archiveId, progress })
+              await reader.close().catch(() => {})
+              return
+            }
             if (err instanceof PstParserUnavailableError) throw err
             this.deps.logger.warn('PST folder page failed', {
               folder: item.folderPath,
@@ -337,6 +347,11 @@ export class PstService {
           }
           if (!page.length) break
           for (let j = 0; j < page.length; j++) {
+            if (this.cancelled.has(archiveId)) {
+              this.deps.emit('pst:cancelled', { archiveId, progress })
+              await reader.close().catch(() => {})
+              return
+            }
             const itemIndex = index + j
             const summary = page[j]
             try {
@@ -385,6 +400,11 @@ export class PstService {
                 }
               }
             } catch (err) {
+              if (this.cancelled.has(archiveId)) {
+                this.deps.emit('pst:cancelled', { archiveId, progress })
+                await reader.close().catch(() => {})
+                return
+              }
               if (err instanceof PstParserUnavailableError) throw err
               progress = advanceProgress(progress, { failed: 1 })
               this.deps.logger.warn('PST item failed', {
@@ -406,6 +426,10 @@ export class PstService {
       this.deps.emit('archives:changed', { archiveId })
       this.deps.emit('pst:done', { archiveId, progress })
     } catch (err) {
+      if (this.cancelled.has(archiveId)) {
+        this.deps.emit('pst:cancelled', { archiveId, progress })
+        return
+      }
       this.deps.logger.warn('PST import failed', {
         archiveId,
         reason: err instanceof Error ? err.message : 'unknown'
@@ -421,6 +445,8 @@ export class PstService {
 
   async cancel(archiveId: string): Promise<void> {
     this.cancelled.add(archiveId)
+    const reader = this.activeReaders.get(archiveId)
+    if (reader) void reader.close().catch(() => {})
   }
 
   async remove(archiveId: string, confirm: boolean): Promise<void> {
@@ -662,7 +688,8 @@ export class PstService {
     if (String(row.mode) === 'import') {
       const stored = this.store(archiveId).getMessage(uid, folderPath)
       if (!stored) throw new Error('Archived message not found')
-      const sanitized = sanitizeForStorage(stored.html, stored.text, {
+      const html = await this.inlineArchivedImages(archiveId, uid, stored.html, stored.attachments)
+      const sanitized = sanitizeForStorage(html, stored.text, {
         allowRemoteImages: false,
         messageRef: `archive|${archiveId}|${uid}`
       })
@@ -712,6 +739,52 @@ export class PstService {
     }
   }
 
+  /**
+   * Existing imported archives stored cid references as simplemail-img URLs,
+   * but that protocol only serves account-message inline caches. Resolve them
+   * from the archive's own content-addressed blobs so old and new archives
+   * render inline images.
+   */
+  private async inlineArchivedImages(
+    archiveId: string,
+    uid: number,
+    html: string | undefined,
+    attachments: MessageDetail['attachments']
+  ): Promise<string | undefined> {
+    if (!html || !html.includes('simplemail-img://cid/')) return html
+    const store = this.store(archiveId)
+    const byName = new Map<string, string>()
+    for (const attachment of attachments) {
+      if (!/^image\//i.test(attachment.mimeType) || attachment.size > MAX_INLINE_IMAGE_BYTES) continue
+      const blob = store.getAttachmentBlob(uid, attachment.id)
+      if (!blob) continue
+      try {
+        const bytes = await readFile(blob.blobPath)
+        const dataUrl = `data:${attachment.mimeType};base64,${Buffer.from(bytes).toString('base64')}`
+        byName.set(attachment.filename.toLowerCase(), dataUrl)
+        byName.set(attachment.filename.split('@')[0].toLowerCase(), dataUrl)
+      } catch {
+        /* leave the reference untouched if the blob is missing */
+      }
+    }
+    if (!byName.size) return html
+    return html.replace(/simplemail-img:\/\/cid\/[^"'\s)>]+/gi, (match) => {
+      const encoded = match.slice('simplemail-img://cid/'.length)
+      let decoded = encoded
+      try {
+        decoded = decodeURIComponent(encoded)
+      } catch {
+        /* keep the encoded form */
+      }
+      const cid = decoded.split('|').at(-1) ?? ''
+      return (
+        byName.get(cid.toLowerCase()) ??
+        byName.get(cid.split('@')[0].toLowerCase()) ??
+        match
+      )
+    })
+  }
+
   async archiveAttachment(
     archiveId: string,
     uid: number,
@@ -744,6 +817,8 @@ export class PstService {
   async close(): Promise<void> {
     for (const reader of this.attached.values()) await reader.close().catch(() => {})
     this.attached.clear()
+    for (const reader of this.activeReaders.values()) await reader.close().catch(() => {})
+    this.activeReaders.clear()
     for (const store of this.stores.values()) store.close()
     this.stores.clear()
   }

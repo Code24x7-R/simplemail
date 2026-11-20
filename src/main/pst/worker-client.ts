@@ -207,6 +207,23 @@ export class WorkerPstReader implements PstReader {
     if (this.disposed) return
     this.closing = true
     this.stopGuards()
+    if (this.pending.size > 0) {
+      // A synchronous PST request may be wedged. Do not wait for the 10 s
+      // graceful close request: reject the importer's pending page/message so
+      // cancellation can unwind immediately.
+      this.disposed = true
+      for (const [, pending] of this.pending) {
+        clearTimeout(pending.timer)
+        pending.reject(new PstParserUnavailableError('PST reader is closed', 'crash'))
+      }
+      this.pending.clear()
+      try {
+        this.child.kill()
+      } catch {
+        /* already gone */
+      }
+      return
+    }
     try {
       await this.request('close', {}, 10_000)
     } catch {

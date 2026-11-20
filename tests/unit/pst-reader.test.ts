@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ExtractorPstReader,
   collectPstFolders,
@@ -131,6 +131,49 @@ describe('PST folder traversal resilience (PST-12)', () => {
     }
     cursor = 0
     expect(paged.readPage(pagedRecord, 1, 1).map((item) => item.uid)).toEqual([103])
+  })
+
+  it('does not read attachment content for list summaries', async () => {
+    const readCompletely = vi.fn()
+    const messageNode = {
+      descriptorNodeId: 1,
+      messageClass: 'IPM.Note',
+      subject: 'Summary only',
+      senderName: 'Alice',
+      senderEmailAddress: 'alice@test.test',
+      numberOfRecipients: 0,
+      numberOfAttachments: 1,
+      getAttachment: () => ({
+        longFilename: 'video.mp4',
+        mimeTag: 'video/mp4',
+        filesize: 1234,
+        fileInputStream: { readCompletely }
+      })
+    }
+    let emitted = false
+    const folder = {
+      displayName: 'Inbox',
+      moveChildCursorTo: () => undefined,
+      getNextChild: () => {
+        if (emitted) return null
+        emitted = true
+        return messageNode
+      }
+    }
+    const record: FolderRecord = { path: 'Inbox', name: 'Inbox', depth: 0, folder }
+    const reader = new ExtractorPstReader() as unknown as {
+      folderRecords: FolderRecord[]
+      listMessages: (path: string, offset: number, limit: number) => Promise<Array<{ hasAttachments: boolean }>>
+      toRaw: (node: unknown, uid: number, path: string, content: boolean) => { attachments: Array<{ filename: string; size: number }> }
+    }
+    reader.folderRecords = [record]
+    const page = await reader.listMessages('Inbox', 0, 1)
+    expect(page[0].hasAttachments).toBe(true)
+    expect(readCompletely).not.toHaveBeenCalled()
+
+    const raw = reader.toRaw(messageNode, 1, 'Inbox', true)
+    expect(raw.attachments[0]).toMatchObject({ filename: 'video.mp4', size: 1234 })
+    expect(readCompletely).toHaveBeenCalledTimes(1)
   })
 
   it('classifies mail folders and default-excluded folders', () => {

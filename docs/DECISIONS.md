@@ -1052,3 +1052,15 @@ All real PST sources in use are Unicode. ANSI parsing remains supported by pst-e
 format mapping, but it is not a routine verification target. When a scan reports ANSI, the import
 dialog shows an amber warning to check counts/attachments before removing the original; the file
 stays importable rather than being blocked.
+
+## PST cancellation and archive inline images (2026-11-20)
+
+Cancel now closes the active reader. If a worker request is pending, the worker is killed and its
+pending promise is rejected immediately instead of waiting for the normal 300 s request timeout;
+the import loop translates that rejection into `pst:cancelled`, so the UI clears "Importing…" and
+returns to the folder selector. Summaries no longer read attachment bytes, which also removes the
+25–31 MB video page as a cancellation blind spot.
+
+Imported archive HTML can still contain `simplemail-img://cid/...` from older imports or PSTs that
+omit attachment `contentId`. Opening an archived message now resolves those references from the
+archive's content-addressed blobs (filename fallback) and emits data URLs before sanitization.
