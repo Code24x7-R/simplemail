@@ -1784,6 +1784,26 @@ describe('reply routing and assistant insertion', () => {
     expect(compose.cc).toContain('cc@test.test')
   })
 
+  it('runs assistant actions against the message owner after a cross-account search', async () => {
+    const invoke = window.simplemail.invoke as unknown as ReturnType<typeof vi.fn>
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'llm:run') return { kind: 'suggestReply', text: 'Thanks, I will take a look.' }
+      return {}
+    })
+    useStore.setState({
+      accountId: 'a2',
+      target: { kind: 'mail', accountId: 'a2', folderPath: 'INBOX', name: 'Inbox' },
+      detail: { ...replyDetail, accountId: 'a1' },
+      llmKind: null,
+      llmOutput: ''
+    })
+    await useStore.getState().runLlm('suggestReply')
+    expect(invoke).toHaveBeenCalledWith(
+      'llm:run',
+      expect.objectContaining({ accountId: 'a1', folderPath: 'INBOX', uid: 1 })
+    )
+  })
+
   it('opens a real reply when inserting an assistant-suggested reply', () => {
     useStore.setState({
       accountId: 'a1',

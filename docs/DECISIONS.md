@@ -855,7 +855,8 @@ autocomplete, and quick list filters.
   assistant output still inserts into a new message.
 - **Account ownership:** replies and forwards opened from a cross-account search result use the
   account that owns the message, so the From line, draft save and send path cannot drift to the
-  currently selected account.
+  currently selected account. Assistant actions use the same detail owner; previously
+  `runLlm` sent the selected account and returned “Message not found” for cross-account results.
 - **Draft editing:** server drafts restore `In-Reply-To` and `References` from their stored headers,
   and the compose title shows Reply when the draft is a reply. Local drafts with only recipients
   and a subject (empty body) are restored instead of being discarded.

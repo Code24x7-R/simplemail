@@ -55,3 +55,13 @@
   integration                      112 passed + 1 skipped
   E2E                              20 passed
   integration test                 explicit remove cleanup + stale-path warning (17 PST tests passed)
+
+2026-11-20 cross-account search + assistant:
+  unit/component                   278 passed
+  integration                      112 passed + 1 skipped
+  E2E                              20 passed
+  search                           Everything search found telstra X-ray thread while another account selected
+  reply                            From telstra, To carseldinern2@regis.com.au, quote included
+  assistant                        Suggest reply -> Insert prefilled generated text above quote
+  fix                              runLlm now uses detail.accountId instead of selected account
+  remaining                        post-send threading (needs send authorization)

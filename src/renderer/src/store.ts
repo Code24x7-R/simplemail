@@ -2341,9 +2341,13 @@ export const useStore = create<State>((set, get) => ({
     }
     set({ llmBusy: true, llmOutput: '', llmKind: kind })
     try {
+      // A cross-account search result may not belong to the selected account.
+      const detailAccountId =
+        detail.accountId && detail.accountId !== 'archive' ? detail.accountId : undefined
       const result = (await invoke('llm:run', {
         kind,
-        accountId: target.kind === 'mail' ? target.accountId : undefined,
+        accountId:
+          target.kind === 'mail' ? (detailAccountId ?? target.accountId) : undefined,
         archiveId: target.kind === 'archive' ? target.archiveId : undefined,
         folderPath: detail.folderPath,
         uid: detail.uid
