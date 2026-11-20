@@ -39,3 +39,11 @@
   Reply all                        Reply-To simplemail@noreply.github.com; Cc ci_activity@noreply.github.com; account excluded
   Own Sent reply                   targeted bypenguinsit@gmail.com
   remaining                        cross-account search reply, assistant Insert, post-send threading
+
+2026-11-20 real archive filter/sort check:
+  imported subset                  sales@thepcguys.pst/Inbox, 695 imported, 0 dup, 0 failed, 4 unsupported NDRs
+  filters                          All 695, Unread 253, Starred 0, Attachments 95
+  sorts                            Newest 8/3/20, Oldest 8/5/19, Sender by sender, Subject by subject
+  restart                          archive + Inbox 695 available
+  attached archive2.pst            63 Sent Items, filter/sort hidden, detach left file intact
+  cleanup                          imported archive removed; attached link detached
