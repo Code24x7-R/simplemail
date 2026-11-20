@@ -1,5 +1,6 @@
 import type { PstFolderInfo, PstItemSummary, PstMessage, PstReader, PstScanResult, RemoteAttachment } from '@shared/types'
 import { mapPstMessage, isMailMessageClass, type RawPstItem } from '@shared/pst/map'
+import { isDefaultExcludedPstFolder } from '@shared/pst/folders'
 import { estimateImportSeconds } from '@shared/pst/import-planner'
 
 export interface FakePstOptions {
@@ -100,12 +101,15 @@ export class FakePstReader implements PstReader {
   private folderInfos(): PstFolderInfo[] {
     return this.options.folders.map((path) => {
       const items = this.raw.filter((r) => r.folderPath === path)
+      const name = path.split('/').pop() ?? path
       return {
         path,
-        name: path.split('/').pop() ?? path,
+        name,
         depth: path.split('/').length - 1,
         messageCount: items.length,
-        mailCount: items.filter((r) => isMailMessageClass(r.messageClass)).length
+        mailCount: items.filter((r) => isMailMessageClass(r.messageClass)).length,
+        mailFolder: true,
+        excludeByDefault: isDefaultExcludedPstFolder(name)
       }
     })
   }

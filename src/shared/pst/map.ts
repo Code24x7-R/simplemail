@@ -44,7 +44,11 @@ export interface RawPstItem {
   size?: number
 }
 
-export const MAIL_CLASSES = /^IPM\.Note(\.|$)/i
+// Outlook's normal mail classes, plus legacy Exchange classes and meeting
+// requests/responses that live in Inbox/Sent folders. REPORT.* receipts and
+// NDRs remain separate report items.
+export const MAIL_CLASSES =
+  /^(IPM\.Note|IPM\.Microsoft Mail\.Note|IPM\.Mail|IPM\.Schedule\.Meeting)(\.|$)/i
 
 export function isMailMessageClass(messageClass: string): boolean {
   return MAIL_CLASSES.test(messageClass.trim())

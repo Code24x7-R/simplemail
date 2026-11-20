@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SafeMessageHtml } from '@renderer/components/SafeMessageHtml'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { MessageList } from '@renderer/components/MessageList'
@@ -12,6 +12,7 @@ import { MovePicker } from '@renderer/components/MovePicker'
 import { BulkActions } from '@renderer/components/BulkActions'
 import { ImapAccountModal } from '@renderer/components/ImapAccountModal'
 import { OAuthAccountModal } from '@renderer/components/OAuthAccountModal'
+import { ImportPstModal } from '@renderer/components/ImportPstModal'
 import { RulesSettings } from '@renderer/components/RulesSettings'
 import { QueueModal } from '@renderer/components/QueueModal'
 import { SettingsModal } from '@renderer/components/SettingsModal'
@@ -159,6 +160,56 @@ describe('promotion tagging', () => {
     expect(useStore.getState().detail?.category).toBe('promotion')
     expect(useStore.getState().messages[0].category).toBe('promotion')
     expect(useStore.getState().llmOutput).toContain('promotion')
+  })
+})
+
+describe('ImportPstModal', () => {
+  it('preselects mail folders but not Trash/Deleted/Sync Issues', () => {
+    useStore.setState({
+      importState: {
+        path: 'C:\\archive.pst',
+        starting: false,
+        scan: {
+          format: 'unicode',
+          folders: [
+            { path: 'Top of Outlook data file/Inbox', messageCount: 10, mailCount: 10, mailFolder: true },
+            { path: 'Top of Outlook data file/Sent Items', messageCount: 5, mailCount: 5, mailFolder: true },
+            {
+              path: 'Top of Outlook data file/Sync Issues',
+              messageCount: 3,
+              mailCount: 3,
+              mailFolder: true,
+              excludeByDefault: true
+            },
+            {
+              path: 'Top of Outlook data file/Deleted Items',
+              messageCount: 4,
+              mailCount: 4,
+              mailFolder: true,
+              excludeByDefault: true
+            },
+            { path: 'Top of Outlook data file/Calendar', messageCount: 8, mailCount: 0, mailFolder: false }
+          ],
+          totalMessages: 30,
+          mailMessages: 22,
+          skippedClasses: {},
+          totalBytes: 0,
+          estimatedSeconds: 1
+        },
+        archiveId: null,
+        progress: null,
+        error: null
+      }
+    })
+    render(<ImportPstModal />)
+    const row = (path: string) => screen.getByText(path).closest('label')!
+    expect(within(row('Top of Outlook data file/Inbox')).getByRole('checkbox')).toBeChecked()
+    expect(within(row('Top of Outlook data file/Sent Items')).getByRole('checkbox')).toBeChecked()
+    expect(within(row('Top of Outlook data file/Sync Issues')).getByRole('checkbox')).not.toBeChecked()
+    expect(within(row('Top of Outlook data file/Deleted Items')).getByRole('checkbox')).not.toBeChecked()
+    expect(within(row('Top of Outlook data file/Calendar')).getByRole('checkbox')).toBeDisabled()
+    const summary = screen.getByText(/Choose folders to import/)
+    expect(summary.textContent).toContain('(2/4 selected)')
   })
 })
 

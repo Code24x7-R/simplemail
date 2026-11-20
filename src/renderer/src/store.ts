@@ -284,7 +284,13 @@ export interface ImportState {
   starting: boolean
   scan: {
     format: string
-    folders: Array<{ path: string; messageCount: number; mailCount: number }>
+    folders: Array<{
+      path: string
+      messageCount: number
+      mailCount: number
+      mailFolder?: boolean
+      excludeByDefault?: boolean
+    }>
     totalMessages: number
     mailMessages: number
     skippedClasses: Record<string, number>

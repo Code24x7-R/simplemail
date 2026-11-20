@@ -492,6 +492,10 @@ export interface PstFolderInfo {
   depth: number
   messageCount: number
   mailCount: number
+  /** False for calendar/contact/task/configuration containers. */
+  mailFolder?: boolean
+  /** Trash/Deleted Items and Sync Issues: offered but unticked by default. */
+  excludeByDefault?: boolean
 }
 
 export interface PstScanResult {

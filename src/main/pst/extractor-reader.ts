@@ -1,6 +1,7 @@
 import type { PstFolderInfo, PstItemSummary, PstMessage, PstReader, PstScanResult, RemoteAttachment } from '@shared/types'
 import { mapPstMessage, isMailMessageClass, type RawPstItem } from '@shared/pst/map'
 import { estimateImportSeconds } from '@shared/pst/import-planner'
+import { isDefaultExcludedPstFolder, isMailFolderContainerClass } from '@shared/pst/folders'
 
 export interface FolderRecord {
   path: string
@@ -10,6 +11,10 @@ export interface FolderRecord {
   items?: Array<{ uid: number; node: any }>
   messageCount?: number
   mailCount?: number
+  /** Source row for each yielded child, used to page over placeholder rows. */
+  rows?: number[]
+  mailFolder?: boolean
+  excludeByDefault?: boolean
 }
 
 export interface FolderWalkResult {
@@ -46,6 +51,92 @@ function childUid(child: any, fallback: number): number {
     /* fall through */
   }
   return fallback
+}
+
+/**
+ * pst-extractor trusts the folder's stored PR_CONTENT_COUNT, which can be stale
+ * after deletions/sync. Its email table has the real row count. Align the
+ * cursor limit with the table so rows before a stale count are not skipped.
+ */
+function prepareFolderChildren(folder: any): number | null {
+  let count: number | null = null
+  try {
+    folder?.initEmailsTable?.()
+  } catch {
+    /* getNextChild will report the failure */
+  }
+  try {
+    if (folder?.emailsTable) count = Number(folder.emailsTable.rowCount ?? 0)
+    else if (Array.isArray(folder?.fallbackEmailsTable)) count = folder.fallbackEmailsTable.length
+  } catch {
+    count = null
+  }
+  if (count == null || !Number.isFinite(count)) {
+    try {
+      const declared = Number(folder?.contentCount)
+      if (Number.isFinite(declared) && declared >= 0) count = declared
+    } catch {
+      count = null
+    }
+  }
+  if (count != null) {
+    try {
+      if (Number(folder.contentCount) !== count) {
+        Object.defineProperty(folder, 'contentCount', { configurable: true, value: count })
+      }
+    } catch {
+      /* leave the parser's value */
+    }
+  }
+  return count
+}
+
+/**
+ * Yields children in source-row order. A null at a placeholder row advances
+ * to the next row instead of silently ending the folder, which is how an
+ * otherwise healthy Inbox can appear empty in pst-extractor.
+ */
+function* iterateFolderChildren(
+  folder: any,
+  startRow = 0
+): Generator<{ child: any; row: number }> {
+  const count = prepareFolderChildren(folder)
+  let row = Math.max(0, startRow)
+  try {
+    folder?.moveChildCursorTo?.(row)
+  } catch {
+    return
+  }
+  for (;;) {
+    const child = folder?.getNextChild?.()
+    if (child) {
+      let current = row
+      try {
+        const cursor = Number(folder?.currentEmailIndex)
+        if (Number.isFinite(cursor) && cursor > 0) current = cursor - 1
+      } catch {
+        /* use the requested row */
+      }
+      yield { child, row: current }
+      row = current + 1
+      continue
+    }
+    let current = row
+    try {
+      const cursor = Number(folder?.currentEmailIndex)
+      if (Number.isFinite(cursor) && cursor >= 0) current = cursor
+    } catch {
+      /* use the requested row */
+    }
+    if (count == null || current >= count) return
+    const next = Math.max(row + 1, current + 1)
+    try {
+      folder?.moveChildCursorTo?.(next)
+    } catch {
+      return
+    }
+    row = next
+  }
 }
 
 function releaseFolderCache(record: FolderRecord): void {
@@ -145,33 +236,16 @@ export function readFolderItems(record: FolderRecord): FolderItemsResult {
   if (record.items) return { items: record.items, warnings: [] }
   const items: Array<{ uid: number; node: any }> = []
   const warnings: string[] = []
-  const folder = record.folder
   try {
-    folder?.moveChildCursorTo?.(0)
-  } catch {
-    /* the cursor may already be at the start */
-  }
-  for (;;) {
-    let child: any
-    try {
-      child = folder?.getNextChild?.()
-    } catch (err) {
-      warnings.push(`${record.path}: reading stopped after ${items.length} item(s) (${errorText(err)})`)
-      break
+    for (const { child, row } of iterateFolderChildren(record.folder)) {
+      items.push({ uid: childUid(child, row), node: child })
+      if (items.length > 500_000) {
+        warnings.push(`${record.path}: item limit reached (500,000)`)
+        break
+      }
     }
-    if (!child) break
-    let nodeId = items.length
-    try {
-      const candidate = Number(child.descriptorNodeId ?? items.length)
-      if (Number.isFinite(candidate) && candidate >= 0) nodeId = candidate
-    } catch {
-      /* fall back to the positional id */
-    }
-    items.push({ uid: nodeId, node: child })
-    if (items.length > 500_000) {
-      warnings.push(`${record.path}: item limit reached (500,000)`)
-      break
-    }
+  } catch (err) {
+    warnings.push(`${record.path}: reading stopped after ${items.length} item(s) (${errorText(err)})`)
   }
   record.items = items
   return { items, warnings }
@@ -205,7 +279,7 @@ export class ExtractorPstReader implements PstReader {
    * only for the active folder, so a 1.6 GB archive does not retain every
    * message object in the worker and trip the 768 MB working-set guard.
    */
-  private uidIndex = new Map<number, { folder: FolderRecord; index: number }>()
+  private uidIndex = new Map<number, { folder: FolderRecord; index: number; row: number }>()
   private activeFolder: FolderRecord | null = null
   private activePage: Array<{ uid: number; node: any }> = []
   private warnings: string[] = []
@@ -241,42 +315,43 @@ export class ExtractorPstReader implements PstReader {
     for (const record of this.folderRecords) {
       let folderMail = 0
       let index = 0
+      let containerClass = ''
       try {
-        record.folder?.moveChildCursorTo?.(0)
+        containerClass = String(record.folder?.containerClass ?? '')
       } catch {
-        /* the cursor may already be at the start */
+        containerClass = ''
       }
-      for (;;) {
-        let child: any
-        try {
-          child = record.folder?.getNextChild?.()
-        } catch (err) {
-          this.warnings.push(
-            `${record.path}: reading stopped after ${index} item(s) (${errorText(err)})`
-          )
-          break
+      record.mailFolder = isMailFolderContainerClass(containerClass)
+      record.excludeByDefault = isDefaultExcludedPstFolder(record.name)
+      record.rows = []
+      try {
+        for (const { child, row } of iterateFolderChildren(record.folder)) {
+          const uid = childUid(child, row)
+          total += 1
+          let messageClass = ''
+          try {
+            messageClass = String(child?.messageClass ?? '')
+          } catch {
+            messageClass = ''
+          }
+          if (record.mailFolder && isMailMessageClass(messageClass)) {
+            mail += 1
+            folderMail += 1
+          } else {
+            skipped[messageClass || 'unknown'] = (skipped[messageClass || 'unknown'] ?? 0) + 1
+          }
+          record.rows.push(row)
+          this.uidIndex.set(uid, { folder: record, index, row })
+          index += 1
+          if (index > 500_000) {
+            this.warnings.push(`${record.path}: item limit reached (500,000)`)
+            break
+          }
         }
-        if (!child) break
-        const uid = childUid(child, index)
-        total += 1
-        let messageClass = ''
-        try {
-          messageClass = String(child?.messageClass ?? '')
-        } catch {
-          messageClass = ''
-        }
-        if (isMailMessageClass(messageClass)) {
-          mail += 1
-          folderMail += 1
-        } else {
-          skipped[messageClass || 'unknown'] = (skipped[messageClass || 'unknown'] ?? 0) + 1
-        }
-        this.uidIndex.set(uid, { folder: record, index })
-        index += 1
-        if (index > 500_000) {
-          this.warnings.push(`${record.path}: item limit reached (500,000)`)
-          break
-        }
+      } catch (err) {
+        this.warnings.push(
+          `${record.path}: reading stopped after ${index} item(s) (${errorText(err)})`
+        )
       }
       record.messageCount = index
       record.mailCount = folderMail
@@ -300,7 +375,9 @@ export class ExtractorPstReader implements PstReader {
         name: f.name,
         depth: f.depth,
         messageCount: f.messageCount ?? 0,
-        mailCount: f.mailCount ?? 0
+        mailCount: f.mailCount ?? 0,
+        mailFolder: f.mailFolder ?? true,
+        excludeByDefault: Boolean(f.excludeByDefault)
       }))
     return {
       format: pstFormatForFileType(Number(this.pst?.pstFileType ?? 0)),
@@ -327,23 +404,17 @@ export class ExtractorPstReader implements PstReader {
       this.activePage = []
     }
     const page: Array<{ uid: number; node: any }> = []
+    const start = Math.max(0, Math.floor(offset))
+    const startRow = record.rows?.[start] ?? start
     try {
-      record.folder?.moveChildCursorTo?.(Math.max(0, offset))
-    } catch {
-      /* the cursor may already be at the requested position */
-    }
-    for (let i = 0; i < limit; i += 1) {
-      let child: any
-      try {
-        child = record.folder?.getNextChild?.()
-      } catch (err) {
-        this.warnings.push(
-          `${record.path}: reading stopped after ${offset + i} item(s) (${errorText(err)})`
-        )
-        break
+      for (const { child, row } of iterateFolderChildren(record.folder, startRow)) {
+        page.push({ uid: childUid(child, row), node: child })
+        if (page.length >= limit) break
       }
-      if (!child) break
-      page.push({ uid: childUid(child, offset + i), node: child })
+    } catch (err) {
+      this.warnings.push(
+        `${record.path}: reading stopped after ${start + page.length} item(s) (${errorText(err)})`
+      )
     }
     this.activePage = page
     return page
@@ -357,7 +428,9 @@ export class ExtractorPstReader implements PstReader {
         name: f.name,
         depth: f.depth,
         messageCount: f.messageCount ?? 0,
-        mailCount: f.mailCount ?? 0
+        mailCount: f.mailCount ?? 0,
+        mailFolder: f.mailFolder ?? true,
+        excludeByDefault: Boolean(f.excludeByDefault)
       }))
   }
 

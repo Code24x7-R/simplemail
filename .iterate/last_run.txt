@@ -19,3 +19,11 @@
   running app                     blocked with actionable EPERM warning, exit 1
   closed app + npm run package:dir exit 0; packaging check passed
   packaged-app smoke              passed
+
+2026-11-20 PST folder-candidate fix:
+  unit/component                   272 passed
+  integration                      111 passed + 1 skipped
+  E2E                              19 passed
+  real sales@thepcguys.pst         Inbox 695 + 10 other folders; 854 imported, 0 dup, 0 failed; Inbox message opened
+  real archive2.pst                no Inbox; dialog shows notice, only Sent 45 + Sent Items 63 selectable
+  cleanup                          imported test archive removed

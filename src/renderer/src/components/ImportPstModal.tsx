@@ -10,11 +10,18 @@ export function ImportPstModal() {
   const locateArchive = useStore((s) => s.locateArchive)
   const close = useStore((s) => s.dismissToast)
   void close
-  const scanFolders = (state.scan?.folders ?? []).filter((folder) => folder.mailCount > 0)
+  const importableFolders = (state.scan?.folders ?? []).filter(
+    (folder) => folder.mailFolder !== false && folder.mailCount > 0
+  )
+  const hasInbox = (state.scan?.folders ?? []).some((folder) => /(^|\/)inbox$/i.test(folder.path))
   const [selectedFolders, setSelectedFolders] = useState<string[]>([])
 
   useEffect(() => {
-    setSelectedFolders((state.scan?.folders ?? []).filter((folder) => folder.mailCount > 0).map((folder) => folder.path))
+    setSelectedFolders(
+      (state.scan?.folders ?? [])
+        .filter((folder) => folder.mailFolder !== false && folder.mailCount > 0 && !folder.excludeByDefault)
+        .map((folder) => folder.path)
+    )
   }, [state.scan])
 
   if (!state.path && !state.archiveId) return null
@@ -120,14 +127,20 @@ export function ImportPstModal() {
                   </ul>
                 </div>
               )}
+              {!hasInbox && (
+                <div className="mb-3 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100">
+                  No folder named “Inbox” was found in this PST. The file contains only the folders
+                  listed below; folder names may be localized.
+                </div>
+              )}
               <div className="mb-2 flex items-center justify-between text-[10.5px] text-slate-500">
                 <span>
-                  Choose folders to import ({selectedFolders.length}/{scanFolders.length} selected)
+                  Choose folders to import ({selectedFolders.length}/{importableFolders.length} selected)
                 </span>
                 <span className="flex gap-2">
                   <button
                     className="underline hover:no-underline"
-                    onClick={() => setSelectedFolders(scanFolders.map((folder) => folder.path))}
+                    onClick={() => setSelectedFolders(importableFolders.map((folder) => folder.path))}
                   >
                     Select all
                   </button>
@@ -145,7 +158,7 @@ export function ImportPstModal() {
                     <span className="flex min-w-0 items-center gap-1.5">
                       <input
                         type="checkbox"
-                        disabled={folder.mailCount === 0}
+                        disabled={folder.mailFolder === false || folder.mailCount === 0}
                         checked={selectedFolders.includes(folder.path)}
                         onChange={(event) =>
                           setSelectedFolders((current) =>
@@ -156,11 +169,20 @@ export function ImportPstModal() {
                         }
                       />
                       <span className="truncate">{folder.path}</span>
+                      {folder.excludeByDefault && (
+                        <span className="shrink-0 text-[9.5px] text-amber-600 dark:text-amber-400">
+                          excluded by default
+                        </span>
+                      )}
                     </span>
                     <span className="text-slate-500">{folder.mailCount}</span>
                   </label>
                 ))}
               </div>
+              <p className="mb-3 text-[10.5px] leading-relaxed text-slate-500 dark:text-slate-400">
+                Trash/Deleted Items and Sync Issues are unticked by default. Folders with 0 contain no importable
+                mail items.
+              </p>
               <div className="flex gap-2">
                 <button
                   className="rounded bg-blue-700 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-blue-800 disabled:opacity-50"

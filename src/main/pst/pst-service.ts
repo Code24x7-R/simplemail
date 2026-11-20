@@ -293,9 +293,9 @@ export class PstService {
       this.deps.emit('archives:changed', { archiveId })
       store.setMeta('source', sourcePath)
       store.setMeta('complete', '0')
-      const folders = (await reader.folders()).filter(
-        (f) => !folderSubset?.length || folderSubset.includes(f.path)
-      )
+      const folders = (await reader.folders())
+        .filter((f) => f.mailFolder !== false)
+        .filter((f) => !folderSubset?.length || folderSubset.includes(f.path))
       for (const folder of folders) store.addFolder(folder)
       const cursors: ImportCursor[] = folders.map((f) => ({
         folderPath: f.path,

@@ -1,6 +1,6 @@
 # SimpleMail — Progress
 
-Updated: 2026-11-19. This file is the resumable checklist for the build.
+Updated: 2026-11-20. This file is the resumable checklist for the build.
 
 ## Environment (audited)
 
@@ -12,8 +12,9 @@ Updated: 2026-11-19. This file is the resumable checklist for the build.
   additional real IMAP accounts; real SMTP send/Sent copy/auth refresh; NSIS install, in-place
   upgrade and uninstall; and real locked/encrypted/corrupt/mid-import-removed PST failures.
 - Not verified here: Microsoft/Google consent flows beyond the accounts already used, other real
-  IMAP provider quirks, end-to-end large PST import, code signing, GitHub
-  Actions runners, and SmartScreen/permission prompts (manual testing did not trigger them).
+  IMAP provider quirks, code signing, GitHub Actions runners, and SmartScreen/permission prompts
+  (manual testing did not trigger them). Large real PST scan/import is now partially verified
+  (see M6).
 
 ## Milestones
 
@@ -25,7 +26,7 @@ Updated: 2026-11-19. This file is the resumable checklist for the build.
 | M3 | IMAP sync/cache, UIDVALIDITY, IDLE, actions, move + undo + fallback | **done** | MailService integration includes socket-drop reconnect and fallback polling |
 | M4 | UI shell, virtualized list, sandboxed viewer, image policy, search | **done** | Component + E2E; viewer has no Node/bridge/scripts; CSP asserted |
 | M5 | Compose, drafts, attachments, SMTP send | **done** | Send tested E2E + integration; To/Cc/Bcc, plain-text signatures, local + server draft autosave. Rich text is deferred by decision. |
-| M6 | PST attach/import, archive.db, utility process | **done (partial)** | 9 PST integration tests with fake reader; real-file parsing unverified; detach/locate done; attached indexing and upload deferred |
+| M6 | PST attach/import, archive.db, utility process | **done (partial)** | 9 PST integration tests with fake reader; real 1.6 GB Unicode scan, 6,205-message folder import at ~230 MB peak, and a packaged-app 854-message/11-folder import with Inbox 695 (0 failed, 0 duplicates); detach/locate done; attached indexing and upload deferred |
 | M7 | LLM + smart sorting UI | **done** | LLM integration 5 tests; sorting unit/integration; inline rules, unsubscribe follow-up and per-sender subscription actions covered by component/integration tests |
 | M8 | Hardening + performance | **done (partial)** | Source-scan invariants, security E2E, measured fixtures; per-budget fps/memory not profiled |
 | M9 | Packaging, CI, report | **done** | NSIS built, packaged app launched; in-app updates removed in favour of manual deployment; GitHub Actions `windows-latest` run [44682453590](https://github.com/Code24x7-R/simplemail/actions/runs/44682453590) green across all five jobs |
@@ -42,11 +43,11 @@ npm run package      # NSIS installer in release/
 
 1. **Real provider OAuth** cannot be exercised without user-supplied client IDs and interactive
    consent (marked `unverified-environment`).
-2. **Real PST files** are now partially verified: a read-only scan of a real 23 MB Unicode
-   PST (5,791 items) confirmed format detection, counts, search-folder skipping and partial-read
-   warnings, and real locked/encrypted/corrupt/mid-import-removed failures were manually confirmed
-   on 2026-11-15. Importing that file end-to-end and large-file streaming still need a user run.
-   Logic is also covered by a deterministic fake reader.
+2. **Real PST files** are now partially verified: read-only scans of real 1.6 GB/1.8 GB Unicode
+   PSTs and packaged-app imports of a 6,205-message folder and an 854-message/11-folder archive
+   succeeded (0 failed, 0 duplicates; Inbox 695 opened). Real locked/encrypted/corrupt/
+   mid-import-removed failures were confirmed on 2026-11-15. Small ANSI import and explicit
+   cancel/resume on a real file remain open. Logic is also covered by a deterministic fake reader.
 3. **In-app updates were removed.** A new package is deployed manually. Electron fuses and the packaged smoke test remain. NSIS install/upgrade/uninstall is manually confirmed.
 4. `mailto:` handler registration was not built (Should/optional).
 5. **Visual design** was verified in the running app but not with a formal design review.

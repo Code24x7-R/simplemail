@@ -7,6 +7,7 @@ import {
   readFolderItems,
   type FolderRecord
 } from '@main/pst/extractor-reader'
+import { isDefaultExcludedPstFolder, isMailFolderContainerClass } from '@shared/pst/folders'
 import {
   PST_WORKER_MEMORY_LIMIT_BYTES,
   pstWorkerMemoryBytes,
@@ -88,6 +89,63 @@ describe('PST folder traversal resilience (PST-12)', () => {
       41, 42, 43, 44, 45, 46, 47, 48, 49, 50
     ])
     expect(reader.readPage(record, 95, 10).map((item) => item.uid)).toEqual([96, 97, 98, 99, 100])
+  })
+
+  it('reads children when the stored content count is stale and skips placeholder rows', () => {
+    let cursor = 0
+    const children: Array<{ descriptorNodeId: number } | null> = [
+      { descriptorNodeId: 101 },
+      null,
+      { descriptorNodeId: 103 }
+    ]
+    const folder = {
+      displayName: 'Inbox',
+      contentCount: 0,
+      emailsTable: { rowCount: 3 },
+      initEmailsTable: () => undefined,
+      moveChildCursorTo: (next: number) => {
+        cursor = next
+      },
+      getNextChild: () => {
+        const child = children[cursor]
+        if (!child) return null
+        cursor += 1
+        return child
+      },
+      get currentEmailIndex() {
+        return cursor
+      }
+    }
+    const record: FolderRecord = { path: 'Inbox', name: 'Inbox', depth: 0, folder }
+    expect(readFolderItems(record).items.map((item) => item.uid)).toEqual([101, 103])
+
+    const paged = new ExtractorPstReader() as unknown as {
+      readPage: (record: FolderRecord, offset: number, limit: number) => Array<{ uid: number }>
+    }
+    const pagedRecord: FolderRecord = { ...record, items: undefined, rows: [0, 2] }
+    pagedRecord.folder = {
+      ...folder,
+      moveChildCursorTo: (next: number) => {
+        cursor = next
+      }
+    }
+    cursor = 0
+    expect(paged.readPage(pagedRecord, 1, 1).map((item) => item.uid)).toEqual([103])
+  })
+
+  it('classifies mail folders and default-excluded folders', () => {
+    expect(isMailFolderContainerClass('IPF.Note')).toBe(true)
+    expect(isMailFolderContainerClass('IPF.Imap')).toBe(true)
+    expect(isMailFolderContainerClass('')).toBe(true)
+    expect(isMailFolderContainerClass('IPF.Appointment')).toBe(false)
+    expect(isMailFolderContainerClass('IPF.Contact')).toBe(false)
+    expect(isMailFolderContainerClass('IPF.Note.OutlookHomepage')).toBe(false)
+    expect(isDefaultExcludedPstFolder('Deleted Items')).toBe(true)
+    expect(isDefaultExcludedPstFolder('Trash')).toBe(true)
+    expect(isDefaultExcludedPstFolder('Sync Issues (This computer only)')).toBe(true)
+    expect(isDefaultExcludedPstFolder('Conflicts')).toBe(true)
+    expect(isDefaultExcludedPstFolder('Inbox')).toBe(false)
+    expect(isDefaultExcludedPstFolder('Sent Items')).toBe(false)
   })
 
   it('does not throw when the root or folder list is malformed', () => {

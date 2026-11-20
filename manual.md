@@ -617,6 +617,12 @@ Use **Import PST…** at the bottom of the sidebar to open an Outlook data file 
    and any warnings. Search/internal Outlook folders are normally skipped because they contain no
    mail.
 3. Select the folders to import.
+   - Mail-folder counts include normal mail, meeting requests/responses and legacy Outlook mail
+     classes. Calendar, contacts, tasks and other non-mail folders are listed but disabled.
+   - **Trash/Deleted Items** and **Sync Issues/Conflicts/Local/Server Failures** are unticked by
+     default. Select them explicitly if you want their contents.
+   - If the file has no folder named **Inbox**, the dialog says so. Some archive/export PSTs contain
+     only Sent or selected folders; check the folder list before importing.
 4. Choose:
    - **Import selected folders** — copies mail into a local archive that survives cache clearing.
    - **Attach read-only** — reads the PST in place. The file must stay where it is; if it moves,

@@ -1000,3 +1000,26 @@ release/win-unpacked/dxcompiler.dll` when the packaged app from that folder is s
 
 The guard was verified both ways: it blocked packaging while the release app was open, and it
 allowed a clean rebuild after the app was closed.
+
+## PST folder candidates and mail classes (2026-11-20)
+
+The old scan counted only `IPM.Note*` as mail and the dialog selected only folders with
+`mailCount > 0`. That hid mail folders whose contents were meeting requests, legacy
+`IPM.Microsoft Mail.Note`/`IPM.Mail` messages, or whose stored `PR_CONTENT_COUNT` was stale. It also
+selected Trash and Sync Issues by default.
+
+Now:
+
+- `isMailMessageClass` includes `IPM.Note*`, `IPM.Microsoft Mail.Note*`, `IPM.Mail*` and
+  `IPM.Schedule.Meeting*`; `REPORT.*` NDR/receipt items remain unsupported.
+- Folder container classes classify mail (`IPF.Note`, `IPF.Imap`, empty/legacy) versus
+  calendar/contact/task/configuration containers. Non-mail folders are listed but disabled.
+- Trash/Deleted Items and Sync Issues/Conflicts/Local/Server Failures are offered but unticked by
+  default; users can select them.
+- Folder iteration uses the real email-table row count, advances past placeholder rows, and records
+  source row positions for paging. This prevents a stale `PR_CONTENT_COUNT` or a null row from
+  making a healthy Inbox appear empty.
+- If no folder named `Inbox` exists, the dialog says so instead of implying the importer hid it.
+
+Real checks: `sales@thepcguys.pst` imported 854 messages across 11 folders with Inbox 695, 0
+duplicates and 0 failures; `archive2.pst` contains no Inbox and shows only Sent/Sent Items.

@@ -23,8 +23,12 @@ describe('PST message mapping', () => {
   it('recognises mail message classes', () => {
     expect(isMailMessageClass('IPM.Note')).toBe(true)
     expect(isMailMessageClass('IPM.Note.SMIME')).toBe(true)
+    expect(isMailMessageClass('IPM.Microsoft Mail.Note')).toBe(true)
+    expect(isMailMessageClass('IPM.Mail')).toBe(true)
+    expect(isMailMessageClass('IPM.Schedule.Meeting.Request')).toBe(true)
     expect(isMailMessageClass('IPM.Appointment')).toBe(false)
     expect(isMailMessageClass('IPM.Contact')).toBe(false)
+    expect(isMailMessageClass('REPORT.IPM.Note.NDR')).toBe(false)
   })
 
   it('maps a plain message and resolves SMTP addresses', () => {
