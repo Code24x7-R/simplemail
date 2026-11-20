@@ -971,3 +971,20 @@ now allows exactly that permission; camera, microphone, geolocation, notificatio
 permission remain denied. The viewer remains script-free, so email content cannot trigger clipboard
 writes. Component coverage asserts the copied header text and the permission E2E asserts clipboard
 write succeeds while the other permissions stay denied.
+
+## PST parser memory fix (2026-11-20)
+
+A real 1.6 GB Unicode PST tripped the 768 MB worker limit. The adapter was retaining every
+folder's message objects (`byUid` plus each folder's `items`) and pst-extractor's per-folder email
+tables. The reader now:
+
+- scans folders one message at a time and stores only a lightweight UID -> folder/position index;
+- clears each folder's `emailsTable`, `fallbackEmailsTable`, `subFoldersTable` and the global
+  descriptor-tree cache after use;
+- lists messages by cursor page (50 for import, up to the UI page size), retaining only that page's
+  nodes; opening a message outside the page re-reads the containing page;
+- runs the worker with `--expose-gc` and collects between folders/pages.
+
+Result: the same archive scans and imports a 6,205-message folder with 0 failures and 0 duplicates,
+peaking around 230 MB instead of exceeding 768 MB. The worker still has the existing 512 MB V8 heap
+and 768 MB working-set guard.

@@ -8,6 +8,8 @@ export interface FolderRecord {
   depth: number
   folder: any
   items?: Array<{ uid: number; node: any }>
+  messageCount?: number
+  mailCount?: number
 }
 
 export interface FolderWalkResult {
@@ -23,6 +25,42 @@ export interface FolderItemsResult {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+/** The PST worker is started with --expose-gc; tests and direct use no-op. */
+function collectGarbage(): void {
+  const gc = (globalThis as { gc?: () => void }).gc
+  if (gc) gc()
+}
+
+/**
+ * pst-extractor caches the full email table (and sometimes a descriptor-tree
+ * fallback) on each folder object. Releasing those tables is required for a
+ * multi-GB archive, otherwise the folder records alone retain every node.
+ */
+function childUid(child: any, fallback: number): number {
+  try {
+    const candidate = Number(child?.descriptorNodeId ?? fallback)
+    if (Number.isFinite(candidate) && candidate >= 0) return candidate
+  } catch {
+    /* fall through */
+  }
+  return fallback
+}
+
+function releaseFolderCache(record: FolderRecord): void {
+  record.items = undefined
+  try {
+    const folder = record.folder
+    if (folder && typeof folder === 'object') {
+      folder.emailsTable = null
+      folder.fallbackEmailsTable = null
+      folder.subfoldersTable = null
+      folder.currentEmailIndex = 0
+    }
+  } catch {
+    /* pst-extractor internals are best-effort */
+  }
 }
 
 /** Maps pst-extractor's file type to the user-facing PST format (PST-02). */
@@ -162,7 +200,14 @@ function readStream(attachment: any): Uint8Array {
 export class ExtractorPstReader implements PstReader {
   private pst: any = null
   private folderRecords: FolderRecord[] = []
-  private byUid = new Map<number, { folder: FolderRecord; node: any }>()
+  /**
+   * Lightweight uid -> (folder, position) index. Folder item nodes are kept
+   * only for the active folder, so a 1.6 GB archive does not retain every
+   * message object in the worker and trip the 768 MB working-set guard.
+   */
+  private uidIndex = new Map<number, { folder: FolderRecord; index: number }>()
+  private activeFolder: FolderRecord | null = null
+  private activePage: Array<{ uid: number; node: any }> = []
   private warnings: string[] = []
   private skippedFolders: string[] = []
 
@@ -180,7 +225,9 @@ export class ExtractorPstReader implements PstReader {
       throw new Error(`The PST file's root folder could not be read (${errorText(err)})`)
     }
     this.folderRecords = []
-    this.byUid.clear()
+    this.uidIndex.clear()
+    this.activeFolder = null
+    this.activePage = []
     this.warnings = []
     this.skippedFolders = []
     const walked = collectPstFolders(root)
@@ -192,28 +239,68 @@ export class ExtractorPstReader implements PstReader {
     const skipped: Record<string, number> = {}
     let total = 0
     for (const record of this.folderRecords) {
-      const items = this.readItems(record)
-      for (const item of items) {
+      let folderMail = 0
+      let index = 0
+      try {
+        record.folder?.moveChildCursorTo?.(0)
+      } catch {
+        /* the cursor may already be at the start */
+      }
+      for (;;) {
+        let child: any
+        try {
+          child = record.folder?.getNextChild?.()
+        } catch (err) {
+          this.warnings.push(
+            `${record.path}: reading stopped after ${index} item(s) (${errorText(err)})`
+          )
+          break
+        }
+        if (!child) break
+        const uid = childUid(child, index)
         total += 1
         let messageClass = ''
         try {
-          messageClass = String(item.node?.messageClass ?? '')
+          messageClass = String(child?.messageClass ?? '')
         } catch {
           messageClass = ''
         }
-        if (isMailMessageClass(messageClass)) mail += 1
-        else skipped[messageClass || 'unknown'] = (skipped[messageClass || 'unknown'] ?? 0) + 1
+        if (isMailMessageClass(messageClass)) {
+          mail += 1
+          folderMail += 1
+        } else {
+          skipped[messageClass || 'unknown'] = (skipped[messageClass || 'unknown'] ?? 0) + 1
+        }
+        this.uidIndex.set(uid, { folder: record, index })
+        index += 1
+        if (index > 500_000) {
+          this.warnings.push(`${record.path}: item limit reached (500,000)`)
+          break
+        }
       }
+      record.messageCount = index
+      record.mailCount = folderMail
+      // Release this folder's nodes and parser tables before walking the next
+      // one; the uid index and counts are enough for the later paged import.
+      releaseFolderCache(record)
+      collectGarbage()
     }
-    const totalBytes = this.folderRecords.reduce((n, f) => n + (f.items?.length ?? 0) * 4096, 0)
+    // The fallback descriptor tree is only needed while walking folders; it
+    // can be large on a damaged/large archive and is rebuilt on demand.
+    try {
+      if (this.pst && typeof this.pst === 'object') this.pst.childrenDescriptorTree = null
+    } catch {
+      /* best effort */
+    }
+    const totalBytes = this.folderRecords.reduce((n, f) => n + (f.messageCount ?? 0) * 4096, 0)
     const folderInfos = this.folderRecords
-      .filter((f) => (f.items?.length ?? 0) > 0)
+      .filter((f) => (f.messageCount ?? 0) > 0)
       .map((f) => ({
         path: f.path,
         name: f.name,
         depth: f.depth,
-        messageCount: f.items?.length ?? 0,
-        mailCount: f.items?.length ?? 0
+        messageCount: f.messageCount ?? 0,
+        mailCount: f.mailCount ?? 0
       }))
     return {
       format: pstFormatForFileType(Number(this.pst?.pstFileType ?? 0)),
@@ -228,30 +315,56 @@ export class ExtractorPstReader implements PstReader {
     }
   }
 
-  private readItems(record: FolderRecord): Array<{ uid: number; node: any }> {
-    if (record.items) return record.items
-    const result = readFolderItems(record)
-    this.warnings.push(...result.warnings)
-    for (const item of result.items) this.byUid.set(item.uid, { folder: record, node: item.node })
-    return result.items
+  /** Read one cursor page; only this page's message nodes are retained. */
+  private readPage(
+    record: FolderRecord,
+    offset: number,
+    limit: number
+  ): Array<{ uid: number; node: any }> {
+    if (this.activeFolder !== record) {
+      if (this.activeFolder) releaseFolderCache(this.activeFolder)
+      this.activeFolder = record
+      this.activePage = []
+    }
+    const page: Array<{ uid: number; node: any }> = []
+    try {
+      record.folder?.moveChildCursorTo?.(Math.max(0, offset))
+    } catch {
+      /* the cursor may already be at the requested position */
+    }
+    for (let i = 0; i < limit; i += 1) {
+      let child: any
+      try {
+        child = record.folder?.getNextChild?.()
+      } catch (err) {
+        this.warnings.push(
+          `${record.path}: reading stopped after ${offset + i} item(s) (${errorText(err)})`
+        )
+        break
+      }
+      if (!child) break
+      page.push({ uid: childUid(child, offset + i), node: child })
+    }
+    this.activePage = page
+    return page
   }
 
   async folders(): Promise<PstFolderInfo[]> {
     return this.folderRecords
-      .filter((f) => (f.items?.length ?? 0) > 0)
+      .filter((f) => (f.messageCount ?? 0) > 0)
       .map((f) => ({
         path: f.path,
         name: f.name,
         depth: f.depth,
-        messageCount: f.items?.length ?? 0,
-        mailCount: f.items?.length ?? 0
+        messageCount: f.messageCount ?? 0,
+        mailCount: f.mailCount ?? 0
       }))
   }
 
   async listMessages(folderPath: string, offset: number, limit: number): Promise<PstItemSummary[]> {
     const record = this.folderRecords.find((f) => f.path === folderPath)
     if (!record) return []
-    const items = this.readItems(record).slice(offset, offset + limit)
+    const items = this.readPage(record, offset, limit)
     const out: PstItemSummary[] = []
     for (const item of items) {
       const mapped = this.mapItem(item.node, item.uid, record.path)
@@ -353,11 +466,21 @@ export class ExtractorPstReader implements PstReader {
   }
 
   async message(uid: number): Promise<PstMessage> {
-    const entry = this.byUid.get(uid)
+    const entry = this.uidIndex.get(uid)
     if (!entry) throw new Error(`Item ${uid} not found`)
-    const mapped = this.mapItem(entry.node, uid, entry.folder.path)
+    let item =
+      this.activeFolder === entry.folder
+        ? this.activePage.find((candidate) => candidate.uid === uid)
+        : undefined
+    if (!item) {
+      const start = Math.max(0, entry.index - (entry.index % 50))
+      item = this.readPage(entry.folder, start, 50).find((candidate) => candidate.uid === uid)
+    }
+    if (!item) item = this.readPage(entry.folder, entry.index, 1)[0]
+    if (!item || item.uid !== uid) throw new Error(`Item ${uid} could not be read`)
+    const mapped = this.mapItem(item.node, uid, entry.folder.path)
     if (!mapped) throw new Error(`Item ${uid} could not be read`)
-    const raw = this.toRaw(entry.node, uid, entry.folder.path)
+    const raw = this.toRaw(item.node, uid, entry.folder.path)
     const attachments: RemoteAttachment[] = (raw.attachments ?? []).map((a) => ({
       filename: a.filename,
       mimeType: a.mimeType ?? 'application/octet-stream',
@@ -381,7 +504,9 @@ export class ExtractorPstReader implements PstReader {
     }
     this.pst = null
     this.folderRecords = []
-    this.byUid.clear()
+    this.uidIndex.clear()
+    this.activeFolder = null
+    this.activePage = []
     this.warnings = []
     this.skippedFolders = []
   }

@@ -1,16 +1,16 @@
 2026-11-20 verify (npm run verify):
   eslint .                         exit 0
   tsc node + web --noEmit          exit 0
-  vitest run --coverage            17 files / 268 tests passed
+  vitest run --coverage            17 files / 269 tests passed
   vitest integration               8 passed + 1 skipped files / 111 passed + 1 skipped tests
-  npm run build                    exit 0; main 397.93 kB, renderer 991.14 kB
+  npm run build                    exit 0; main 397.94 kB, renderer 991.14 kB
   playwright test                  19 passed
   npm run package:dir              exit 0 (packaging check passed)
   packaged-app smoke               passed
 
-2026-11-20 real packaged-app checks:
-  Gmail OAuth/IMAP                 four accounts, folders/labels/Inbox load
-  timed polling account badge      taskbar + per-account badge, clear on open
-  Gmail label move                 Inbox -> Notes -> Inbox in SimpleMail
-  headers + Copy all               real Authentication-Results etc. copied
-  cleanup                          sent + received test copies in Trash
+2026-11-20 real PST memory test (1.6 GB Unicode archive.pst):
+  scan                            10,542 mail items, unicode
+  import subset                   Remote Notifications, 6,205 messages
+  result                          6,205 imported, 0 duplicates, 0 failed
+  parser peak                      ~230 MB working set (limit 768 MB)
+  cleanup                         local test archive + leftover DB removed

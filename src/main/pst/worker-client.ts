@@ -49,7 +49,7 @@ export class WorkerPstReader implements PstReader {
     const child = utilityProcess.fork(workerPath, [], {
       serviceName: 'SimpleMail PST parser',
       // V8 dies before the working-set monitor becomes the only line of defence.
-      execArgv: ['--max-old-space-size=512']
+      execArgv: ['--max-old-space-size=512', '--expose-gc']
     })
     child.on('message', (message: unknown) => {
       const parsed = envelopeSchema.safeParse(message)

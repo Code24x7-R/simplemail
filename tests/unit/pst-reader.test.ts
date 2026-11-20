@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ExtractorPstReader,
   collectPstFolders,
   isNonMailOrInternalFolder,
   pstFormatForFileType,
@@ -29,8 +30,8 @@ function node(name: string, options: {
       if (options.childrenError) throw options.childrenError
       return options.children ?? []
     },
-    moveChildCursorTo: () => {
-      index = 0
+    moveChildCursorTo: (newIndex = 0) => {
+      index = newIndex
     },
     getNextChild: () => {
       if (options.messagesError) {
@@ -70,6 +71,23 @@ describe('PST folder traversal resilience (PST-12)', () => {
     expect(result.warnings[0]).toContain('findBtreeItem')
     // A second read is cached and cannot duplicate warnings.
     expect(readFolderItems(record).warnings).toEqual([])
+  })
+
+  it('reads bounded message pages instead of the whole folder', () => {
+    const messages = Array.from({ length: 100 }, (_, i) => ({ descriptorNodeId: i + 1 }))
+    const record: FolderRecord = {
+      path: 'Inbox',
+      name: 'Inbox',
+      depth: 0,
+      folder: node('Inbox', { messages })
+    }
+    const reader = new ExtractorPstReader() as unknown as {
+      readPage: (record: FolderRecord, offset: number, limit: number) => Array<{ uid: number }>
+    }
+    expect(reader.readPage(record, 40, 10).map((item) => item.uid)).toEqual([
+      41, 42, 43, 44, 45, 46, 47, 48, 49, 50
+    ])
+    expect(reader.readPage(record, 95, 10).map((item) => item.uid)).toEqual([96, 97, 98, 99, 100])
   })
 
   it('does not throw when the root or folder list is malformed', () => {
