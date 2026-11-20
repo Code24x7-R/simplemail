@@ -64,11 +64,15 @@ export function configureSessionSecurity(
     return callback({})
   })
 
+  // Copy buttons use navigator.clipboard.writeText. Clipboard writes are
+  // harmless and renderer-only; every other permission remains denied.
+  const allowedPermissions = new Set(['clipboard-sanitized-write'])
   target.setPermissionRequestHandler((_wc, permission, callback) => {
-    logger.warn('permission request denied', { permission })
-    callback(false)
+    const allowed = allowedPermissions.has(permission)
+    if (!allowed) logger.warn('permission request denied', { permission })
+    callback(allowed)
   })
-  target.setPermissionCheckHandler(() => false)
+  target.setPermissionCheckHandler((_wc, permission) => allowedPermissions.has(permission))
   return state
 }
 

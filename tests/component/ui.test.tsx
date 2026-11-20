@@ -2708,7 +2708,7 @@ describe('new mail alert settings', () => {
           settings: { ...useStore.getState().settings, ...payload.patch },
           llmKeySet: false,
           oauthSecretsSet: { google: false, microsoft: false },
-    authProgress: null,
+          authProgress: null,
           vaultAvailable: false
         }
       }
@@ -2728,5 +2728,39 @@ describe('new mail alert settings', () => {
     fireEvent.click(sound)
     expect(invoke).toHaveBeenCalledWith('settings:update', { patch: { newMailSound: true } })
     expect(screen.getByRole('button', { name: 'Test sound' })).toBeInTheDocument()
+  })
+})
+
+
+describe('message headers', () => {
+  it('shows real header names and copies them with Copy all', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    })
+    const detail = {
+      ...message(1),
+      headers: {
+        received: ['from mail.example.test by mx.example.test'],
+        'authentication-results': ['mx.example.test; spf=pass; dkim=pass']
+      },
+      attachments: [],
+      sanitizerVersion: 3
+    }
+    useStore.setState({
+      detail,
+      target: { kind: 'mail', accountId: 'a1', folderPath: 'INBOX', name: 'Inbox' },
+      messages: [message(1)],
+      folders: []
+    })
+    render(<ReadingPane dark={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Show message headers' }))
+    expect(screen.getByText('authentication-results')).toBeInTheDocument()
+    expect(screen.getByText('received')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy all' }))
+    expect(writeText).toHaveBeenCalledWith(
+      'authentication-results: mx.example.test; spf=pass; dkim=pass\nreceived: from mail.example.test by mx.example.test'
+    )
   })
 })

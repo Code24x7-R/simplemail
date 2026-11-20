@@ -88,7 +88,11 @@ test('denies camera, microphone, geolocation and notification permissions', asyn
       )
     })
     const notifications = await Notification.requestPermission()
-    return { media, geolocation, notifications }
+    const clipboardWrite = await navigator.clipboard
+      .writeText('simplemail-e2e-clipboard')
+      .then(() => 'ok')
+      .catch((error: Error) => error.name || 'denied')
+    return { media, geolocation, notifications, clipboardWrite }
   })
   expect(result.media).toEqual([
     ['camera', 'denied'],
@@ -96,6 +100,7 @@ test('denies camera, microphone, geolocation and notification permissions', asyn
   ])
   expect(result.geolocation).toBe('denied')
   expect(result.notifications).toBe('denied')
+  expect(result.clipboardWrite).toBe('ok')
 })
 
 test('opens a hostile HTML message without executing scripts or loading remote content', async () => {

@@ -962,3 +962,12 @@ The sidebar account list reuses the existing `mail:new-arrival` event rather tha
 - **PST-04 linked archives** already had a move/restart/relocate integration test with the real
   filesystem; that closes `UV-PST-03`. Outlook-held locks are covered by the real-file `UV-PST-02`
   manual run.
+
+## Clipboard write permission (2026-11-20)
+
+The security handlers originally denied every permission. That broke **Copy all** in the message
+headers because `navigator.clipboard.writeText()` requests `clipboard-sanitized-write`. The handler
+now allows exactly that permission; camera, microphone, geolocation, notifications and every other
+permission remain denied. The viewer remains script-free, so email content cannot trigger clipboard
+writes. Component coverage asserts the copied header text and the permission E2E asserts clipboard
+write succeeds while the other permissions stay denied.
