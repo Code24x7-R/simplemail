@@ -1035,3 +1035,12 @@ HTML when `text` is absent, and reply composition independently falls back throu
 The converter (`htmlToPlainText`) drops style/script/head content, keeps line breaks from
 `<br>`/block/list elements, decodes entities and collapses blank lines. The demo welcome message
 is HTML-only; the Electron E2E replies to it and asserts the quoted body is present.
+
+## Archive cleanup visibility (2026-11-20)
+
+Removing an imported archive already deleted its DB, WAL/SHM files and blob directory, but the
+`unlink`/`rm` errors were swallowed. That could leave stale files after a Windows handle race with
+no diagnostic. Cleanup failures are now logged as `archive cleanup failed` with the archive ID,
+path and reason; `ENOENT` remains silent because missing files are expected after a prior removal.
+The integration test creates WAL/SHM and blob fixtures and asserts every path is gone, plus a
+failure-path test that a stale directory produces the warning.

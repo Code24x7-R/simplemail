@@ -437,24 +437,37 @@ export class PstService {
       this.stores.delete(archiveId)
     }
     this.deps.repo.removeArchive(archiveId)
+    const archivePath = this.deps.createArchivePath(archiveId)
     try {
-      await unlink(this.deps.createArchivePath(archiveId))
-    } catch {
-      /* may not exist */
+      await unlink(archivePath)
+    } catch (err) {
+      this.warnArchiveCleanup(archiveId, archivePath, err)
     }
     for (const suffix of ['-wal', '-shm']) {
+      const file = `${archivePath}${suffix}`
       try {
-        await unlink(`${this.deps.createArchivePath(archiveId)}${suffix}`)
-      } catch {
-        /* ignore */
+        await unlink(file)
+      } catch (err) {
+        this.warnArchiveCleanup(archiveId, file, err)
       }
     }
+    const archiveDir = join(this.deps.archivesDir, archiveId)
     try {
-      await rm(join(this.deps.archivesDir, archiveId), { recursive: true, force: true })
-    } catch {
-      /* ignore */
+      await rm(archiveDir, { recursive: true, force: true })
+    } catch (err) {
+      this.warnArchiveCleanup(archiveId, archiveDir, err)
     }
     this.deps.emit('archives:changed', {})
+  }
+
+  private warnArchiveCleanup(archiveId: string, path: string, err: unknown): void {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT') return
+    this.deps.logger.warn('archive cleanup failed', {
+      archiveId,
+      path,
+      reason: err instanceof Error ? err.message : String(err)
+    })
   }
 
   private async readerFor(archiveId: string): Promise<PstReader> {

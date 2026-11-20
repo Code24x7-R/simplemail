@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PstService } from '@main/pst/pst-service'
@@ -311,9 +311,39 @@ describe('PST import', () => {
     await waitFor(() => current!.events.some((e) => e.channel === 'pst:done'))
     await expect(service.remove(archiveId, false)).rejects.toThrow(/confirmation/)
     expect(repo.listArchives()).toHaveLength(1)
+    await service.close()
+    writeFileSync(join(dir, `${archiveId}.db-wal`), 'wal')
+    writeFileSync(join(dir, `${archiveId}.db-shm`), 'shm')
+    mkdirSync(join(dir, archiveId, 'blobs'), { recursive: true })
+    writeFileSync(join(dir, archiveId, 'blobs', 'blob'), 'content')
     await service.remove(archiveId, true)
     expect(repo.listArchives()).toHaveLength(0)
     expect(existsSync(join(dir, `${archiveId}.db`))).toBe(false)
+    expect(existsSync(join(dir, `${archiveId}.db-wal`))).toBe(false)
+    expect(existsSync(join(dir, `${archiveId}.db-shm`))).toBe(false)
+    expect(existsSync(join(dir, archiveId))).toBe(false)
+  })
+
+  it('warns instead of silently leaving stale archive files', async () => {
+    current = harness({ total: 6 })
+    const { service, dir } = current
+    const { archiveId } = await service.import(pstFile(current.dir, 'legacy.pst'))
+    await waitFor(() => current!.events.some((e) => e.channel === 'pst:done'))
+    await service.close()
+    await service.remove(archiveId, true)
+    logger.warn.mockClear()
+
+    const staleWal = join(dir, `${archiveId}.db-wal`)
+    mkdirSync(staleWal)
+    try {
+      await service.remove(archiveId, true)
+      expect(logger.warn).toHaveBeenCalledWith(
+        'archive cleanup failed',
+        expect.objectContaining({ archiveId, path: staleWal })
+      )
+    } finally {
+      rmSync(staleWal, { recursive: true, force: true })
+    }
   })
 
   it('surfaces a corrupt file as an actionable error instead of crashing', async () => {

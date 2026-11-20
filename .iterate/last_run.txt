@@ -47,3 +47,11 @@
   restart                          archive + Inbox 695 available
   attached archive2.pst            63 Sent Items, filter/sort hidden, detach left file intact
   cleanup                          imported archive removed; attached link detached
+
+2026-11-20 archive cleanup hardening:
+  cleanup                          deletes .db, -wal, -shm and archive blob directory
+  failure                          logs 'archive cleanup failed' with archiveId/path/reason; ENOENT silent
+  unit/component                   277 passed
+  integration                      112 passed + 1 skipped
+  E2E                              20 passed
+  integration test                 explicit remove cleanup + stale-path warning (17 PST tests passed)
