@@ -57,7 +57,7 @@
   integration test                 explicit remove cleanup + stale-path warning (17 PST tests passed)
 
 2026-11-20 cross-account search + assistant:
-  unit/component                   278 passed
+  unit/component                   279 passed
   integration                      112 passed + 1 skipped
   E2E                              20 passed
   search                           Everything search found telstra X-ray thread while another account selected
@@ -65,3 +65,8 @@
   assistant                        Suggest reply -> Insert prefilled generated text above quote
   fix                              runLlm now uses detail.accountId instead of selected account
   remaining                        post-send threading (needs send authorization)
+
+2026-11-20 ANSI PST policy:
+  real sources                      all Unicode; no ANSI PST on host
+  UI                                amber warning on ANSI scan, import remains enabled
+  docs                              ANSI flagged as less-tested, removed from routine PST gate

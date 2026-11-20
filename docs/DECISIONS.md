@@ -1045,3 +1045,10 @@ no diagnostic. Cleanup failures are now logged as `archive cleanup failed` with 
 path and reason; `ENOENT` remains silent because missing files are expected after a prior removal.
 The integration test creates WAL/SHM and blob fixtures and asserts every path is gone, plus a
 failure-path test that a stale directory produces the warning.
+
+## PST format scope (2026-11-20)
+
+All real PST sources in use are Unicode. ANSI parsing remains supported by pst-extractor and the
+format mapping, but it is not a routine verification target. When a scan reports ANSI, the import
+dialog shows an amber warning to check counts/attachments before removing the original; the file
+stays importable rather than being blocked.

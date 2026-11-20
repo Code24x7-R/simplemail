@@ -617,7 +617,8 @@ Use **Import PST…** at the bottom of the sidebar to open an Outlook data file 
 1. Choose the file.
 2. Wait for the scan summary: format, item/mail counts, size, estimated time, skipped item classes
    and any warnings. Search/internal Outlook folders are normally skipped because they contain no
-   mail.
+   mail. Unicode is the normal, tested format; an ANSI file is accepted but shows a warning that it
+   is less-tested.
 3. Select the folders to import.
    - Mail-folder counts include normal mail, meeting requests/responses and legacy Outlook mail
      classes. Calendar, contacts, tasks and other non-mail folders are listed but disabled.

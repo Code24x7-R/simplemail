@@ -210,6 +210,33 @@ describe('ImportPstModal', () => {
     expect(within(row('Top of Outlook data file/Calendar')).getByRole('checkbox')).toBeDisabled()
     const summary = screen.getByText(/Choose folders to import/)
     expect(summary.textContent).toContain('(2/4 selected)')
+    expect(screen.queryByText(/ANSI Outlook data file detected/)).not.toBeInTheDocument()
+  })
+
+  it('flags an ANSI PST as an unexpected format while keeping it importable', () => {
+    useStore.setState({
+      importState: {
+        path: 'C:\\legacy-ansi.pst',
+        starting: false,
+        scan: {
+          format: 'ansi',
+          folders: [
+            { path: 'Top of Personal Folders/Inbox', messageCount: 2, mailCount: 2, mailFolder: true }
+          ],
+          totalMessages: 2,
+          mailMessages: 2,
+          skippedClasses: {},
+          totalBytes: 8192,
+          estimatedSeconds: 1
+        },
+        archiveId: null,
+        progress: null,
+        error: null
+      }
+    })
+    render(<ImportPstModal />)
+    expect(screen.getByText(/ANSI Outlook data file detected/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import selected folders' })).toBeEnabled()
   })
 })
 

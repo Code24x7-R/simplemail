@@ -94,6 +94,13 @@ export function ImportPstModal() {
                     : 'none'}
                 </dd>
               </dl>
+              {state.scan.format === 'ansi' && (
+                <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+                  <strong>ANSI Outlook data file detected.</strong> SimpleMail's normal PST path is
+                  Unicode; ANSI imports are accepted but less exercised. Check the imported message
+                  count and attachments before removing the original file.
+                </div>
+              )}
               {state.scan.skippedFolders && state.scan.skippedFolders.length > 0 && (
                 <div className="mb-3 rounded border border-slate-300 bg-slate-50 px-3 py-2 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
                   <strong>

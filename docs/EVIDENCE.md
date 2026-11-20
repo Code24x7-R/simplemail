@@ -173,7 +173,7 @@ search/100k         : 1.7 ms (100 hits)
 | ID | Status | Evidence |
 |---|---|---|
 | PST-01 | automated-pass | File picker/filter, absolute `.pst` check, `!BDN` magic check, `.ost` rejection with explanation; tests for extension, magic and OST. |
-| PST-02 | automated-pass | Scan reports format (ANSI/Unicode), folders, counts, skipped classes, size, estimate, mail-folder warnings and skipped Outlook-internal search folders. Verified read-only against a real Unicode PST (5,791 items) and with synthetic folder nodes. |
+| PST-02 | automated-pass | Scan reports format (ANSI/Unicode), folders, counts, skipped classes, size, estimate, mail-folder warnings and skipped Outlook-internal search folders. Verified read-only against real Unicode PSTs and with synthetic folder nodes. The import dialog now shows a warning flag for ANSI files: our real sources are Unicode, so ANSI remains accepted but less-tested. |
 | PST-03 | automated-pass | Import is the default; attach opens read-only and stays in place. |
 | PST-04 | failed | Attach browsing, Detach and **Locate…** work; linked archives show “file missing” and can be re-pointed after a move. Attached-PST search indexing is explicitly deferred by decision rather than half-built. |
 | PST-05 | automated-pass | Parsing runs in an Electron `utilityProcess` with zod-validated replies, crash rejection, 512 MB V8 heap / 768 MB working-set limit, idle heartbeat, and fatal request timeout handling. Integration test makes the parser fail mid-import and asserts no `pst:done` and `complete=false`, so the archive stays resumable. **Memory fix 2026-11-20:** scan and listing use cursor pages, retain only one page of message nodes, clear per-folder pst-extractor tables and the fallback descriptor tree, and force GC in the worker. The 1.6 GB Unicode archive now scans and imports a 6,205-message folder at ~230 MB peak instead of tripping the 768 MB guard. Real hostile files remain `unverified-environment`. |
@@ -221,7 +221,7 @@ search/100k         : 1.7 ms (100 hits)
 | OAuth happy path + every failure branch covered | Pass for mock branches; real providers unverified |
 | XSS corpus passes in both passes | Pass (shared config, jsdom adapter) |
 | Vault encryption round-trip | Pass; DPAPI availability disclosed |
-| PST scan/attach/import/cancel/resume/remove covered | Pass with fake reader; real files unverified |
+| PST scan/attach/import/cancel/resume/remove covered | Pass with fake reader; real Unicode scan/import/remove verified 2026-11-20; ANSI flagged as less-tested |
 | No unconfirmed move/hide/unsubscribe; safety gate; moves undoable | Pass for implemented UI paths |
 | CI configured with five jobs | Pass on GitHub Actions `windows-latest`, run [44682453590](https://github.com/Code24x7-R/simplemail/actions/runs/44682453590): lint/types, coverage, integration, E2E and package-smoke all succeeded |
 | Security E2E: no unblocked viewer requests | Pass for sandbox/CSP/Node checks; per-frame request log limitation noted |
@@ -234,7 +234,7 @@ The maintained, ID-by-ID register is [`docs/UNVERIFIED.md`](UNVERIFIED.md). The 
 2. Confirm IMAP folder mapping and send one real message; check Sent contains exactly one copy.
 3. Open a real newsletter; allow images per sender; confirm the request goes only to the sender.
 4. Install `release/SimpleMail-Setup-0.1.0.exe` per-user, launch, upgrade over it, uninstall.
-5. Import a small real Outlook PST (Unicode and ANSI); cancel and resume; confirm no duplicates and inline images.
+5. Import a real Unicode Outlook PST; cancel and resume; confirm no duplicates and inline images. ANSI is accepted and flagged but is not a routine source.
 6. Deploy a new NSIS package manually over an existing install and confirm the profile survives.
 7. Check Gmail label semantics and Outlook/Exchange junk behavior for moved messages.
 8. Verify SmartScreen behavior for the unsigned installer.
